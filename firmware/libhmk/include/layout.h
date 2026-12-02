@@ -41,6 +41,23 @@ void layout_load_advanced_keys(void);
 bool layout_set_profile(uint8_t profile);
 
 /**
+ * @brief Get the currently active layer index
+ *
+ * @return Active layer index (`< NUM_LAYERS`)
+ */
+uint8_t layout_get_active_layer(void);
+
+/**
+ * @brief Check whether a key has an advanced key binding on the given layer
+ *
+ * @param layer Layer index
+ * @param key Key index
+ *
+ * @return true if an advanced key is bound to `(layer, key)`
+ */
+bool layout_key_has_advanced(uint8_t layer, uint8_t key);
+
+/**
  * @brief Layout task
  *
  * @return None

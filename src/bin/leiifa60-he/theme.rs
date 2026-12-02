@@ -15,9 +15,9 @@ pub const PANEL_HOVER: u32 = 0x252b38; // tactile hover lift
 pub const FIELD: u32 = 0x0e1116; // recessed input wells & segmented tracks
 
 // Hairlines & control tracks
-pub const LINE_SUBTLE: u32 = 0x1e232e; // ultra-fine inner dividers
-pub const LINE: u32 = 0x272d3a; // crisp 1 px structural hairlines
-pub const TRACK: u32 = 0x2a3140; // slider & toggle tracks
+pub const LINE_SUBTLE: u32 = 0x1e232e;
+pub const LINE: u32 = 0x272d3a;
+pub const TRACK: u32 = 0x2a3140;
 
 // Accent & typography inks (WCAG AA >= 4.5:1 across all target surfaces)
 pub const DEFAULT_ACCENT: u32 = 0xf3d660; // Leiifa amber
@@ -40,8 +40,7 @@ pub const BAD_BORDER: u32 = 0x5a252d;
 pub const FONT: &str = "Segoe UI";
 pub const MONO_FONT: &str = "Cascadia Mono";
 
-/// Curated accent colour presets shown in General Settings.
-/// Every preset passes WCAG AA (>= 4.5:1) against both `on_accent()` and `PANEL`.
+/// Curated accent colour presets shown in General Settings (all WCAG AA >= 4.5:1).
 pub const ACCENT_PRESETS: &[(&str, u32)] = &[
     ("Leiifa Amber", 0xf3d660),
     ("Electric Cyan", 0x38bdf8),
@@ -55,60 +54,42 @@ pub const ACCENT_PRESETS: &[(&str, u32)] = &[
 
 static CURRENT_ACCENT: AtomicU32 = AtomicU32::new(DEFAULT_ACCENT);
 
-pub fn accent() -> u32 {
-    CURRENT_ACCENT.load(Ordering::Relaxed)
-}
+pub fn accent() -> u32 { CURRENT_ACCENT.load(Ordering::Relaxed) }
+pub fn focus_ring_color() -> u32 { accent() }
+pub fn accent_alpha(alpha: u8) -> u32 { (accent() << 8) | (alpha as u32) }
 
-/// Focus ring colour for keyboard navigation.
-pub fn focus_ring_color() -> u32 {
-    accent()
-}
+fn rgb_channels(hex: u32) -> [u8; 3] { [((hex >> 16) & 0xff) as u8, ((hex >> 8) & 0xff) as u8, (hex & 0xff) as u8] }
 
 /// Slightly lighter tint for primary button hover states.
 pub fn accent_hover() -> u32 {
-    let c = accent();
-    let r = ((c >> 16) & 0xff) as f32;
-    let g = ((c >> 8) & 0xff) as f32;
-    let b = (c & 0xff) as f32;
-    let lift = |v: f32| (v + (255.0 - v) * 0.22).round().clamp(0.0, 255.0) as u32;
+    let lift = |v: u8| ((v as f32) + (255.0 - v as f32) * 0.22).round().clamp(0.0, 255.0) as u32;
+    let [r, g, b] = rgb_channels(accent());
     (lift(r) << 16) | (lift(g) << 8) | lift(b)
 }
 
-/// Accent colour combined with an 8-bit alpha channel (`0xRRGGBBAA` for `rgba(...)`).
-pub fn accent_alpha(alpha: u8) -> u32 {
-    (accent() << 8) | (alpha as u32)
-}
-
-fn srgb_to_linear(v: u8) -> f64 {
-    let s = v as f64 / 255.0;
-    if s <= 0.04045 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
-}
-
 fn relative_luminance(hex: u32) -> f64 {
-    let r = srgb_to_linear(((hex >> 16) & 0xff) as u8);
-    let g = srgb_to_linear(((hex >> 8) & 0xff) as u8);
-    let b = srgb_to_linear((hex & 0xff) as u8);
-    0.2126 * r + 0.7152 * g + 0.0722 * b
+    let lin = |v: u8| {
+        let s = v as f64 / 255.0;
+        if s <= 0.04045 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
+    };
+    let [r, g, b] = rgb_channels(hex);
+    0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
 }
 
 fn contrast_ratio(a: u32, b: u32) -> f64 {
-    let la = relative_luminance(a);
-    let lb = relative_luminance(b);
+    let (la, lb) = (relative_luminance(a), relative_luminance(b));
     let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
     (hi + 0.05) / (lo + 0.05)
 }
 
-/// Contrasting text/icon colour drawn on top of `accent()` using exact WCAG 2.1
-/// relative luminance contrast ratio (dark ink on bright accents, crisp white on deep accents).
+/// Contrasting text/icon colour drawn on top of `accent()` using exact WCAG 2.1 contrast ratio.
 pub fn on_accent() -> u32 {
     let c = accent();
     if contrast_ratio(0x1a1a1a, c) >= contrast_ratio(0xffffff, c) { 0x1a1a1a } else { 0xffffff }
 }
 
 fn accent_config_path() -> Option<PathBuf> {
-    std::env::var_os("APPDATA")
-        .map(PathBuf::from)
-        .map(|p| p.join("Leiifa60-HE").join("accent.txt"))
+    std::env::var_os("APPDATA").map(|p| PathBuf::from(p).join("Leiifa60-HE").join("accent.txt"))
 }
 
 pub fn load_saved_accent() {
@@ -116,9 +97,7 @@ pub fn load_saved_accent() {
         && let Ok(raw) = std::fs::read_to_string(path)
     {
         let clean = raw.trim().trim_start_matches('#');
-        if clean.len() == 6
-            && let Ok(val) = u32::from_str_radix(clean, 16)
-        {
+        if clean.len() == 6 && let Ok(val) = u32::from_str_radix(clean, 16) {
             CURRENT_ACCENT.store(val & 0x00ff_ffff, Ordering::Relaxed);
         }
     }
@@ -128,86 +107,42 @@ pub fn set_accent(hex: u32) {
     let clean = hex & 0x00ff_ffff;
     CURRENT_ACCENT.store(clean, Ordering::Relaxed);
     if let Some(path) = accent_config_path() {
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
+        if let Some(parent) = path.parent() { let _ = std::fs::create_dir_all(parent); }
         let _ = std::fs::write(path, format!("#{clean:06X}\n"));
     }
 }
 
-/// Icon files (assets/icons, see its README).
+/// Icon files (`assets/icons`, see its README).
 pub mod glyph {
-    pub const LEIIFA_MARK: &str = "icons/leiifa-mark.svg";
-    pub const KEYBOARD: &str = "icons/keyboard.svg";
-    pub const SETTINGS: &str = "icons/settings.svg";
-    pub const HELP: &str = "icons/help.svg";
-    pub const QUICK: &str = "icons/quick.svg";
-    pub const ACTUATION: &str = "icons/actuation.svg";
-    pub const RAPID: &str = "icons/rapid.svg";
-    pub const LIGHT: &str = "icons/lighting.svg";
-    pub const REMAP: &str = "icons/remap.svg";
-    pub const ADVANCED: &str = "icons/advanced.svg";
-    pub const GENERAL: &str = "icons/general.svg";
-    pub const SWITCH: &str = "icons/switch.svg";
-    pub const BACKUP: &str = "icons/backup.svg";
-    pub const INFO: &str = "icons/info.svg";
-    pub const UNDO: &str = "icons/undo.svg";
-    pub const REDO: &str = "icons/redo.svg";
-    pub const CLOSE: &str = "icons/close.svg";
-    pub const CHECK: &str = "icons/check.svg";
-    pub const MINUS: &str = "icons/minus.svg";
-    pub const COLLAPSE: &str = "icons/sidebar-collapse.svg";
-    pub const EXPAND: &str = "icons/sidebar-expand.svg";
-    pub const WARNING: &str = "icons/warning.svg";
-    pub const DOC: &str = "icons/doc.svg";
-    pub const CHEV_UP: &str = "icons/chev-up.svg";
-    pub const CHEV_DOWN: &str = "icons/chev-down.svg";
-    pub const EYEDROPPER: &str = "icons/eyedropper.svg";
-    pub const FX_OFF: &str = "icons/fx-off.svg";
-    pub const FX_CUSTOM: &str = "icons/fx-custom.svg";
-    pub const FX_STATIC: &str = "icons/fx-static.svg";
-    pub const FX_BREATH: &str = "icons/fx-breath.svg";
-    pub const FX_WAVE: &str = "icons/fx-wave.svg";
-    pub const FX_CYCLE: &str = "icons/fx-cycle.svg";
-    pub const FX_REACTIVE: &str = "icons/fx-reactive.svg";
-    pub const SEARCH: &str = "icons/search.svg";
-    pub const TRASH: &str = "icons/trash.svg";
-    pub const MOUSE: &str = "icons/mouse.svg";
-    pub const MEDIA: &str = "icons/media.svg";
-    pub const ARROW_BACK: &str = "icons/arrow-back.svg";
-    // Advanced Key icons
-    pub const AK_RS: &str = "icons/ak-rs.svg";
-    pub const AK_SOCD: &str = "icons/ak-socd.svg";
-    pub const AK_DKS: &str = "icons/ak-dks.svg";
-    pub const AK_MT: &str = "icons/ak-mt.svg";
-    pub const AK_TGL: &str = "icons/ak-tgl.svg";
-    // Remap Preset icons
-    pub const PRESET_DEFAULT: &str = "icons/preset-default.svg";
-    pub const PRESET_FUNCTION: &str = "icons/preset-function.svg";
-    pub const PRESET_DVORAK: &str = "icons/preset-dvorak.svg";
-    pub const PRESET_COLEMAK: &str = "icons/preset-colemak.svg";
-    pub const PRESET_WORKMAN: &str = "icons/preset-workman.svg";
-    pub const PRESET_1337: &str = "icons/preset-1337.svg";
-    pub const PRESET_ABC: &str = "icons/preset-abc.svg";
-    // Key & Category icons
-    pub const KEY_ARROW_UP: &str = "icons/key-arrow-up.svg";
-    pub const KEY_ARROW_DOWN: &str = "icons/key-arrow-down.svg";
-    pub const KEY_ARROW_LEFT: &str = "icons/key-arrow-left.svg";
-    pub const KEY_ARROW_RIGHT: &str = "icons/key-arrow-right.svg";
-    pub const KEY_MEDIA_PLAY: &str = "icons/key-media-play.svg";
-    pub const KEY_MEDIA_NEXT: &str = "icons/key-media-next.svg";
-    pub const KEY_MEDIA_PREV: &str = "icons/key-media-prev.svg";
-    pub const KEY_MEDIA_STOP: &str = "icons/key-media-stop.svg";
-    pub const KEY_VOL_MUTE: &str = "icons/key-vol-mute.svg";
-    pub const KEY_VOL_UP: &str = "icons/key-vol-up.svg";
-    pub const KEY_VOL_DOWN: &str = "icons/key-vol-down.svg";
-    pub const KEY_BRIGHT_UP: &str = "icons/key-bright-up.svg";
-    pub const KEY_BRIGHT_DOWN: &str = "icons/key-bright-down.svg";
-    pub const KEY_MOUSE_L: &str = "icons/key-mouse-l.svg";
-    pub const KEY_MOUSE_R: &str = "icons/key-mouse-r.svg";
-    pub const KEY_MOUSE_M: &str = "icons/key-mouse-m.svg";
-    pub const KEY_MOUSE_4: &str = "icons/key-mouse-4.svg";
-    pub const KEY_MOUSE_5: &str = "icons/key-mouse-5.svg";
-    pub const CAT_BASIC: &str = "icons/cat-basic.svg";
-    pub const CAT_EXTENDED: &str = "icons/cat-extended.svg";
+    macro_rules! glyphs {
+        ($($name:ident => $file:literal),* $(,)?) => {
+            $(pub const $name: &str = concat!("icons/", $file, ".svg");)*
+        };
+    }
+    glyphs! {
+        LEIIFA_MARK => "leiifa-mark", KEYBOARD => "keyboard", SETTINGS => "settings", HELP => "help",
+        QUICK => "quick", ACTUATION => "actuation", RAPID => "rapid", LIGHT => "lighting",
+        REMAP => "remap", ADVANCED => "advanced", GENERAL => "general", SWITCH => "switch",
+        BACKUP => "backup", INFO => "info", UNDO => "undo", REDO => "redo",
+        CLOSE => "close", CHECK => "check", MINUS => "minus", COLLAPSE => "sidebar-collapse",
+        EXPAND => "sidebar-expand", WARNING => "warning", DOC => "doc", CHEV_UP => "chev-up",
+        CHEV_DOWN => "chev-down", EYEDROPPER => "eyedropper", FX_OFF => "fx-off", FX_CUSTOM => "fx-custom",
+        FX_STATIC => "fx-static", FX_BREATH => "fx-breath", FX_WAVE => "fx-wave", FX_CYCLE => "fx-cycle",
+        FX_REACTIVE => "fx-reactive", SEARCH => "search", TRASH => "trash", MOUSE => "mouse",
+        MEDIA => "media", ARROW_BACK => "arrow-back",
+        // Advanced Key icons
+        AK_RS => "ak-rs", AK_SOCD => "ak-socd", AK_DKS => "ak-dks", AK_MT => "ak-mt", AK_TGL => "ak-tgl",
+        // Remap Preset icons
+        PRESET_DEFAULT => "preset-default", PRESET_FUNCTION => "preset-function", PRESET_DVORAK => "preset-dvorak",
+        PRESET_COLEMAK => "preset-colemak", PRESET_WORKMAN => "preset-workman", PRESET_1337 => "preset-1337",
+        PRESET_ABC => "preset-abc",
+        // Key & Category icons
+        KEY_ARROW_UP => "key-arrow-up", KEY_ARROW_DOWN => "key-arrow-down", KEY_ARROW_LEFT => "key-arrow-left",
+        KEY_ARROW_RIGHT => "key-arrow-right", KEY_MEDIA_PLAY => "key-media-play", KEY_MEDIA_NEXT => "key-media-next",
+        KEY_MEDIA_PREV => "key-media-prev", KEY_MEDIA_STOP => "key-media-stop", KEY_VOL_MUTE => "key-vol-mute",
+        KEY_VOL_UP => "key-vol-up", KEY_VOL_DOWN => "key-vol-down", KEY_BRIGHT_UP => "key-bright-up",
+        KEY_BRIGHT_DOWN => "key-bright-down", KEY_MOUSE_L => "key-mouse-l", KEY_MOUSE_R => "key-mouse-r",
+        KEY_MOUSE_M => "key-mouse-m", KEY_MOUSE_4 => "key-mouse-4", KEY_MOUSE_5 => "key-mouse-5",
+        CAT_BASIC => "cat-basic", CAT_EXTENDED => "cat-extended",
+    }
 }

@@ -51,14 +51,26 @@ __attribute__((always_inline)) static inline void
 layout_layer_on(uint8_t layer) {
   if (layer >= NUM_LAYERS)
     return;
-  layer_mask |= (uint16_t)(1U << layer);
+  const uint16_t next_mask = (uint16_t)(layer_mask | (uint16_t)(1U << layer));
+  if (next_mask != layer_mask) {
+    layer_mask = next_mask;
+#if defined(MAD60HE_V2_RGB_ENABLED) && MAD60HE_V2_RGB_ENABLED
+    rgb_notify_layer_change();
+#endif
+  }
 }
 
 __attribute__((always_inline)) static inline void
 layout_layer_off(uint8_t layer) {
   if (layer >= NUM_LAYERS)
     return;
-  layer_mask &= (uint16_t)~(1U << layer);
+  const uint16_t next_mask = (uint16_t)(layer_mask & (uint16_t)~(1U << layer));
+  if (next_mask != layer_mask) {
+    layer_mask = next_mask;
+#if defined(MAD60HE_V2_RGB_ENABLED) && MAD60HE_V2_RGB_ENABLED
+    rgb_notify_layer_change();
+#endif
+  }
 }
 
 /**
@@ -71,10 +83,16 @@ layout_layer_off(uint8_t layer) {
  */
 __attribute__((always_inline)) static inline void layout_layer_lock(void) {
   const uint8_t current_layer = layout_get_current_layer();
-  default_layer =
+  const uint8_t next_default =
       (current_layer == default_layer || current_layer >= NUM_LAYERS)
-          ? 0
+          ? 0U
           : current_layer;
+  if (next_default != default_layer) {
+    default_layer = next_default;
+#if defined(MAD60HE_V2_RGB_ENABLED) && MAD60HE_V2_RGB_ENABLED
+    rgb_notify_layer_change();
+#endif
+  }
 }
 
 /**
@@ -137,6 +155,14 @@ static void layout_release_active_normal_keys(void) {
 }
 
 void layout_init(void) { layout_load_advanced_keys(); }
+
+uint8_t layout_get_active_layer(void) { return layout_get_current_layer(); }
+
+bool layout_key_has_advanced(uint8_t layer, uint8_t key) {
+  if (layer >= NUM_LAYERS || key >= NUM_KEYS)
+    return false;
+  return advanced_key_indices[layer][key] != 0U;
+}
 
 void layout_load_advanced_keys(void) {
   advanced_key_init();
@@ -305,6 +331,9 @@ bool layout_set_profile(uint8_t profile) {
   if (status && profile != 0)
     status = EECONFIG_WRITE(last_non_default_profile, &profile);
   layout_load_advanced_keys();
+#if defined(MAD60HE_V2_RGB_ENABLED) && MAD60HE_V2_RGB_ENABLED
+  rgb_notify_layer_change();
+#endif
 
   return status;
 }

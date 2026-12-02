@@ -12,6 +12,9 @@
 #include "crc32.h"
 #include "eeconfig.h"
 #include "hardware/hardware.h"
+#include "hid.h"
+#include "keycodes.h"
+#include "layout.h"
 #include "lib/bitmap.h"
 #include "lib/usqrt.h"
 #include "matrix.h"
@@ -22,8 +25,13 @@
 #define RGB_MAX_RIPPLES        4U
 #define RGB_PERSIST_MAGIC_V1   0x52474231UL /* Legacy "RGB1" */
 #define RGB_PERSIST_MAGIC_V2   0x52474232UL /* Aligned "RGB2" (crc32 at offset 4) */
+#define RGB_IND_PERSIST_MAGIC  0x494E4431UL /* Aligned "IND1" (crc32 at offset 4) */
 #define RGB_SAVE_DEBOUNCE_MS   1500U
 #define RGB_WL_ADDR            (WL_VIRTUAL_SIZE - 512U)
+#define RGB_IND_WL_ADDR        (RGB_WL_ADDR + 256U)
+#define RGB_IND_VALID_FLAGS_MASK                                               \
+  (RGB_IND_CAPS_EN | RGB_IND_FN_EN | RGB_IND_FN_SMART_GROUPS |                 \
+   RGB_IND_FN_DIM_UNMAPPED | RGB_IND_SHOW_IN_TACHYON | RGB_IND_ACTIVE_PROFILE)
 
 /* Legacy v2.04 packed persistence record ("RGB1", crc32 at end = offset 247) */
 typedef struct __attribute__((packed)) {
@@ -63,10 +71,29 @@ _Static_assert(offsetof(rgb_persist_t, crc32) == 4U,
                "rgb_persist_t crc32 must be at offset 4");
 _Static_assert(offsetof(rgb_persist_t, state) == 8U,
                "rgb_persist_t state must be 4-byte aligned at offset 8");
+/* v2.09 aligned indicator persistence record ("IND1"): separate from "RGB2"
+ * for 100% backwards compatibility with existing user RGB configs. */
+typedef struct __attribute__((packed, aligned(4))) {
+  uint32_t magic;
+  uint32_t crc32;
+  rgb_indicators_t indicators;
+  uint8_t pad[2];
+} rgb_ind_persist_t;
+
 _Static_assert(sizeof(rgb_persist_v1_t) == 251U,
                "Legacy RGB1 record size mismatch");
 _Static_assert(offsetof(rgb_persist_v1_t, crc32) == 247U,
                "Legacy RGB1 crc32 offset mismatch");
+_Static_assert(sizeof(rgb_ind_persist_t) == 36U,
+               "rgb_ind_persist_t must be 4-byte aligned 36 bytes");
+_Static_assert(offsetof(rgb_ind_persist_t, crc32) == 4U,
+               "rgb_ind_persist_t crc32 must be at offset 4");
+_Static_assert(offsetof(rgb_ind_persist_t, indicators) == 8U,
+               "rgb_ind_persist_t indicators must be 4-byte aligned at offset 8");
+_Static_assert(RGB_WL_ADDR + sizeof(rgb_persist_t) <= RGB_IND_WL_ADDR,
+               "RGB indicators persistent block overlaps rgb_persist_t");
+_Static_assert(RGB_IND_WL_ADDR + sizeof(rgb_ind_persist_t) <= WL_VIRTUAL_SIZE,
+               "RGB indicators persistent block exceeds WL_VIRTUAL_SIZE");
 
 /* Precomputed radial coordinate 0..255 from board center (112, 32) matching
  * rgb_led_hw_map[0..60], eliminating 61 sqrt computations per frame. */
@@ -89,8 +116,14 @@ typedef struct {
 static rgb_global_state_t rgb_state;
 static rgb_layer_t rgb_layers[RGB_MAX_LAYERS];
 static rgb_color_t per_key_colors[RGB_LED_COUNT];
+static rgb_indicators_t rgb_indicators;
 static rgb_color_t frame_buf[RGB_LED_COUNT];
 static rgb_color_t prev_frame_buf[RGB_LED_COUNT];
+
+/* Event-driven indicator tracking (zero polling in Tachyon Mode) */
+static uint8_t ind_host_leds = 0U;
+static uint8_t ind_last_layer = 0U;
+static uint8_t ind_last_profile = 0U;
 
 /* Reactive state tracked across all 61 keys */
 static uint8_t key_reactive_level[NUM_KEYS];
@@ -106,10 +139,35 @@ static bool force_flush = true;
 static bool suspended_blanked = false;
 static bool save_pending = false;
 static uint32_t save_due_ms = 0U;
+static bool ind_save_pending = false;
+static uint32_t ind_save_due_ms = 0U;
 
 static void rgb_schedule_save(void) {
   save_pending = true;
   save_due_ms = timer_read();
+}
+
+static void rgb_schedule_ind_save(void) {
+  ind_save_pending = true;
+  ind_save_due_ms = timer_read();
+}
+
+static void rgb_indicators_set_defaults(void) {
+  rgb_indicators = (rgb_indicators_t){
+      .flags = (uint8_t)RGB_IND_VALID_FLAGS_MASK, /* 0x3F */
+      .reserved = 0U,
+      .caps_color = {0xFFU, 0xFFU, 0xFFU},
+      .fn_layer_color =
+          {
+              {0x00U, 0xD4U, 0xFFU},
+              {0xC0U, 0x84U, 0xFCU},
+              {0x34U, 0xD3U, 0x99U},
+          },
+      .group_nav_color = {0xFFU, 0xC4U, 0x00U},
+      .group_fkey_color = {0x38U, 0xBDU, 0xF8U},
+      .group_media_color = {0x34U, 0xD3U, 0x99U},
+      .group_sys_color = {0xC0U, 0x84U, 0xFCU},
+  };
 }
 
 static bool rgb_validate_config(const rgb_global_state_t *st,
@@ -176,11 +234,43 @@ static bool rgb_save_now(void) {
   return wear_leveling_write(RGB_WL_ADDR, &rec, sizeof(rec));
 }
 
+static bool rgb_ind_load_from_flash(void) {
+  rgb_ind_persist_t rec;
+  if (!wear_leveling_read(RGB_IND_WL_ADDR, &rec, sizeof(rec)))
+    return false;
+  if (rec.magic != RGB_IND_PERSIST_MAGIC)
+    return false;
+  const uint32_t calc =
+      crc32_compute(&rec.indicators, sizeof(rgb_indicators_t), 0U);
+  if (calc != rec.crc32)
+    return false;
+  if (rec.indicators.reserved != 0U ||
+      (rec.indicators.flags & (uint8_t)~RGB_IND_VALID_FLAGS_MASK) != 0U)
+    return false;
+  rgb_indicators = rec.indicators;
+  return true;
+}
+
+static bool rgb_ind_save_now(void) {
+  rgb_ind_persist_t rec;
+  memset(&rec, 0, sizeof(rec));
+  rec.magic = RGB_IND_PERSIST_MAGIC;
+  rec.indicators = rgb_indicators;
+  rec.indicators.flags &= (uint8_t)RGB_IND_VALID_FLAGS_MASK;
+  rec.indicators.reserved = 0U;
+  rec.crc32 = crc32_compute(&rec.indicators, sizeof(rgb_indicators_t), 0U);
+  return wear_leveling_write(RGB_IND_WL_ADDR, &rec, sizeof(rec));
+}
+
 static void rgb_flush_save_if_due(uint32_t now_ms) {
-  if (!save_pending || (now_ms - save_due_ms) < RGB_SAVE_DEBOUNCE_MS)
-    return;
-  save_pending = false;
-  (void)rgb_save_now();
+  if (save_pending && (now_ms - save_due_ms) >= RGB_SAVE_DEBOUNCE_MS) {
+    save_pending = false;
+    (void)rgb_save_now();
+  }
+  if (ind_save_pending && (now_ms - ind_save_due_ms) >= RGB_SAVE_DEBOUNCE_MS) {
+    ind_save_pending = false;
+    (void)rgb_ind_save_now();
+  }
 }
 
 /* Smooth perceptual gamma approximation: (v * v + 127) / 255 for clean dim steps */
@@ -306,6 +396,96 @@ void rgb_notify_key_press(uint8_t key) {
   if (key >= NUM_KEYS || !has_dynamic_layers())
     return;
   bitmap_set(key_latched_press, key, true);
+}
+
+void rgb_notify_host_leds(uint8_t leds) {
+  const bool prev_caps = (ind_host_leds & 0x02U) != 0U;
+  const bool next_caps = (leds & 0x02U) != 0U;
+  ind_host_leds = leds;
+  if (prev_caps == next_caps)
+    return;
+  if ((rgb_indicators.flags & RGB_IND_CAPS_EN) == 0U)
+    return;
+  if (rgb_state.tachyon_mode &&
+      (rgb_indicators.flags & RGB_IND_SHOW_IN_TACHYON) == 0U)
+    return;
+  dirty = true;
+}
+
+void rgb_notify_layer_change(void) {
+  const uint8_t next_layer = layout_get_active_layer();
+  const uint8_t next_profile = eeconfig->current_profile;
+  const bool layer_changed = (next_layer != ind_last_layer);
+  const bool profile_changed = (next_profile != ind_last_profile);
+  ind_last_layer = next_layer;
+  ind_last_profile = next_profile;
+
+  if (!layer_changed && !profile_changed)
+    return;
+  if (rgb_state.tachyon_mode &&
+      (rgb_indicators.flags & RGB_IND_SHOW_IN_TACHYON) == 0U)
+    return;
+
+  if (layer_changed && (rgb_indicators.flags & RGB_IND_FN_EN) != 0U) {
+    dirty = true;
+    return;
+  }
+
+  if (profile_changed) {
+    if (((rgb_indicators.flags & RGB_IND_FN_EN) != 0U && next_layer >= 1U) ||
+        ((rgb_indicators.flags & RGB_IND_CAPS_EN) != 0U &&
+         (ind_host_leds & 0x02U) != 0U)) {
+      dirty = true;
+    }
+  }
+}
+
+void rgb_notify_keymap_change(void) {
+  if (rgb_state.tachyon_mode &&
+      (rgb_indicators.flags & RGB_IND_SHOW_IN_TACHYON) == 0U)
+    return;
+  const uint8_t active_layer = layout_get_active_layer();
+  if (((rgb_indicators.flags & RGB_IND_FN_EN) != 0U && active_layer >= 1U) ||
+      ((rgb_indicators.flags & RGB_IND_CAPS_EN) != 0U &&
+       (ind_host_leds & 0x02U) != 0U)) {
+    dirty = true;
+  }
+}
+
+static bool rgb_is_key_mapped_on_layer(uint8_t layer, uint8_t key) {
+  const uint8_t kc = CURRENT_PROFILE.keymap[layer][key];
+  return (kc != KC_NO && kc != KC_TRANSPARENT && kc != SP_BOOT) ||
+         layout_key_has_advanced(layer, key);
+}
+
+static rgb_color_t rgb_classify_fn_key(uint8_t kc, rgb_color_t fallback) {
+  /* Nav & Arrows */
+  if (kc == KC_UP || kc == KC_DOWN || kc == KC_LEFT || kc == KC_RIGHT ||
+      kc == KC_INSERT || kc == KC_HOME || kc == KC_PAGE_UP ||
+      kc == KC_DELETE || kc == KC_END || kc == KC_PAGE_DOWN ||
+      kc == KC_PRINT_SCREEN || kc == KC_SCROLL_LOCK || kc == KC_PAUSE) {
+    return rgb_indicators.group_nav_color;
+  }
+
+  /* Function keys F1..F24 */
+  if ((kc >= KC_F1 && kc <= KC_F12) || (kc >= KC_F13 && kc <= KC_F24)) {
+    return rgb_indicators.group_fkey_color;
+  }
+
+  /* Consumer / Media / Volume / Brightness / System / Mouse */
+  if (IS_CONSUMER_KEYCODE(kc) || IS_SYSTEM_KEYCODE(kc) ||
+      IS_MOUSE_KEYCODE(kc)) {
+    return rgb_indicators.group_media_color;
+  }
+
+  /* Profiles, Momentary Layers, Layer Lock, Key Lock */
+  if ((kc >= SP_PF_MIN && kc <= SP_PF_MAX) ||
+      (kc >= SP_MO_MIN && kc <= SP_MO_MAX) || kc == SP_PROFILE_SWAP ||
+      kc == SP_PROFILE_NEXT || kc == SP_LAYER_LOCK || kc == SP_KEY_LOCK) {
+    return rgb_indicators.group_sys_color;
+  }
+
+  return fallback;
 }
 
 static void update_reactive_events(uint32_t now_ms) {
@@ -489,6 +669,70 @@ static void render_frame(uint32_t now_ms) {
         }
 
         frame_buf[i] = blend_pixel(frame_buf[i], src, alpha, layer->blend);
+      }
+    }
+  }
+
+  /* 2.5. Indicator Overlays (Fn Layer + Caps Lock) */
+  if (!rgb_state.tachyon_mode ||
+      (rgb_indicators.flags & RGB_IND_SHOW_IN_TACHYON) != 0U) {
+    const uint8_t active_layer = layout_get_active_layer();
+    const bool fn_overlay_active =
+        ((rgb_indicators.flags & RGB_IND_FN_EN) != 0U) &&
+        (active_layer >= 1U) && (active_layer < NUM_LAYERS);
+
+    if (fn_overlay_active) {
+      const uint8_t color_idx =
+          (active_layer - 1U < 3U) ? (uint8_t)(active_layer - 1U) : 2U;
+      const rgb_color_t layer_color = rgb_indicators.fn_layer_color[color_idx];
+      const uint8_t trigger_kc = (uint8_t)MO(active_layer);
+      const bool smart_groups =
+          (rgb_indicators.flags & RGB_IND_FN_SMART_GROUPS) != 0U;
+      const bool dim_unmapped =
+          (rgb_indicators.flags & RGB_IND_FN_DIM_UNMAPPED) != 0U;
+      const bool active_pf_hl =
+          (rgb_indicators.flags & RGB_IND_ACTIVE_PROFILE) != 0U;
+      const uint8_t cur_profile = eeconfig->current_profile;
+
+      for (uint32_t k = 0U; k < RGB_LED_COUNT; k++) {
+        const uint8_t kc = CURRENT_PROFILE.keymap[active_layer][k];
+        if (rgb_is_key_mapped_on_layer(active_layer, (uint8_t)k)) {
+          if (active_pf_hl && kc >= SP_PF_MIN && kc <= SP_PF_MAX &&
+              (uint8_t)PF_GET_PROFILE(kc) == cur_profile) {
+            frame_buf[k] = (rgb_color_t){0xFFU, 0xFFU, 0xFFU};
+          } else if (smart_groups) {
+            frame_buf[k] = rgb_classify_fn_key(kc, layer_color);
+          } else {
+            frame_buf[k] = layer_color;
+          }
+        } else if (CURRENT_PROFILE.keymap[0][k] == trigger_kc) {
+          frame_buf[k] = layer_color;
+        } else if (dim_unmapped) {
+          frame_buf[k].r = (uint8_t)(frame_buf[k].r >> 3U);
+          frame_buf[k].g = (uint8_t)(frame_buf[k].g >> 3U);
+          frame_buf[k].b = (uint8_t)(frame_buf[k].b >> 3U);
+        }
+      }
+    }
+
+    if ((rgb_indicators.flags & RGB_IND_CAPS_EN) != 0U &&
+        (ind_host_leds & 0x02U) != 0U) {
+      bool found_caps = false;
+      for (uint32_t k = 0U; k < RGB_LED_COUNT; k++) {
+        if (CURRENT_PROFILE.keymap[0][k] == KC_CAPS_LOCK) {
+          found_caps = true;
+          if (!fn_overlay_active ||
+              !rgb_is_key_mapped_on_layer(active_layer, (uint8_t)k)) {
+            frame_buf[k] = rgb_indicators.caps_color;
+          }
+        }
+      }
+      if (!found_caps) {
+        const uint8_t fallback_k = 28U;
+        if (!fn_overlay_active ||
+            !rgb_is_key_mapped_on_layer(active_layer, fallback_k)) {
+          frame_buf[fallback_k] = rgb_indicators.caps_color;
+        }
       }
     }
   }
@@ -684,15 +928,20 @@ static void rgb_reset_runtime_state(void) {
 
 bool rgb_reset_to_default(void) {
   rgb_reset_runtime_state();
+  rgb_indicators_set_defaults();
   (void)rgb_apply_preset(0U);
   save_pending = false;
+  ind_save_pending = false;
   dirty = true;
   force_flush = true;
-  return rgb_save_now();
+  const bool ok_rgb = rgb_save_now();
+  const bool ok_ind = rgb_ind_save_now();
+  return ok_rgb && ok_ind;
 }
 
 void rgb_init(void) {
   rgb_reset_runtime_state();
+  rgb_indicators_set_defaults();
   memset(prev_frame_buf, 0, sizeof(prev_frame_buf));
 
   rgb_hw_init();
@@ -700,6 +949,13 @@ void rgb_init(void) {
     (void)rgb_apply_preset(0U);
     save_pending = false; /* don't write flash on fresh default boot */
   }
+  if (!rgb_ind_load_from_flash()) {
+    rgb_indicators_set_defaults();
+    ind_save_pending = false; /* don't write flash on fresh default boot */
+  }
+  ind_host_leds = hid_get_kb_leds();
+  ind_last_layer = layout_get_active_layer();
+  ind_last_profile = eeconfig->current_profile;
   dirty = true;
   force_flush = true;
   last_frame_ms = timer_read();
@@ -805,6 +1061,21 @@ bool rgb_set_per_key(uint8_t offset, uint8_t count, const rgb_color_t *in) {
   rgb_state.preset_id = 0xFFU;
   dirty = true;
   rgb_schedule_save();
+  return true;
+}
+
+void rgb_get_indicators(rgb_indicators_t *out) {
+  *out = rgb_indicators;
+}
+
+bool rgb_set_indicators(const rgb_indicators_t *in) {
+  if (in == NULL)
+    return false;
+  rgb_indicators = *in;
+  rgb_indicators.flags &= (uint8_t)RGB_IND_VALID_FLAGS_MASK;
+  rgb_indicators.reserved = 0U;
+  dirty = true;
+  rgb_schedule_ind_save();
   return true;
 }
 

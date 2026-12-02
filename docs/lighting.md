@@ -179,3 +179,44 @@ channel byte, not the vendor 0x96 channel.
 
 When the web app applies a saved profile it writes the effect block, then all
 key colours, then the save command, with 50 ms between steps.
+
+---
+
+## Custom Firmware (`libhmk`) — Layered RGB Engine & v2.09 Indicators
+
+When running the custom `libhmk` firmware (`373B:1123`) instead of Stock HE 1.01,
+the single-effect QMK RGB matrix is replaced by a hardware-accelerated **Layered
+RGB Engine** driving the `AW20216S` over `SPI3` DMA (`DMA1_CHANNEL2`, low
+priority so Hall-effect scanning always wins):
+
+- **Base Layer:** `Off`, `Solid`, `Gradient`, or lossless **24-bit Per-Key Paint**
+  (stored as raw RGB without Stock HE 1.01's HSV/CIE read-back darkening).
+- **4 Stackable Effect Layers:** Combine up to 4 independent effects (direction,
+  width, speed, opacity, blend mode) including **Live Rapid Trigger Depth Glow**.
+- **Rail-Stability Cap:** Soft 70 % default master brightness cap with an
+  explicit 100 % unlock toggle, plus **Real Tachyon Mode** (halts dynamic
+  effects for `0 Hz` background `SPI3` bus traffic).
+- **Wear-Leveled Persistence:** Debounced flash writes to `"RGB2"`
+  (`252 B` at `RGB_WL_ADDR = WL_VIRTUAL_SIZE - 512`).
+
+### Firmware v2.09 — Caps Lock & Fn Layer RGB Indicators
+
+Custom firmware **v2.09** adds configurable, event-driven indicator overlays
+rendered in `render_frame()` after Base + Effect layers and before master
+brightness + gamma (so `Lights Out` / brightness `0` is always respected):
+
+| Feature | Behavior |
+|---|---|
+| **Caps Lock Indicator** | Tracks the real USB HID keyboard Output Report (`host_kb_leds & 0x02`). Lights every Layer-0 key bound to `KC_CAPS_LOCK` (fallback: physical key `28`) in `caps_color` (default `#FFFFFF`) whenever Layer 0 is active or that key is unmapped on the active Fn layer. |
+| **Fn Layer Highlights** | Whenever `active_layer` is `1`, `2`, or `3`, highlights all keys mapped on that layer (keycode `!= KC_NO / KC_TRANSPARENT / SP_BOOT` or holding an Advanced Key) plus the Layer-0 `MO(active_layer)` trigger key in `fn_layer_color[active_layer - 1]`. |
+| **Single Layer Color vs. Smart Groups** | In **Single Layer Color** mode (`RGB_IND_FN_SMART_GROUPS = 0`), every mapped key uses the active layer's colour (`Fn 1` `#00D4FF`, `Fn 2` `#C084FC`, `Fn 3` `#34D399`). In **Automatic Smart Groups** mode (`RGB_IND_FN_SMART_GROUPS = 1`), mapped keys are automatically colour-coded by function: **Nav / Arrows** (`#FFC400`), **F-Keys F1–F24** (`#38BDF8`), **Media / System / Mouse** (`#34D399`), and **Profiles / Layer Lock / Key Lock / MO** (`#C084FC`), falling back to the layer colour for other bindings. |
+| **Active Profile Highlight** | When `RGB_IND_ACTIVE_PROFILE` is enabled, any profile-select key (`SP_PF_MIN..SP_PF_MAX`) matching `current_profile` lights in crisp white (`#FFFFFF`) so you can see which profile (`P1–P4`) is active while holding `Fn`. |
+| **Dim Unmapped Keys** | When `RGB_IND_FN_DIM_UNMAPPED` is enabled, unmapped keys on the active Fn layer are dimmed to `1/8` brightness (`>> 3`) so active shortcuts stand out immediately. |
+| **Tachyon-Safe Event-Driven Updates** | In Real Tachyon Mode, `has_dynamic_layers()` remains `false` (no 60 FPS polling, `0 Hz` idle `SPI3` traffic, zero scan jitter). Indicator overlays redraw **only** when `rgb_notify_host_leds()` or `rgb_notify_layer_change()` observes an actual visual state change, and can be disabled entirely in Tachyon Mode by clearing `RGB_IND_SHOW_IN_TACHYON`. |
+
+#### v2.09 Raw HID & Flash Contract
+
+- **Commands:** `0xEA` (`COMMAND_RGB_GET_INDICATORS`) and `0xEB` (`COMMAND_RGB_SET_INDICATORS`) on the `libhmk` Raw HID interface (`373B:1123`). Older custom firmware (`< v2.09`) returns `CMD_UNKNOWN`, which `Leiifa60 HE` handles gracefully without errors.
+- **Payload (`rgb_indicators_t`, 26 bytes packed):** `flags (1 B)` · `reserved (1 B, 0)` · `caps_color (3 B)` · `fn_layer_color[3] (9 B)` · `group_nav_color (3 B)` · `group_fkey_color (3 B)` · `group_media_color (3 B)` · `group_sys_color (3 B)`. Default `flags = 0x3F` (all 6 bits enabled).
+- **Flash Record (`"IND1"`):** Stored separately from `"RGB2"` in a 36-byte, 4-byte-aligned wear-leveled record (`magic 0x494E4431` + `crc32` + `rgb_indicators_t` + `pad[2]`) at `RGB_IND_WL_ADDR = RGB_WL_ADDR + 256`, preserving 100 % backwards compatibility with existing `"RGB2"` settings.
+- **Desktop Studio & Backups:** Configured under **Lighting → Indicators** in `Leiifa60 HE` with live 60 % keyboard preview (click `Caps Lock`, `Fn 1–3`, or any Smart Group chip to preview against your real keymap), full Undo/Redo + Save Review diffing, and optional `rgb_indicators` serialization in `LibhmkBackup` JSON files.

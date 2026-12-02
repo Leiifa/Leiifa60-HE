@@ -158,6 +158,31 @@ impl WorkerState {
         self.last_hmk_dist = None;
         self.last_stock_raw = None;
     }
+
+    fn clear_live(&mut self, sh: &Shared) {
+        self.clear_live_cache();
+        *sh.live.lock().unwrap() = None;
+    }
+
+    /// Handle a libhmk I/O error: drop handle/live cache, back off retry, and refresh `usb_mode`.
+    /// When `only_on_mode_change` is true, only updates `sh.conn` and returns `true` if USB mode left `CustomLibhmk`.
+    fn handle_hmk_err(&mut self, sh: &Shared, retry_ms: u64, only_on_mode_change: bool) -> bool {
+        self.hmk = None;
+        let now = Instant::now();
+        self.hmk_retry_at = now + Duration::from_millis(retry_ms);
+        let mode = self.detect_mode();
+        if only_on_mode_change && mode == UsbMode::CustomLibhmk {
+            self.clear_live_cache();
+            return false;
+        }
+        self.usb_mode = mode;
+        self.last_check = now;
+        self.clear_live(sh);
+        let mut c = sh.conn.lock().unwrap();
+        c.connected = false;
+        c.usb_mode = mode;
+        true
+    }
 }
 
 struct Shared {
@@ -208,14 +233,20 @@ fn is_connection_error(msg: &str) -> bool {
 
 fn mark_lost(st: &mut WorkerState, sh: &Shared, msg: String) {
     st.kb = None;
-    st.clear_live_cache();
-    *sh.live.lock().unwrap() = None;
+    st.clear_live(sh);
     let mode = st.detect_mode();
     st.usb_mode = mode;
     let mut c = sh.conn.lock().unwrap();
     c.connected = false;
     c.usb_mode = mode;
     c.error = Some(msg);
+}
+
+fn try_connect_changed(st: &mut WorkerState, sh: &Shared) -> bool {
+    match connect(st, sh) {
+        Ok(changed) => changed,
+        Err(msg) => !msg.is_empty(),
+    }
 }
 
 /// Open the stock HE 1.01 keyboard if present (or detect Custom libhmk / bootloader).
@@ -290,29 +321,14 @@ fn connect(st: &mut WorkerState, sh: &Shared) -> Result<bool, String> {
 fn idle(st: &mut WorkerState, sh: &Shared) -> bool {
     if st.kb.is_none() {
         if st.usb_mode == UsbMode::CustomLibhmk && sh.want_live.load(Ordering::Relaxed) {
-            let now = Instant::now();
-            if st.hmk.is_none() && now >= st.hmk_retry_at && st.ensure_hmk().is_err() {
-                st.hmk_retry_at = now + Duration::from_secs(1);
-                let mode = st.detect_mode();
-                if mode != UsbMode::CustomLibhmk {
-                    st.usb_mode = mode;
-                    st.last_check = now;
-                    st.clear_live_cache();
-                    *sh.live.lock().unwrap() = None;
-                    let mut c = sh.conn.lock().unwrap();
-                    c.connected = false;
-                    c.usb_mode = mode;
-                    return true;
-                }
+            if st.hmk.is_none() && Instant::now() >= st.hmk_retry_at && st.ensure_hmk().is_err() {
+                return st.handle_hmk_err(sh, 1000, true);
             }
             if let Some(dev) = st.hmk.as_ref() {
                 match dev.analog_info_array() {
                     Ok(samples) => {
                         st.last_check = Instant::now();
-                        let mut dists = [0u8; NUM_KEYS];
-                        for (i, &(_, d)) in samples.iter().enumerate() {
-                            dists[i] = d;
-                        }
+                        let dists: [u8; NUM_KEYS] = std::array::from_fn(|i| samples[i].1);
                         if st.last_hmk_dist == Some(dists) {
                             return false;
                         }
@@ -322,33 +338,14 @@ fn idle(st: &mut WorkerState, sh: &Shared) -> bool {
                             if let Some(&(adc, dist)) = samples.get(led_idx) {
                                 let m_idx = proto::key_index(pk.row as usize, pk.col as usize);
                                 if m_idx < out.len() {
-                                    out[m_idx] = LiveKey {
-                                        adc,
-                                        depth: crate::libhmk::dist_to_mm(dist),
-                                        status: dist,
-                                    };
+                                    out[m_idx] = LiveKey { adc, depth: crate::libhmk::dist_to_mm(dist), status: dist };
                                 }
                             }
                         }
                         *sh.live.lock().unwrap() = Some((out, Instant::now()));
                         return true;
                     }
-                    Err(_) => {
-                        st.hmk = None;
-                        st.clear_live_cache();
-                        let now = Instant::now();
-                        st.hmk_retry_at = now + Duration::from_millis(500);
-                        let mode = st.detect_mode();
-                        if mode != UsbMode::CustomLibhmk {
-                            st.usb_mode = mode;
-                            st.last_check = now;
-                            *sh.live.lock().unwrap() = None;
-                            let mut c = sh.conn.lock().unwrap();
-                            c.connected = false;
-                            c.usb_mode = mode;
-                            return true;
-                        }
-                    }
+                    Err(_) => return st.handle_hmk_err(sh, 500, true),
                 }
             }
         } else {
@@ -362,20 +359,14 @@ fn idle(st: &mut WorkerState, sh: &Shared) -> bool {
                     }
                     st.hmk = None;
                 }
-                return match connect(st, sh) {
-                    Ok(changed) => changed,
-                    Err(msg) => !msg.is_empty(),
-                };
+                return try_connect_changed(st, sh);
             }
         }
         if st.last_check.elapsed() < IDLE_CHECK {
             return false;
         }
         st.last_check = Instant::now();
-        return match connect(st, sh) {
-            Ok(changed) => changed,
-            Err(msg) => !msg.is_empty(),
-        };
+        return try_connect_changed(st, sh);
     }
     st.hmk = None;
     if sh.want_live.load(Ordering::Relaxed) {
@@ -517,6 +508,14 @@ impl Worker {
         self.shared.live.lock().unwrap().take().map(|(v, _)| v)
     }
 
+    fn enqueue<T: Send + 'static>(&self, f: impl FnOnce(&mut WorkerState, &Shared) -> Result<T, String> + Send + 'static) -> Task<T> {
+        let (rtx, rrx) = channel();
+        let _ = self.tx.send(Msg::Job(Box::new(move |st, sh| {
+            let _ = rtx.send(f(st, sh));
+        })));
+        Task { rx: rrx, done: None }
+    }
+
     /// Run `f` on the keyboard thread. `caps` already has the user's override
     /// applied; call `caps.require(..)` before any write.
     pub fn spawn<T, F>(&self, f: F) -> Task<T>
@@ -524,48 +523,38 @@ impl Worker {
         T: Send + 'static,
         F: FnOnce(&mut Keyboard, &Capabilities) -> Result<T> + Send + 'static,
     {
-        let (rtx, rrx) = channel();
-        let job: Job = Box::new(move |st, sh| {
+        self.enqueue(move |st, sh| {
             st.hmk = None;
             if let Err(e) = connect(st, sh) {
                 let why = if e.is_empty() { sh.conn.lock().unwrap().error.clone().unwrap_or_default() } else { e };
-                let _ = rtx.send(Err(format!("keyboard not connected: {why}")));
-                return;
+                return Err(format!("keyboard not connected: {why}"));
             }
             let caps = sh.conn.lock().unwrap().effective_caps();
-            let kb = st.kb.as_mut().expect("connected");
-            let r = f(kb, &caps).map_err(|e| format!("{e:#}"));
+            let r = f(st.kb.as_mut().expect("connected"), &caps).map_err(|e| format!("{e:#}"));
             if let Err(msg) = &r
                 && is_connection_error(msg)
             {
                 mark_lost(st, sh, msg.clone());
             }
-            let _ = rtx.send(r);
-        });
-        let _ = self.tx.send(Msg::Job(job));
-        Task { rx: rrx, done: None }
+            r
+        })
     }
 
     /// Drop the connection and open it again.
     pub fn reconnect(&self) -> Task<()> {
-        let (rtx, rrx) = channel();
-        let job: Job = Box::new(move |st, sh| {
+        self.enqueue(move |st, sh| {
             st.kb = None;
             st.hmk = None;
-            st.clear_live_cache();
-            *sh.live.lock().unwrap() = None;
+            st.clear_live(sh);
             // Force prev_mode reset so CustomLibhmk reconnect bumps session too.
             st.usb_mode = UsbMode::Disconnected;
-            let r = match connect(st, sh) {
+            match connect(st, sh) {
                 Ok(_) => Ok(()),
                 Err(_) if st.usb_mode == UsbMode::CustomLibhmk => Ok(()),
                 Err(e) if e.is_empty() => Err(sh.conn.lock().unwrap().error.clone().unwrap_or_default()),
                 Err(e) => Err(e),
-            };
-            let _ = rtx.send(r);
-        });
-        let _ = self.tx.send(Msg::Job(job));
-        Task { rx: rrx, done: None }
+            }
+        })
     }
 
     /// Run a custom `libhmk` Raw HID job on the serialized keyboard thread,
@@ -575,28 +564,14 @@ impl Worker {
         T: Send + 'static,
         F: FnOnce(&mut LibhmkDevice) -> Result<T> + Send + 'static,
     {
-        let (rtx, rrx) = channel();
-        let job: Job = Box::new(move |st, sh| {
+        self.enqueue(move |st, sh| {
             st.kb = None;
-            let r = match st.ensure_hmk() {
-                Ok(dev) => f(dev).map_err(|e| format!("{e:#}")),
-                Err(e) => Err(format!("{e:#}")),
-            };
+            let r = st.ensure_hmk().and_then(f).map_err(|e| format!("{e:#}"));
             if r.is_err() {
-                st.hmk = None;
-                st.clear_live_cache();
-                *sh.live.lock().unwrap() = None;
-                st.hmk_retry_at = Instant::now() + Duration::from_millis(500);
-                let mode = st.detect_mode();
-                st.usb_mode = mode;
-                let mut c = sh.conn.lock().unwrap();
-                c.usb_mode = mode;
-                c.connected = false;
+                st.handle_hmk_err(sh, 500, false);
             }
-            let _ = rtx.send(r);
-        });
-        let _ = self.tx.send(Msg::Job(job));
-        Task { rx: rrx, done: None }
+            r
+        })
     }
 
     /// Run a custom `libhmk` Raw HID job on the serialized keyboard thread.
@@ -607,25 +582,15 @@ impl Worker {
         T: Send + 'static,
         F: FnOnce() -> Result<T> + Send + 'static,
     {
-        let (rtx, rrx) = channel();
-        let job: Job = Box::new(move |st, sh| {
+        self.enqueue(move |st, sh| {
             // Release cached libhmk handle before a self-opening job runs.
             st.hmk = None;
             let r = f().map_err(|e| format!("{e:#}"));
             if r.is_err() && st.kb.is_none() {
-                st.clear_live_cache();
-                *sh.live.lock().unwrap() = None;
-                st.hmk_retry_at = Instant::now() + Duration::from_millis(500);
-                let mode = st.detect_mode();
-                st.usb_mode = mode;
-                let mut c = sh.conn.lock().unwrap();
-                c.usb_mode = mode;
-                c.connected = false;
+                st.handle_hmk_err(sh, 500, false);
             }
-            let _ = rtx.send(r);
-        });
-        let _ = self.tx.send(Msg::Job(job));
-        Task { rx: rrx, done: None }
+            r
+        })
     }
 
     /// Run a raw USB job (such as DuckBread IAP firmware switching) on the serialized
@@ -637,8 +602,7 @@ impl Worker {
         T: Send + 'static,
         F: FnOnce(&mut Option<Keyboard>, &dyn Fn()) -> Result<T> + Send + 'static,
     {
-        let (rtx, rrx) = channel();
-        let job: Job = Box::new(move |st, sh| {
+        self.enqueue(move |st, sh| {
             st.hmk = None;
             st.clear_live_cache();
             let prev_mode = st.usb_mode;
@@ -647,20 +611,16 @@ impl Worker {
             // Refresh USB mode snapshot after raw USB operation
             let mode = if st.kb.is_some() { UsbMode::StockHe101 } else { st.detect_mode() };
             st.usb_mode = mode;
-            {
-                let mut c = sh.conn.lock().unwrap();
-                c.usb_mode = mode;
-                if st.kb.is_none() {
-                    c.connected = false;
-                }
-                if mode == UsbMode::CustomLibhmk && prev_mode != UsbMode::CustomLibhmk {
-                    c.product = "MAD60 HE V2 (libhmk)".to_string();
-                    c.session += 1;
-                }
+            let mut c = sh.conn.lock().unwrap();
+            c.usb_mode = mode;
+            if st.kb.is_none() {
+                c.connected = false;
             }
-            let _ = rtx.send(r);
-        });
-        let _ = self.tx.send(Msg::Job(job));
-        Task { rx: rrx, done: None }
+            if mode == UsbMode::CustomLibhmk && prev_mode != UsbMode::CustomLibhmk {
+                c.product = "MAD60 HE V2 (libhmk)".to_string();
+                c.session += 1;
+            }
+            r
+        })
     }
 }

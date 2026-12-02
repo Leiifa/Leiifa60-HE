@@ -77,78 +77,44 @@ pub struct Perf {
 
 /// Read everything in [`Perf`] (pure reads, the ones the web app sends on load).
 pub fn read_perf(kb: &mut Keyboard) -> Result<Perf> {
-    let actuation = proto::get_actuation_all(kb)?;
-    let rt = proto::get_rt_all(kb)?;
-    let deadzone = proto::get_deadzone(kb)?;
-    let competitive = perf::get_competitive_mode(kb)?.on;
-    let false_touch = perf::get_false_touch_prevention(kb)?.on;
-    let switch_types = proto::get_switch_types(kb)?;
-    let light = lighting::get_light_info(kb)?;
-    let custom_colors = lighting::get_custom_colors(kb)?;
     let keymap = keymap::get_keymap(kb)?;
-    let macros = keymap::get_macros(kb)?;
-    let mut dks = BTreeMap::new();
-    for slot in referenced_dks_slots(&keymap) {
-        dks.insert(slot, advanced::get_dks(kb, slot)?);
-    }
-    let mut tap_dance = BTreeMap::new();
-    for slot in referenced_td_slots(&keymap) {
-        tap_dance.insert(slot, advanced::get_tap_dance(kb, slot)?);
-    }
-    let key_pairs = advanced::get_key_pairs(kb)?;
-    let features = advanced::get_features(kb)?;
+    let dks = referenced_dks_slots(&keymap)
+        .into_iter()
+        .map(|s| Ok((s, advanced::get_dks(kb, s)?)))
+        .collect::<Result<_>>()?;
+    let tap_dance = referenced_td_slots(&keymap)
+        .into_iter()
+        .map(|s| Ok((s, advanced::get_tap_dance(kb, s)?)))
+        .collect::<Result<_>>()?;
     Ok(Perf {
-        actuation,
-        rt,
-        deadzone,
-        competitive,
-        false_touch,
-        switch_types,
-        light,
-        custom_colors,
+        actuation: proto::get_actuation_all(kb)?,
+        rt: proto::get_rt_all(kb)?,
+        deadzone: proto::get_deadzone(kb)?,
+        competitive: perf::get_competitive_mode(kb)?.on,
+        false_touch: perf::get_false_touch_prevention(kb)?.on,
+        switch_types: proto::get_switch_types(kb)?,
+        light: lighting::get_light_info(kb)?,
+        custom_colors: lighting::get_custom_colors(kb)?,
         keymap,
-        macros,
+        macros: keymap::get_macros(kb)?,
         dks,
         tap_dance,
-        key_pairs,
-        features,
+        key_pairs: advanced::get_key_pairs(kb)?,
+        features: advanced::get_features(kb)?,
     })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Area {
-    SwitchType,
-    Actuation,
-    RapidTrigger,
-    Deadzone,
-    Competitive,
-    FalseTouch,
-    Lighting,
-    CustomColors,
-    Keymap,
-    Macros,
-    Dks,
-    TapDance,
-    KeyPairs,
-    Features,
+    SwitchType, Actuation, RapidTrigger, Deadzone, Competitive, FalseTouch, Lighting,
+    CustomColors, Keymap, Macros, Dks, TapDance, KeyPairs, Features,
 }
 
 impl Area {
     pub const ALL: [Area; 14] = [
-        Area::SwitchType,
-        Area::Actuation,
-        Area::RapidTrigger,
-        Area::Deadzone,
-        Area::Competitive,
-        Area::FalseTouch,
-        Area::Lighting,
-        Area::CustomColors,
-        Area::Keymap,
-        Area::Macros,
-        Area::Dks,
-        Area::TapDance,
-        Area::KeyPairs,
-        Area::Features,
+        Area::SwitchType, Area::Actuation, Area::RapidTrigger, Area::Deadzone,
+        Area::Competitive, Area::FalseTouch, Area::Lighting, Area::CustomColors,
+        Area::Keymap, Area::Macros, Area::Dks, Area::TapDance, Area::KeyPairs, Area::Features,
     ];
 
     pub fn name(self) -> &'static str {
@@ -421,57 +387,66 @@ fn changed_keys(area: Area, a: &Perf, b: &Perf) -> Vec<usize> {
     }
 }
 
+fn group_by<K: PartialEq, V>(items: impl IntoIterator<Item = (K, V)>) -> Vec<(K, Vec<V>)> {
+    let mut groups: Vec<(K, Vec<V>)> = Vec::new();
+    for (k, v) in items {
+        match groups.iter_mut().find(|(g, _)| *g == k) {
+            Some((_, list)) => list.push(v),
+            None => groups.push((k, vec![v])),
+        }
+    }
+    groups
+}
+
+fn fmt_pct_change(label: &str, op: u8, np: u8, o_raw: u8, n_raw: u8) -> String {
+    if op == np {
+        format!("{label} → {np} % (raw {n_raw}, was {o_raw})")
+    } else {
+        format!("{label} → {np} % (was {op} %)")
+    }
+}
+
+fn feature_flags(f: &KeyboardFeatures) -> [(&'static str, bool); 4] {
+    [("NKRO", f.nkro), ("Win lock", f.win_lock), ("Mac mode", f.mac_mode), ("WASD swap", f.wasd_swap)]
+}
+
+fn pair_key_indices(p: &KeyPair) -> [usize; 2] {
+    [
+        proto::key_index(p.key1.0 as usize, p.key1.1 as usize),
+        proto::key_index(p.key2.0 as usize, p.key2.1 as usize),
+    ]
+}
+
+fn insert_changed_pair_keys(out: &mut BTreeSet<usize>, stored: &Perf, draft: &Perf) {
+    for (slot, pair) in changed_pair_slots(stored, draft) {
+        let old = stored.key_pairs.get(slot as usize).copied().unwrap_or_default();
+        for p in [old, pair] {
+            if p.mode != PairMode::None {
+                out.extend(pair_key_indices(&p));
+            }
+        }
+    }
+}
+
 /// The change list from `stored` to `draft`, grouped so keys that got the
 /// same new value share one line.
 pub fn changes(stored: &Perf, draft: &Perf) -> Vec<Change> {
     let mut out = Vec::new();
-    // switch type: group by (old, new)
-    let mut groups: Vec<((u8, u8), Vec<usize>)> = Vec::new();
-    for i in changed_keys(Area::SwitchType, stored, draft) {
-        let k = (stored.switch_types[i], draft.switch_types[i]);
-        match groups.iter_mut().find(|(g, _)| *g == k) {
-            Some((_, v)) => v.push(i),
-            None => groups.push((k, vec![i])),
-        }
-    }
-    for ((old, new), keys) in groups {
+    for ((old, new), keys) in group_by(changed_keys(Area::SwitchType, stored, draft).into_iter().map(|i| ((stored.switch_types[i], draft.switch_types[i]), i))) {
         out.push(Change {
             area: Area::SwitchType,
             text: format!("Switch: {} → {}, {} (was {})", key_list(&keys), switches::plain_name(new), type_text(new), type_text(old)),
             keys,
         });
     }
-    // actuation: group by (old, new)
-    let mut groups: Vec<((u16, u16), Vec<usize>)> = Vec::new();
-    for i in changed_keys(Area::Actuation, stored, draft) {
-        let k = (proto::mm_to_raw(stored.actuation[i]), proto::mm_to_raw(draft.actuation[i]));
-        match groups.iter_mut().find(|(g, _)| *g == k) {
-            Some((_, v)) => v.push(i),
-            None => groups.push((k, vec![i])),
-        }
-    }
-    for ((old, new), keys) in groups {
+    for ((old, new), keys) in group_by(changed_keys(Area::Actuation, stored, draft).into_iter().map(|i| ((proto::mm_to_raw(stored.actuation[i]), proto::mm_to_raw(draft.actuation[i])), i))) {
         out.push(Change {
             area: Area::Actuation,
-            text: format!(
-                "Actuation point: {} → {:.2} mm (was {:.2})",
-                key_list(&keys),
-                proto::raw_to_mm(new),
-                proto::raw_to_mm(old)
-            ),
+            text: format!("Actuation point: {} → {:.2} mm (was {:.2})", key_list(&keys), proto::raw_to_mm(new), proto::raw_to_mm(old)),
             keys,
         });
     }
-    // rapid trigger: group by new value text
-    let mut groups: Vec<(String, String, Vec<usize>)> = Vec::new();
-    for i in changed_keys(Area::RapidTrigger, stored, draft) {
-        let (old, new) = (rt_text(&stored.rt[i]), rt_text(&draft.rt[i]));
-        match groups.iter_mut().find(|(o, n, _)| *o == old && *n == new) {
-            Some((_, _, v)) => v.push(i),
-            None => groups.push((old, new, vec![i])),
-        }
-    }
-    for (old, new, keys) in groups {
+    for ((old, new), keys) in group_by(changed_keys(Area::RapidTrigger, stored, draft).into_iter().map(|i| ((rt_text(&stored.rt[i]), rt_text(&draft.rt[i])), i))) {
         out.push(Change { area: Area::RapidTrigger, text: format!("Rapid trigger: {} → {new} (was {old})", key_list(&keys)), keys });
     }
     if !Area::Deadzone.same(stored, draft) {
@@ -486,11 +461,7 @@ pub fn changes(stored: &Perf, draft: &Perf) -> Vec<Change> {
         out.push(Change { area: Area::Competitive, text: format!("Competitive mode: {}", on_off(draft.competitive)), keys: Vec::new() });
     }
     if stored.false_touch != draft.false_touch {
-        out.push(Change {
-            area: Area::FalseTouch,
-            text: format!("False-touch prevention: {}", on_off(draft.false_touch)),
-            keys: Vec::new(),
-        });
+        out.push(Change { area: Area::FalseTouch, text: format!("False-touch prevention: {}", on_off(draft.false_touch)), keys: Vec::new() });
     }
     if !same_light(&stored.light, &draft.light) {
         let (o, n) = (&stored.light, &draft.light);
@@ -500,72 +471,39 @@ pub fn changes(stored: &Perf, draft: &Perf) -> Vec<Change> {
             parts.push(format!("effect → {} (was {})", n.effect.plain_name(), o.effect.plain_name()));
         }
         if o.brightness != exp.brightness {
-            let (op, np) = (lighting::brightness_percent(o.brightness), lighting::brightness_percent(exp.brightness));
-            if op == np {
-                parts.push(format!("brightness → {np} % (raw {}, was {})", exp.brightness, o.brightness));
-            } else {
-                parts.push(format!("brightness → {np} % (was {op} %)"));
-            }
+            parts.push(fmt_pct_change("brightness", lighting::brightness_percent(o.brightness), lighting::brightness_percent(exp.brightness), o.brightness, exp.brightness));
         }
         if o.speed != exp.speed {
-            let (op, np) = (lighting::speed_percent(o.speed), lighting::speed_percent(exp.speed));
-            if op == np {
-                parts.push(format!("speed → {np} % (raw {}, was {})", exp.speed, o.speed));
-            } else {
-                parts.push(format!("speed → {np} % (was {op} %)"));
-            }
+            parts.push(fmt_pct_change("speed", lighting::speed_percent(o.speed), lighting::speed_percent(exp.speed), o.speed, exp.speed));
         }
-        let color_changed = o.color != n.color
+        if o.color != n.color
             && n.effect != lighting::Effect::Off
-            && LightInfo { brightness: o.brightness, ..*n }.expected_readback(Some(o)).color != o.color;
-        if color_changed {
+            && (LightInfo { brightness: o.brightness, ..*n }).expected_readback(Some(o)).color != o.color
+        {
             parts.push(format!("colour → {} (was {})", n.color.full_value(), o.color.full_value()));
         }
-        out.push(Change {
-            area: Area::Lighting,
-            text: format!("Backlight: {}", parts.join(", ")),
-            keys: Vec::new(),
-        });
+        out.push(Change { area: Area::Lighting, text: format!("Backlight: {}", parts.join(", ")), keys: Vec::new() });
     }
     // per-key colours: group by new colour (remembering old colour if uniform, else "mixed")
-    let mut color_groups: Vec<(Rgb, Option<Rgb>, Vec<usize>)> = Vec::new();
-    for i in changed_keys(Area::CustomColors, stored, draft) {
-        let old = custom_at(&stored.custom_colors, i).unwrap_or(Rgb::BLACK);
-        let new = custom_at(&draft.custom_colors, i).unwrap_or(Rgb::BLACK);
-        match color_groups.iter_mut().find(|(g, _, _)| *g == new) {
-            Some((_, prev_old, keys)) => {
-                if *prev_old != Some(old) {
-                    *prev_old = None;
-                }
-                keys.push(i);
-            }
-            None => color_groups.push((new, Some(old), vec![i])),
-        }
-    }
-    for (new, old, keys) in color_groups {
-        let was = match old {
-            Some(c) => c.to_string(),
-            None => "mixed".to_string(),
-        };
-        out.push(Change {
-            area: Area::CustomColors,
-            text: format!("Per-key colour: {} → {new} (was {was})", key_list(&keys)),
-            keys,
-        });
+    for (new, items) in group_by(changed_keys(Area::CustomColors, stored, draft).into_iter().map(|i| {
+        (custom_at(&draft.custom_colors, i).unwrap_or(Rgb::BLACK), (i, custom_at(&stored.custom_colors, i).unwrap_or(Rgb::BLACK)))
+    })) {
+        let first_old = items[0].1;
+        let was = if items.iter().all(|&(_, o)| o == first_old) { first_old.to_string() } else { "mixed".into() };
+        let keys: Vec<usize> = items.into_iter().map(|(i, _)| i).collect();
+        out.push(Change { area: Area::CustomColors, text: format!("Per-key colour: {} → {new} (was {was})", key_list(&keys)), keys });
     }
     // keymap: group per layer when many keys change, or list individual key bindings
     for layer in Layer::ALL {
         let l = layer as usize;
-        let mut diffs: Vec<(usize, u16, u16)> = Vec::new();
-        if l < stored.keymap.layers.len() && l < draft.keymap.layers.len() {
-            for i in 0..stored.keymap.layers[l].len().min(draft.keymap.layers[l].len()) {
-                let old = stored.keymap.layers[l][i];
-                let new = draft.keymap.layers[l][i];
-                if old != new {
-                    diffs.push((i, old, new));
-                }
-            }
-        }
+        let diffs: Vec<(usize, u16, u16)> = if l < stored.keymap.layers.len() && l < draft.keymap.layers.len() {
+            stored.keymap.layers[l].iter().zip(&draft.keymap.layers[l]).enumerate()
+                .filter(|(_, (o, n))| o != n)
+                .map(|(i, (&o, &n))| (i, o, n))
+                .collect()
+        } else {
+            Vec::new()
+        };
         if diffs.is_empty() {
             continue;
         }
@@ -573,13 +511,7 @@ pub fn changes(stored: &Perf, draft: &Perf) -> Vec<Change> {
             for (i, old, new) in diffs {
                 out.push(Change {
                     area: Area::Keymap,
-                    text: format!(
-                        "Keymap ({}): {} → {} (was {})",
-                        layer.name(),
-                        key_name(i),
-                        keymap::describe(new),
-                        keymap::describe(old)
-                    ),
+                    text: format!("Keymap ({}): {} → {} (was {})", layer.name(), key_name(i), keymap::describe(new), keymap::describe(old)),
                     keys: vec![i],
                 });
             }
@@ -592,39 +524,31 @@ pub fn changes(stored: &Perf, draft: &Perf) -> Vec<Change> {
             });
         }
     }
-    // macros: report changed slots
     if !Area::Macros.same(stored, draft) {
         let n = stored.macros.macros.len().max(draft.macros.macros.len());
-        let mut changed_slots = Vec::new();
-        for s in 0..n {
+        let changed_slots: Vec<String> = (0..n).filter_map(|s| {
             let a = stored.macros.macros.get(s).map(Vec::as_slice).unwrap_or(&[]);
             let b = draft.macros.macros.get(s).map(Vec::as_slice).unwrap_or(&[]);
-            if a != b {
-                changed_slots.push(format!("M{} ({} actions)", s + 1, b.len()));
-            }
-        }
-        out.push(Change {
-            area: Area::Macros,
-            text: format!("Macros: {}", changed_slots.join(", ")),
-            keys: Vec::new(),
-        });
+            (a != b).then(|| format!("M{} ({} actions)", s + 1, b.len()))
+        }).collect();
+        out.push(Change { area: Area::Macros, text: format!("Macros: {}", changed_slots.join(", ")), keys: Vec::new() });
     }
-    // DKS & Tap-dance (MT & TGL) slots (scan draft keymap once)
-    let dks_diffs = dks_diff(stored, draft);
-    let td_diffs = td_diff(stored, draft);
+    let (dks_diffs, td_diffs) = (dks_diff(stored, draft), td_diff(stored, draft));
     let adv_bindings: Vec<advanced::AdvancedBinding> = if dks_diffs.is_empty() && td_diffs.is_empty() {
         Vec::new()
     } else {
         iter_advanced_bindings(&draft.keymap).collect()
     };
+    let binding_keys = |pred: &dyn Fn(AdvancedRef) -> bool| -> (Vec<usize>, String) {
+        let keys: Vec<usize> = adv_bindings.iter().filter(|b| pred(b.target))
+            .map(|b| proto::key_index(b.row as usize, b.col as usize)).collect();
+        let label = key_list(&keys);
+        (keys, label)
+    };
     for (slot, dks) in dks_diffs {
         let active_n = dks.bindings.iter().filter(|b| b.keycode != 0).count();
-        let keys: Vec<usize> = adv_bindings
-            .iter()
-            .filter(|b| b.target == AdvancedRef::Dks(slot))
-            .map(|b| proto::key_index(b.row as usize, b.col as usize))
-            .collect();
-        let where_str = if keys.is_empty() { format!("slot {slot}") } else { key_list(&keys) };
+        let (keys, list) = binding_keys(&|t| t == AdvancedRef::Dks(slot));
+        let where_str = if keys.is_empty() { format!("slot {slot}") } else { list };
         out.push(Change {
             area: Area::Dks,
             text: format!("DKS ({where_str}): {active_n} {}", if active_n == 1 { "binding" } else { "bindings" }),
@@ -632,77 +556,32 @@ pub fn changes(stored: &Perf, draft: &Perf) -> Vec<Change> {
         });
     }
     for (slot, td) in td_diffs {
-        let is_mt = slot <= MT_LAST;
-        let keys: Vec<usize> = adv_bindings
-            .iter()
-            .filter(|b| match b.target {
-                AdvancedRef::Mt(s) | AdvancedRef::Tgl(s) => s == slot,
-                _ => false,
-            })
-            .map(|b| proto::key_index(b.row as usize, b.col as usize))
-            .collect();
-        let where_str = if keys.is_empty() { format!("slot {slot}") } else { key_list(&keys) };
-        let text = if is_mt {
-            format!(
-                "Mod Tap ({where_str}): tap {}, hold {} ({} ms)",
-                keymap::describe(td.tap),
-                keymap::describe(td.hold),
-                td.timer_ms
-            )
+        let (keys, list) = binding_keys(&|t| matches!(t, AdvancedRef::Mt(s) | AdvancedRef::Tgl(s) if s == slot));
+        let where_str = if keys.is_empty() { format!("slot {slot}") } else { list };
+        let text = if slot <= MT_LAST {
+            format!("Mod Tap ({where_str}): tap {}, hold {} ({} ms)", keymap::describe(td.tap), keymap::describe(td.hold), td.timer_ms)
         } else {
             format!("Toggle Key ({where_str}): {}", keymap::describe(td.tap))
         };
         out.push(Change { area: Area::TapDance, text, keys });
     }
-    // Key pairs (Rappy Snappy / SOCD)
     for (slot, pair) in changed_pair_slots(stored, draft) {
         let old = stored.key_pairs.get(slot as usize).copied().unwrap_or_default();
-        if pair.mode == PairMode::None {
-            let k1 = proto::key_index(old.key1.0 as usize, old.key1.1 as usize);
-            let k2 = proto::key_index(old.key2.0 as usize, old.key2.1 as usize);
-            out.push(Change {
-                area: Area::KeyPairs,
-                text: format!("{}: removed {} + {}", pair_mode_name(old.mode), key_name(k1), key_name(k2)),
-                keys: vec![k1, k2],
-            });
+        let (src, text) = if pair.mode == PairMode::None {
+            let [k1, k2] = pair_key_indices(&old);
+            ([k1, k2], format!("{}: removed {} + {}", pair_mode_name(old.mode), key_name(k1), key_name(k2)))
         } else {
-            let k1 = proto::key_index(pair.key1.0 as usize, pair.key1.1 as usize);
-            let k2 = proto::key_index(pair.key2.0 as usize, pair.key2.1 as usize);
-            out.push(Change {
-                area: Area::KeyPairs,
-                text: format!(
-                    "{}: {} + {} ({:.2} mm, RT {})",
-                    pair_mode_name(pair.mode),
-                    key_name(k1),
-                    key_name(k2),
-                    pair.travel_mm,
-                    on_off(pair.rapid_trigger)
-                ),
-                keys: vec![k1, k2],
-            });
-        }
+            let [k1, k2] = pair_key_indices(&pair);
+            ([k1, k2], format!("{}: {} + {} ({:.2} mm, RT {})", pair_mode_name(pair.mode), key_name(k1), key_name(k2), pair.travel_mm, on_off(pair.rapid_trigger)))
+        };
+        out.push(Change { area: Area::KeyPairs, text, keys: src.to_vec() });
     }
-    // Keyboard feature switches
     if !same_features(&stored.features, &draft.features) {
-        let (o, n) = (stored.features, draft.features);
-        let mut parts = Vec::new();
-        if o.nkro != n.nkro {
-            parts.push(format!("NKRO {}", on_off(n.nkro)));
-        }
-        if o.win_lock != n.win_lock {
-            parts.push(format!("Win lock {}", on_off(n.win_lock)));
-        }
-        if o.mac_mode != n.mac_mode {
-            parts.push(format!("Mac mode {}", on_off(n.mac_mode)));
-        }
-        if o.wasd_swap != n.wasd_swap {
-            parts.push(format!("WASD swap {}", on_off(n.wasd_swap)));
-        }
-        out.push(Change {
-            area: Area::Features,
-            text: format!("Keyboard switches: {}", parts.join(", ")),
-            keys: Vec::new(),
-        });
+        let parts: Vec<String> = feature_flags(&stored.features).into_iter().zip(feature_flags(&draft.features))
+            .filter(|((_, o), (_, n))| o != n)
+            .map(|((name, _), (_, n))| format!("{name} {}", on_off(n)))
+            .collect();
+        out.push(Change { area: Area::Features, text: format!("Keyboard switches: {}", parts.join(", ")), keys: Vec::new() });
     }
     out
 }
@@ -761,28 +640,14 @@ impl Drafts {
 
     /// Keys with an unsaved change (they get a dot on the keyboard).
     pub fn dirty_keys(&self) -> BTreeSet<usize> {
-        match (&self.stored, &self.draft) {
-            (Some(s), Some(d)) => {
-                let mut out: BTreeSet<usize> = [Area::SwitchType, Area::Actuation, Area::RapidTrigger, Area::CustomColors]
-                    .iter()
-                    .flat_map(|&a| changed_keys(a, s, d))
-                    .collect();
-                for (_, i, _) in changed_keymap_entries(s, d) {
-                    out.insert(i);
-                }
-                for (slot, pair) in changed_pair_slots(s, d) {
-                    let old = s.key_pairs.get(slot as usize).copied().unwrap_or_default();
-                    for p in [old, pair] {
-                        if p.mode != PairMode::None {
-                            out.insert(proto::key_index(p.key1.0 as usize, p.key1.1 as usize));
-                            out.insert(proto::key_index(p.key2.0 as usize, p.key2.1 as usize));
-                        }
-                    }
-                }
-                out
-            }
-            _ => BTreeSet::new(),
-        }
+        let (Some(s), Some(d)) = (&self.stored, &self.draft) else { return BTreeSet::new() };
+        let mut out: BTreeSet<usize> = [Area::SwitchType, Area::Actuation, Area::RapidTrigger, Area::CustomColors]
+            .iter()
+            .flat_map(|&a| changed_keys(a, s, d))
+            .collect();
+        out.extend(changed_keymap_entries(s, d).into_iter().map(|(_, i, _)| i));
+        insert_changed_pair_keys(&mut out, s, d);
+        out
     }
 
     /// Keys with an unsaved keymap or advanced-key change on `layer`.
@@ -791,23 +656,21 @@ impl Drafts {
         let l = layer as usize;
         let mut out = BTreeSet::new();
         if l < s.keymap.layers.len() && l < d.keymap.layers.len() {
-            for i in 0..s.keymap.layers[l].len().min(d.keymap.layers[l].len()) {
-                if s.keymap.layers[l][i] != d.keymap.layers[l][i] {
+            for (i, (a, b)) in s.keymap.layers[l].iter().zip(&d.keymap.layers[l]).enumerate() {
+                if a != b {
                     out.insert(i);
                 }
             }
         }
         let changed_dks: BTreeSet<u8> = dks_diff(s, d).into_iter().map(|(slot, _)| slot).collect();
         let changed_td: BTreeSet<u8> = td_diff(s, d).into_iter().map(|(slot, _)| slot).collect();
-        for b in iter_advanced_bindings(&d.keymap) {
-            if b.layer as usize == l {
-                let hit = match b.target {
-                    AdvancedRef::Dks(slot) => changed_dks.contains(&slot),
-                    AdvancedRef::Mt(slot) | AdvancedRef::Tgl(slot) => changed_td.contains(&slot),
-                };
-                if hit {
-                    out.insert(proto::key_index(b.row as usize, b.col as usize));
-                }
+        for b in iter_advanced_bindings(&d.keymap).filter(|b| b.layer as usize == l) {
+            let hit = match b.target {
+                AdvancedRef::Dks(slot) => changed_dks.contains(&slot),
+                AdvancedRef::Mt(slot) | AdvancedRef::Tgl(slot) => changed_td.contains(&slot),
+            };
+            if hit {
+                out.insert(proto::key_index(b.row as usize, b.col as usize));
             }
         }
         out
@@ -816,17 +679,10 @@ impl Drafts {
     /// Keys with an unsaved advanced-key change on `layer` (includes RS/SOCD pairs on WinBase).
     pub fn dirty_advanced_keys(&self, layer: Layer) -> BTreeSet<usize> {
         let mut out = self.dirty_keymap_keys(layer);
-        let (Some(s), Some(d)) = (&self.stored, &self.draft) else { return out };
-        if layer == Layer::WinBase {
-            for (slot, pair) in changed_pair_slots(s, d) {
-                let old = s.key_pairs.get(slot as usize).copied().unwrap_or_default();
-                for p in [old, pair] {
-                    if p.mode != PairMode::None {
-                        out.insert(proto::key_index(p.key1.0 as usize, p.key1.1 as usize));
-                        out.insert(proto::key_index(p.key2.0 as usize, p.key2.1 as usize));
-                    }
-                }
-            }
+        if layer == Layer::WinBase
+            && let (Some(s), Some(d)) = (&self.stored, &self.draft)
+        {
+            insert_changed_pair_keys(&mut out, s, d);
         }
         out
     }
@@ -902,38 +758,12 @@ impl Drafts {
 
     pub fn undo(&mut self) -> bool {
         self.group = None;
-        match (self.undo.pop(), self.draft.take()) {
-            (Some(prev), Some(cur)) => {
-                self.redo.push(cur);
-                self.draft = Some(prev);
-                true
-            }
-            (prev, cur) => {
-                if let Some(p) = prev {
-                    self.undo.push(p);
-                }
-                self.draft = cur;
-                false
-            }
-        }
+        step_history(&mut self.undo, &mut self.redo, &mut self.draft)
     }
 
     pub fn redo(&mut self) -> bool {
         self.group = None;
-        match (self.redo.pop(), self.draft.take()) {
-            (Some(next), Some(cur)) => {
-                self.undo.push(cur);
-                self.draft = Some(next);
-                true
-            }
-            (next, cur) => {
-                if let Some(n) = next {
-                    self.redo.push(n);
-                }
-                self.draft = cur;
-                false
-            }
-        }
+        step_history(&mut self.redo, &mut self.undo, &mut self.draft)
     }
 
     /// Drop every unsaved edit. Can be undone.
@@ -974,91 +804,69 @@ impl Drafts {
     }
 }
 
+fn step_history(from: &mut Vec<Perf>, to: &mut Vec<Perf>, draft: &mut Option<Perf>) -> bool {
+    match (from.pop(), draft.take()) {
+        (Some(next), Some(cur)) => {
+            to.push(cur);
+            *draft = Some(next);
+            true
+        }
+        (next, cur) => {
+            if let Some(n) = next {
+                from.push(n);
+            }
+            *draft = cur;
+            false
+        }
+    }
+}
+
 /// `draft` was made on top of `old`; move its edits on top of `fresh`.
 fn rebase(old: &Perf, draft: &Perf, fresh: &Perf) -> Perf {
     let mut out = fresh.clone();
     for i in changed_keys(Area::SwitchType, old, draft) {
-        if i < out.switch_types.len() {
-            out.switch_types[i] = draft.switch_types[i];
-        }
+        if let Some(slot) = out.switch_types.get_mut(i) { *slot = draft.switch_types[i]; }
     }
     for i in changed_keys(Area::Actuation, old, draft) {
-        if i < out.actuation.len() {
-            out.actuation[i] = draft.actuation[i];
-        }
+        if let Some(slot) = out.actuation.get_mut(i) { *slot = draft.actuation[i]; }
     }
     for i in changed_keys(Area::RapidTrigger, old, draft) {
-        if i < out.rt.len() {
-            out.rt[i] = draft.rt[i];
-        }
+        if let Some(slot) = out.rt.get_mut(i) { *slot = draft.rt[i]; }
     }
     for a in [Area::Deadzone, Area::Competitive, Area::FalseTouch] {
-        if !a.same(old, draft) {
-            a.copy(&mut out, draft);
-        }
+        if !a.same(old, draft) { a.copy(&mut out, draft); }
     }
-    if old.light.effect != draft.light.effect {
-        out.light.effect = draft.light.effect;
-    }
-    if old.light.brightness != draft.light.brightness {
-        out.light.brightness = draft.light.brightness;
-    }
-    if old.light.speed != draft.light.speed {
-        out.light.speed = draft.light.speed;
-    }
-    if old.light.color != draft.light.color {
-        out.light.color = draft.light.color;
-    }
+    if old.light.effect != draft.light.effect { out.light.effect = draft.light.effect; }
+    if old.light.brightness != draft.light.brightness { out.light.brightness = draft.light.brightness; }
+    if old.light.speed != draft.light.speed { out.light.speed = draft.light.speed; }
+    if old.light.color != draft.light.color { out.light.color = draft.light.color; }
     for i in changed_keys(Area::CustomColors, old, draft) {
-        let (r, c) = (i / COLS, i % COLS);
-        if let Some(cell) = out.custom_colors.rows.get_mut(r).and_then(|row| row.get_mut(c))
-            && let Some(val) = custom_at(&draft.custom_colors, i)
-        {
+        if let (Some(cell), Some(val)) = (out.custom_colors.rows.get_mut(i / COLS).and_then(|r| r.get_mut(i % COLS)), custom_at(&draft.custom_colors, i)) {
             *cell = val;
         }
     }
     for (l, i, code) in changed_keymap_entries(old, draft) {
-        if let Some(cell) = out.keymap.layers.get_mut(l as usize).and_then(|layer| layer.get_mut(i)) {
-            *cell = code;
-        }
+        if let Some(cell) = out.keymap.layers.get_mut(l as usize).and_then(|layer| layer.get_mut(i)) { *cell = code; }
     }
     if !Area::Macros.same(old, draft) {
         let n = old.macros.macros.len().max(draft.macros.macros.len());
-        if out.macros.macros.len() < n {
-            out.macros.macros.resize(n, Vec::new());
-        }
+        if out.macros.macros.len() < n { out.macros.macros.resize(n, Vec::new()); }
         for (s, slot) in out.macros.macros.iter_mut().enumerate().take(n) {
             let a = old.macros.macros.get(s).map(Vec::as_slice).unwrap_or(&[]);
             let b = draft.macros.macros.get(s).map(Vec::as_slice).unwrap_or(&[]);
-            if a != b {
-                *slot = b.to_vec();
-            }
+            if a != b { *slot = b.to_vec(); }
         }
     }
-    for (slot, dks) in dks_diff(old, draft) {
-        out.dks.insert(slot, dks);
-    }
-    for (slot, td) in td_diff(old, draft) {
-        out.tap_dance.insert(slot, td);
-    }
+    out.dks.extend(dks_diff(old, draft));
+    out.tap_dance.extend(td_diff(old, draft));
     prune_unreferenced_slots(&mut out);
     for (slot, pair) in changed_pair_slots(old, draft) {
-        if let Some(cell) = out.key_pairs.get_mut(slot as usize) {
-            *cell = pair;
-        }
+        if let Some(cell) = out.key_pairs.get_mut(slot as usize) { *cell = pair; }
     }
-    if old.features.wasd_swap != draft.features.wasd_swap {
-        out.features.wasd_swap = draft.features.wasd_swap;
-    }
-    if old.features.mac_mode != draft.features.mac_mode {
-        out.features.mac_mode = draft.features.mac_mode;
-    }
-    if old.features.win_lock != draft.features.win_lock {
-        out.features.win_lock = draft.features.win_lock;
-    }
-    if old.features.nkro != draft.features.nkro {
-        out.features.nkro = draft.features.nkro;
-    }
+    if old.features.wasd_swap != draft.features.wasd_swap { out.features.wasd_swap = draft.features.wasd_swap; }
+    if old.features.mac_mode != draft.features.mac_mode { out.features.mac_mode = draft.features.mac_mode; }
+    if old.features.win_lock != draft.features.win_lock { out.features.win_lock = draft.features.win_lock; }
+    if old.features.nkro != draft.features.nkro { out.features.nkro = draft.features.nkro; }
     out
 }
 
@@ -1277,16 +1085,28 @@ fn check_draft_advanced_room(p: &Perf, layer: Layer, row: u8, col: u8) -> Result
     Ok(())
 }
 
+fn alloc_draft_key_slot(
+    p: &Perf,
+    layer: Layer,
+    row: u8,
+    col: u8,
+    label: &str,
+    kind: fn(AdvancedRef) -> Option<u8>,
+    first: u8,
+    last: u8,
+) -> Result<u8> {
+    ensure!(is_real_key(proto::key_index(row as usize, col as usize)), "refusing to place {label} on empty slot ({row}, {col})");
+    check_draft_advanced_room(p, layer, row, col)?;
+    pick_draft_slot(p, layer, row, col, kind, first, last)
+}
+
 /// Bind or update a DKS on `(layer, row, col)` in the draft.
 pub fn set_dks_on_key(p: &mut Perf, layer: Layer, row: u8, col: u8, dks: Dks) -> Result<u8> {
-    let i = proto::key_index(row as usize, col as usize);
-    ensure!(is_real_key(i), "refusing to place DKS on empty slot ({row}, {col})");
     for b in &dks.bindings {
         ensure!(b.status & !DKS_STATUS_MASK == 0, "DKS status uses bits above bit 9");
         keymap::check_writable(b.keycode)?;
     }
-    check_draft_advanced_room(p, layer, row, col)?;
-    let slot = pick_draft_slot(p, layer, row, col, |r| if let AdvancedRef::Dks(s) = r { Some(s) } else { None }, 0, DKS_SLOTS - 1)?;
+    let slot = alloc_draft_key_slot(p, layer, row, col, "DKS", |r| if let AdvancedRef::Dks(s) = r { Some(s) } else { None }, 0, DKS_SLOTS - 1)?;
     p.dks.insert(slot, dks);
     p.keymap.set(layer, row, col, advanced::dks_keycode(slot));
     prune_unreferenced_slots(p);
@@ -1295,15 +1115,9 @@ pub fn set_dks_on_key(p: &mut Perf, layer: Layer, row: u8, col: u8, dks: Dks) ->
 
 /// Bind or update a Mod Tap (Hold/Tap) on `(layer, row, col)` in the draft.
 pub fn set_mt_on_key(p: &mut Perf, layer: Layer, row: u8, col: u8, mt: HoldTap) -> Result<u8> {
-    let i = proto::key_index(row as usize, col as usize);
-    ensure!(is_real_key(i), "refusing to place Mod Tap on empty slot ({row}, {col})");
     ensure!(mt.tap <= 0xFF && mt.hold <= 0xFF, "Mod Tap keys must be basic keycodes (0x00..=0xFF)");
-    ensure!(
-        (MT_HOLD_MS_MIN..=MT_HOLD_MS_MAX).contains(&mt.hold_ms),
-        "Mod Tap hold time must be {MT_HOLD_MS_MIN}..={MT_HOLD_MS_MAX} ms"
-    );
-    check_draft_advanced_room(p, layer, row, col)?;
-    let slot = pick_draft_slot(p, layer, row, col, |r| if let AdvancedRef::Mt(s) = r { Some(s) } else { None }, 0, MT_LAST)?;
+    ensure!((MT_HOLD_MS_MIN..=MT_HOLD_MS_MAX).contains(&mt.hold_ms), "Mod Tap hold time must be {MT_HOLD_MS_MIN}..={MT_HOLD_MS_MAX} ms");
+    let slot = alloc_draft_key_slot(p, layer, row, col, "Mod Tap", |r| if let AdvancedRef::Mt(s) = r { Some(s) } else { None }, 0, MT_LAST)?;
     p.tap_dance.insert(slot, TapDance { tap: mt.tap, hold: mt.hold, timer_ms: mt.hold_ms });
     p.keymap.set(layer, row, col, advanced::tap_dance_keycode(slot));
     prune_unreferenced_slots(p);
@@ -1312,19 +1126,8 @@ pub fn set_mt_on_key(p: &mut Perf, layer: Layer, row: u8, col: u8, mt: HoldTap) 
 
 /// Bind or update a Toggle Key (TGL) on `(layer, row, col)` in the draft.
 pub fn set_tgl_on_key(p: &mut Perf, layer: Layer, row: u8, col: u8, tgl: Toggle) -> Result<u8> {
-    let i = proto::key_index(row as usize, col as usize);
-    ensure!(is_real_key(i), "refusing to place Toggle Key on empty slot ({row}, {col})");
     keymap::check_writable(tgl.key)?;
-    check_draft_advanced_room(p, layer, row, col)?;
-    let slot = pick_draft_slot(
-        p,
-        layer,
-        row,
-        col,
-        |r| if let AdvancedRef::Tgl(s) = r { Some(s) } else { None },
-        TGL_FIRST,
-        TGL_LAST,
-    )?;
+    let slot = alloc_draft_key_slot(p, layer, row, col, "Toggle Key", |r| if let AdvancedRef::Tgl(s) = r { Some(s) } else { None }, TGL_FIRST, TGL_LAST)?;
     p.tap_dance.insert(slot, TapDance { tap: tgl.key, hold: 0, timer_ms: TGL_TIMER_MS });
     p.keymap.set(layer, row, col, advanced::tap_dance_keycode(slot));
     prune_unreferenced_slots(p);
@@ -1385,11 +1188,9 @@ pub fn remove_pair_in_draft(p: &mut Perf, slot: u8) {
 /// slots and out-of-range positions are ignored so they can never be touched.
 pub fn set_custom_color(p: &mut Perf, keys: &[usize], c: Rgb) {
     for &i in keys {
-        let (r, col) = (i / COLS, i % COLS);
-        if i >= KEYS || EMPTY_POSITIONS.contains(&(r as u8, col as u8)) || keymap::physical_key(r as u8, col as u8).is_none() {
-            continue;
-        }
-        if let Some(cell) = p.custom_colors.rows.get_mut(r).and_then(|row| row.get_mut(col)) {
+        if is_real_key(i)
+            && let Some(cell) = p.custom_colors.rows.get_mut(i / COLS).and_then(|row| row.get_mut(i % COLS))
+        {
             *cell = c;
         }
     }
@@ -1479,129 +1280,66 @@ impl Plan {
     }
 
     pub fn areas(&self) -> Vec<Area> {
-        let mut v = Vec::new();
-        if !self.switch_types.is_empty() {
-            v.push(Area::SwitchType);
-        }
-        if !self.actuation.is_empty() {
-            v.push(Area::Actuation);
-        }
-        if !self.rt.is_empty() {
-            v.push(Area::RapidTrigger);
-        }
-        if self.deadzone.is_some() {
-            v.push(Area::Deadzone);
-        }
-        if self.competitive.is_some() {
-            v.push(Area::Competitive);
-        }
-        if self.false_touch.is_some() {
-            v.push(Area::FalseTouch);
-        }
-        if self.light.is_some() {
-            v.push(Area::Lighting);
-        }
-        if !self.custom_colors.is_empty() {
-            v.push(Area::CustomColors);
-        }
-        if !self.dks.is_empty() {
-            v.push(Area::Dks);
-        }
-        if !self.tap_dance.is_empty() {
-            v.push(Area::TapDance);
-        }
-        if !self.keymap.is_empty() {
-            v.push(Area::Keymap);
-        }
-        if self.macros.is_some() {
-            v.push(Area::Macros);
-        }
-        if !self.key_pairs.is_empty() {
-            v.push(Area::KeyPairs);
-        }
-        if self.features.is_some() {
-            v.push(Area::Features);
-        }
-        v
+        [
+            (!self.switch_types.is_empty(), Area::SwitchType),
+            (!self.actuation.is_empty(), Area::Actuation),
+            (!self.rt.is_empty(), Area::RapidTrigger),
+            (self.deadzone.is_some(), Area::Deadzone),
+            (self.competitive.is_some(), Area::Competitive),
+            (self.false_touch.is_some(), Area::FalseTouch),
+            (self.light.is_some(), Area::Lighting),
+            (!self.custom_colors.is_empty(), Area::CustomColors),
+            (!self.dks.is_empty(), Area::Dks),
+            (!self.tap_dance.is_empty(), Area::TapDance),
+            (!self.keymap.is_empty(), Area::Keymap),
+            (self.macros.is_some(), Area::Macros),
+            (!self.key_pairs.is_empty(), Area::KeyPairs),
+            (self.features.is_some(), Area::Features),
+        ]
+        .into_iter()
+        .filter_map(|(has, area)| has.then_some(area))
+        .collect()
     }
 
     /// The values the keyboard should hold afterwards, built on `fresh`
     /// (read-modify-write: every position not in the plan keeps its value).
     pub fn merged(&self, fresh: &Perf) -> Perf {
         let mut out = fresh.clone();
-        for &(i, t) in &self.switch_types {
-            out.switch_types[i] = t;
-        }
-        for &(i, v) in &self.actuation {
-            out.actuation[i] = v;
-        }
-        for &(i, v) in &self.rt {
-            out.rt[i] = v;
-        }
-        if let Some(d) = self.deadzone {
-            out.deadzone = d;
-        }
-        if let Some(c) = self.competitive {
-            out.competitive = c;
-        }
-        if let Some(f) = self.false_touch {
-            out.false_touch = f;
-        }
-        if let Some(li) = self.light {
-            out.light = li;
-        }
+        for &(i, t) in &self.switch_types { out.switch_types[i] = t; }
+        for &(i, v) in &self.actuation { out.actuation[i] = v; }
+        for &(i, v) in &self.rt { out.rt[i] = v; }
+        if let Some(d) = self.deadzone { out.deadzone = d; }
+        if let Some(c) = self.competitive { out.competitive = c; }
+        if let Some(f) = self.false_touch { out.false_touch = f; }
+        if let Some(li) = self.light { out.light = li; }
         for &(i, c) in &self.custom_colors {
-            if let Some(cell) = out.custom_colors.rows.get_mut(i / COLS).and_then(|row| row.get_mut(i % COLS)) {
-                *cell = c;
-            }
+            if let Some(cell) = out.custom_colors.rows.get_mut(i / COLS).and_then(|row| row.get_mut(i % COLS)) { *cell = c; }
         }
         for &(l, i, code) in &self.keymap {
-            if let Some(cell) = out.keymap.layers.get_mut(l as usize).and_then(|layer| layer.get_mut(i)) {
-                *cell = code;
-            }
+            if let Some(cell) = out.keymap.layers.get_mut(l as usize).and_then(|layer| layer.get_mut(i)) { *cell = code; }
         }
-        if let Some(m) = &self.macros {
-            out.macros.macros = m.clone();
-        }
-        for &(slot, dks) in &self.dks {
-            out.dks.insert(slot, dks);
-        }
-        for &(slot, td) in &self.tap_dance {
-            out.tap_dance.insert(slot, td);
-        }
+        if let Some(m) = &self.macros { out.macros.macros = m.clone(); }
+        out.dks.extend(self.dks.iter().copied());
+        out.tap_dance.extend(self.tap_dance.iter().copied());
         prune_unreferenced_slots(&mut out);
         for &(slot, pair) in &self.key_pairs {
-            if let Some(cell) = out.key_pairs.get_mut(slot as usize) {
-                *cell = pair;
-            }
+            if let Some(cell) = out.key_pairs.get_mut(slot as usize) { *cell = pair; }
         }
         if let Some(f) = self.features {
-            out.features = KeyboardFeatures {
-                rgb_area: fresh.features.rgb_area, // always preserve rgb_area as read
-                wasd_swap: f.wasd_swap,
-                mac_mode: f.mac_mode,
-                win_lock: f.win_lock,
-                nkro: f.nkro,
-            };
+            out.features = KeyboardFeatures { rgb_area: fresh.features.rgb_area, ..f };
         }
         out
     }
 
     /// Refuse anything aimed at an empty matrix slot or outside the matrix.
     pub fn check_positions(&self) -> Result<()> {
-        let keys = self
-            .switch_types
-            .iter()
-            .map(|(i, _)| *i)
+        let keys = self.switch_types.iter().map(|(i, _)| *i)
             .chain(self.actuation.iter().map(|(i, _)| *i))
             .chain(self.rt.iter().map(|(i, _)| *i))
             .chain(self.custom_colors.iter().map(|(i, _)| *i))
             .chain(self.keymap.iter().map(|(_, i, _)| *i));
         for i in keys {
-            let (r, c) = ((i / COLS) as u8, (i % COLS) as u8);
-            if i >= KEYS || EMPTY_POSITIONS.contains(&(r, c)) || keymap::physical_key(r, c).is_none() {
-                bail!("refusing to write row {r}, col {c}: there is no key there");
-            }
+            ensure!(is_real_key(i), "refusing to write row {}, col {}: there is no key there", i / COLS, i % COLS);
         }
         for &(l, _, _) in &self.keymap {
             ensure!((l as usize) < LAYERS, "layer {l} out of range (0..{LAYERS})");
@@ -1609,10 +1347,7 @@ impl Plan {
         for &(_, pair) in &self.key_pairs {
             if pair.mode != PairMode::None {
                 for (r, c) in [pair.key1, pair.key2] {
-                    let i = proto::key_index(r as usize, c as usize);
-                    if i >= KEYS || EMPTY_POSITIONS.contains(&(r, c)) || keymap::physical_key(r, c).is_none() {
-                        bail!("refusing to bind key pair to empty slot row {r}, col {c}");
-                    }
+                    ensure!(is_real_key(proto::key_index(r as usize, c as usize)), "refusing to bind key pair to empty slot row {r}, col {c}");
                 }
             }
         }
@@ -1855,23 +1590,12 @@ pub fn differences(area: Area, expected: &Perf, got: &Perf) -> Vec<String> {
                 format!("pair slot {s}: {} (expected {})", pair_mode_name(g.mode), pair_mode_name(e.mode))
             })
             .collect(),
-        Area::Features => {
-            let (e, g) = (expected.features, got.features);
-            let mut out = Vec::new();
-            if e.nkro != g.nkro {
-                out.push(format!("NKRO {} (expected {})", on_off(g.nkro), on_off(e.nkro)));
-            }
-            if e.win_lock != g.win_lock {
-                out.push(format!("Win lock {} (expected {})", on_off(g.win_lock), on_off(e.win_lock)));
-            }
-            if e.mac_mode != g.mac_mode {
-                out.push(format!("Mac mode {} (expected {})", on_off(g.mac_mode), on_off(e.mac_mode)));
-            }
-            if e.wasd_swap != g.wasd_swap {
-                out.push(format!("WASD swap {} (expected {})", on_off(g.wasd_swap), on_off(e.wasd_swap)));
-            }
-            out
-        }
+        Area::Features => feature_flags(&expected.features)
+            .into_iter()
+            .zip(feature_flags(&got.features))
+            .filter(|((_, e), (_, g))| e != g)
+            .map(|((name, e), (_, g))| format!("{name} {} (expected {})", on_off(g), on_off(e)))
+            .collect(),
         _ if area.same(expected, got) => Vec::new(),
         Area::Deadzone => vec![format!(
             "deadzone top {:.2} / bottom {:.2} mm (expected {:.2} / {:.2})",
@@ -2167,6 +1891,14 @@ mod tests {
         d
     }
 
+    fn change_texts(d: &Drafts) -> Vec<String> {
+        d.changes().into_iter().map(|c| c.text).collect()
+    }
+
+    fn make_pair(mode: PairMode, key1: (u8, u8), key2: (u8, u8), rapid_trigger: bool) -> KeyPair {
+        KeyPair { mode, travel_mm: 1.6, follow_global: true, rapid_trigger, key1, key2, layer: 0 }
+    }
+
     #[test]
     fn edits_stay_in_the_draft() {
         let mut d = loaded();
@@ -2388,8 +2120,7 @@ mod tests {
         assert_eq!(d.stored().unwrap().switch_types[idx("Z")], 4, "nothing sent yet");
         assert_eq!(d.dirty_areas(), vec![Area::SwitchType]);
         assert_eq!(d.dirty_keys().into_iter().collect::<Vec<_>>(), vec![idx("Z"), idx("X")]);
-        let texts: Vec<String> = d.changes().into_iter().map(|c| c.text).collect();
-        assert_eq!(texts, vec!["Switch: Z, X → Hejin Magnetic Amber, type 5, 4.0 mm (was type 4, 3.5 mm)".to_string()]);
+        assert_eq!(change_texts(&d), vec!["Switch: Z, X → Hejin Magnetic Amber, type 5, 4.0 mm (was type 4, 3.5 mm)"]);
         d.undo();
         assert!(!d.is_dirty());
         d.redo();
@@ -2535,10 +2266,9 @@ mod tests {
         });
         assert_eq!(d.dirty_areas(), vec![Area::Lighting]);
         assert!(d.dirty_keys().is_empty(), "global lighting does not dot individual keys");
-        let texts: Vec<String> = d.changes().into_iter().map(|c| c.text).collect();
         assert_eq!(
-            texts,
-            vec!["Backlight: effect → Breathing (was Solid colour), brightness → 40 % (was 59 %), speed → 50 % (was 15 %), colour → #3c7eff (was #ff1af8)".to_string()]
+            change_texts(&d),
+            vec!["Backlight: effect → Breathing (was Solid colour), brightness → 40 % (was 59 %), speed → 50 % (was 15 %), colour → #3c7eff (was #ff1af8)"]
         );
         assert!(d.undo());
         assert!(!d.is_dirty());
@@ -2570,12 +2300,11 @@ mod tests {
         assert!(dirty.contains(&idx("A")));
         assert!(dirty.contains(&idx("S")));
         assert!(dirty.contains(&idx("D")));
-        let texts: Vec<String> = d.changes().into_iter().map(|c| c.text).collect();
         assert_eq!(
-            texts,
+            change_texts(&d),
             vec![
-                "Per-key colour: W, S → #ff0000 (was #270426)".to_string(),
-                "Per-key colour: A, D → #00ffff (was mixed)".to_string(),
+                "Per-key colour: W, S → #ff0000 (was #270426)",
+                "Per-key colour: A, D → #00ffff (was mixed)",
             ]
         );
     }
@@ -2824,20 +2553,7 @@ mod tests {
             let ts = set_tgl_on_key(p, Layer::WinBase, 3, 1, Toggle { key: 0xE1 }).unwrap();
             assert_eq!(ts, TGL_FIRST);
             // SOCD pair on A (2, 1) + D (2, 3)
-            let ps = set_pair_in_draft(
-                p,
-                None,
-                KeyPair {
-                    mode: PairMode::SocdLastInput,
-                    travel_mm: 1.60,
-                    follow_global: true,
-                    rapid_trigger: true,
-                    key1: (2, 1),
-                    key2: (2, 3),
-                    layer: 0,
-                },
-            )
-            .unwrap();
+            let ps = set_pair_in_draft(p, None, make_pair(PairMode::SocdLastInput, (2, 1), (2, 3), true)).unwrap();
             assert_eq!(ps, 0);
         });
         assert_eq!(advanced_usage(d.draft().unwrap()).total(), 4);
@@ -2860,38 +2576,14 @@ mod tests {
 
         // OKS pair and same-key pair are rejected
         let mut p = sample();
-        assert!(set_pair_in_draft(
-            &mut p,
-            None,
-            KeyPair { mode: PairMode::Oks, travel_mm: 1.6, follow_global: true, rapid_trigger: false, key1: (2, 1), key2: (2, 3), layer: 0 }
-        )
-        .is_err());
-        assert!(set_pair_in_draft(
-            &mut p,
-            None,
-            KeyPair { mode: PairMode::RappySnappy, travel_mm: 1.6, follow_global: true, rapid_trigger: false, key1: (2, 1), key2: (2, 1), layer: 0 }
-        )
-        .is_err());
+        assert!(set_pair_in_draft(&mut p, None, make_pair(PairMode::Oks, (2, 1), (2, 3), false)).is_err());
+        assert!(set_pair_in_draft(&mut p, None, make_pair(PairMode::RappySnappy, (2, 1), (2, 1), false)).is_err());
 
         // Hardware 20-key limit is enforced across pairs + keymap advanced keys
         let mut p20 = sample();
-        for s in 0..20u8 {
-            let k1 = keymap::LAYOUT[s as usize];
-            let k2 = keymap::LAYOUT[s as usize + 1];
-            set_pair_in_draft(
-                &mut p20,
-                None,
-                KeyPair {
-                    mode: PairMode::RappySnappy,
-                    travel_mm: 1.6,
-                    follow_global: true,
-                    rapid_trigger: false,
-                    key1: (k1.row, k1.col),
-                    key2: (k2.row, k2.col),
-                    layer: 0,
-                },
-            )
-            .unwrap();
+        for s in 0..20usize {
+            let (k1, k2) = (keymap::LAYOUT[s], keymap::LAYOUT[s + 1]);
+            set_pair_in_draft(&mut p20, None, make_pair(PairMode::RappySnappy, (k1.row, k1.col), (k2.row, k2.col), false)).unwrap();
         }
         assert_eq!(advanced_usage(&p20).total(), 20);
         assert!(set_tgl_on_key(&mut p20, Layer::WinBase, 0, 0, Toggle { key: 0x29 }).is_err());

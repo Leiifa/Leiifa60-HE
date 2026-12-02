@@ -19,12 +19,16 @@
 #include "hardware/hardware.h"
 #include "keycodes.h"
 #include "matrix.h"
+#if defined(MAD60HE_V2_RGB_ENABLED) && MAD60HE_V2_RGB_ENABLED
+#include "rgb_engine.h"
+#endif
 #include "tusb.h"
 #include "usb_descriptors.h"
 
 // Track how many keys are currently in the 6KRO part of the report
 static uint8_t num_6kro_keys;
 static hid_nkro_kb_report_t kb_report;
+static uint8_t host_kb_leds;
 
 static uint16_t system_report;
 static uint16_t consumer_report;
@@ -160,7 +164,14 @@ static void hid_flush_reports(bool allow_wakeup) {
 }
 #endif
 
-void hid_init(void) {}
+void hid_init(void) {
+  host_kb_leds = 0U;
+#if defined(MAD60HE_V2_RGB_ENABLED) && MAD60HE_V2_RGB_ENABLED
+  rgb_notify_host_leds(host_kb_leds);
+#endif
+}
+
+uint8_t hid_get_kb_leds(void) { return host_kb_leds; }
 
 void hid_keycode_add(uint8_t keycode) {
   const uint16_t hid_code = keycode_to_hid[keycode];
@@ -285,8 +296,15 @@ void tud_hid_set_report_cb(uint8_t instance, uint8_t report_id,
                            hid_report_type_t report_type, const uint8_t *buffer,
                            uint16_t bufsize) {
   if (instance == USB_ITF_RAW_HID && report_id == 0 &&
-      report_type == HID_REPORT_TYPE_OUTPUT)
+      report_type == HID_REPORT_TYPE_OUTPUT) {
     command_enqueue(buffer, bufsize);
+  } else if (instance == USB_ITF_KEYBOARD && report_id == 0 &&
+             report_type == HID_REPORT_TYPE_OUTPUT && bufsize >= 1U) {
+    host_kb_leds = buffer[0];
+#if defined(MAD60HE_V2_RGB_ENABLED) && MAD60HE_V2_RGB_ENABLED
+    rgb_notify_host_leds(host_kb_leds);
+#endif
+  }
 }
 
 void tud_hid_report_complete_cb(uint8_t instance, const uint8_t *report,

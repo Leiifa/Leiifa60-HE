@@ -69,8 +69,12 @@ static bool command_write_staged_advanced_key(void) {
       profiles[profile].advanced_keys[key_index],
       &staged_buffer.data.advanced_key, sizeof(advanced_key_t));
 
-  if (profile == eeconfig->current_profile)
+  if (profile == eeconfig->current_profile) {
     layout_load_advanced_keys();
+#if defined(MAD60HE_V2_RGB_ENABLED) && MAD60HE_V2_RGB_ENABLED
+    rgb_notify_keymap_change();
+#endif
+  }
 
   return success;
 }
@@ -275,8 +279,12 @@ static bool command_process(void) {
     if (p->profile == eeconfig->current_profile)
       advanced_key_clear();
     success = eeconfig_reset_profile(p->profile);
-    if (p->profile == eeconfig->current_profile)
+    if (p->profile == eeconfig->current_profile) {
       layout_load_advanced_keys();
+#if defined(MAD60HE_V2_RGB_ENABLED) && MAD60HE_V2_RGB_ENABLED
+      rgb_notify_keymap_change();
+#endif
+    }
     break;
   }
   case COMMAND_DUPLICATE_PROFILE: {
@@ -289,8 +297,12 @@ static bool command_process(void) {
       advanced_key_clear();
     success = EECONFIG_WRITE(profiles[p->profile],
                              &eeconfig->profiles[p->src_profile]);
-    if (p->profile == eeconfig->current_profile)
+    if (p->profile == eeconfig->current_profile) {
       layout_load_advanced_keys();
+#if defined(MAD60HE_V2_RGB_ENABLED) && MAD60HE_V2_RGB_ENABLED
+      rgb_notify_keymap_change();
+#endif
+    }
     break;
   }
   case COMMAND_GET_KEYMAP: {
@@ -348,6 +360,10 @@ static bool command_process(void) {
 
     success = EECONFIG_WRITE_N(profiles[p->profile].keymap[p->layer][p->offset],
                                p->keymap, sizeof(uint8_t) * p->len);
+#if defined(MAD60HE_V2_RGB_ENABLED) && MAD60HE_V2_RGB_ENABLED
+    if (success && p->profile == eeconfig->current_profile)
+      rgb_notify_keymap_change();
+#endif
     break;
   }
   case COMMAND_GET_ACTUATION_MAP: {
@@ -528,6 +544,14 @@ static bool command_process(void) {
   }
   case COMMAND_RGB_APPLY_PRESET: {
     success = rgb_apply_preset(in->rgb_preset_id);
+    break;
+  }
+  case COMMAND_RGB_GET_INDICATORS: {
+    rgb_get_indicators(&out->rgb_indicators);
+    break;
+  }
+  case COMMAND_RGB_SET_INDICATORS: {
+    success = rgb_set_indicators(&in->rgb_indicators);
     break;
   }
 #endif

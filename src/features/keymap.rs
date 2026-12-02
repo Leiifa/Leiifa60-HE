@@ -246,21 +246,22 @@ pub fn get_keymap(kb: &mut Keyboard) -> Result<Keymap> {
     Ok(Keymap { layers })
 }
 
-/// Write the whole keymap: 20 x VIA 0x13, like the web app's `setAllKeyAction`
-/// (used when it applies a saved profile).
-///
-/// Request `13 <off_hi> <off_lo> 1C <28 bytes>` (14 keys per packet). No flash
-/// operation byte and no delays: the web app sends them back to back.
-pub fn set_keymap(kb: &mut Keyboard, map: &Keymap) -> Result<()> {
-    map.validate()?;
-    let bytes: Vec<u8> = map.layers.iter().flatten().flat_map(|c| c.to_be_bytes()).collect();
+fn write_via_buffer(kb: &mut Keyboard, cmd: u8, bytes: &[u8]) -> Result<()> {
     for (i, chunk) in bytes.chunks(CHUNK).enumerate() {
         let off = ((i * CHUNK) as u16).to_be_bytes();
-        let mut req = vec![cmd::KEYMAP_SET_BUFFER, off[0], off[1], chunk.len() as u8];
+        let mut req = vec![cmd, off[0], off[1], chunk.len() as u8];
         req.extend_from_slice(chunk);
         kb.xfer(&req)?;
     }
     Ok(())
+}
+
+/// Write the whole keymap: 20 x VIA 0x13, like the web app's `setAllKeyAction`
+/// (used when it applies a saved profile).
+pub fn set_keymap(kb: &mut Keyboard, map: &Keymap) -> Result<()> {
+    map.validate()?;
+    let bytes: Vec<u8> = map.layers.iter().flatten().flat_map(|c| c.to_be_bytes()).collect();
+    write_via_buffer(kb, cmd::KEYMAP_SET_BUFFER, &bytes)
 }
 
 /// Read one key (VIA 0x04 `04 <layer> <row> <col>`, keycode at reply bytes 4-5).
@@ -426,112 +427,46 @@ use KeyGroup::{Expand as EX, KeyboardKey as KB, LightEffect as LE, MacroKey as M
 /// Every key the web app offers on the Change Key tab, in its order per group.
 pub const KEYCODES: &[KeycodeInfo] = &[
     // --- Keyboard Key: letters and numbers ---
-    k(0x0004, "A", KB, "Letter A"),
-    k(0x0005, "B", KB, "Letter B"),
-    k(0x0006, "C", KB, "Letter C"),
-    k(0x0007, "D", KB, "Letter D"),
-    k(0x0008, "E", KB, "Letter E"),
-    k(0x0009, "F", KB, "Letter F"),
-    k(0x000A, "G", KB, "Letter G"),
-    k(0x000B, "H", KB, "Letter H"),
-    k(0x000C, "I", KB, "Letter I"),
-    k(0x000D, "J", KB, "Letter J"),
-    k(0x000E, "K", KB, "Letter K"),
-    k(0x000F, "L", KB, "Letter L"),
-    k(0x0010, "M", KB, "Letter M"),
-    k(0x0011, "N", KB, "Letter N"),
-    k(0x0012, "O", KB, "Letter O"),
-    k(0x0013, "P", KB, "Letter P"),
-    k(0x0014, "Q", KB, "Letter Q"),
-    k(0x0015, "R", KB, "Letter R"),
-    k(0x0016, "S", KB, "Letter S"),
-    k(0x0017, "T", KB, "Letter T"),
-    k(0x0018, "U", KB, "Letter U"),
-    k(0x0019, "V", KB, "Letter V"),
-    k(0x001A, "W", KB, "Letter W"),
-    k(0x001B, "X", KB, "Letter X"),
-    k(0x001C, "Y", KB, "Letter Y"),
-    k(0x001D, "Z", KB, "Letter Z"),
-    k(0x001E, "1", KB, "1 and !"),
-    k(0x001F, "2", KB, "2 and @"),
-    k(0x0020, "3", KB, "3 and #"),
-    k(0x0021, "4", KB, "4 and $"),
-    k(0x0022, "5", KB, "5 and %"),
-    k(0x0023, "6", KB, "6 and ^"),
-    k(0x0024, "7", KB, "7 and &"),
-    k(0x0025, "8", KB, "8 and *"),
-    k(0x0026, "9", KB, "9 and ("),
+    k(0x0004, "A", KB, "Letter A"), k(0x0005, "B", KB, "Letter B"), k(0x0006, "C", KB, "Letter C"),
+    k(0x0007, "D", KB, "Letter D"), k(0x0008, "E", KB, "Letter E"), k(0x0009, "F", KB, "Letter F"),
+    k(0x000A, "G", KB, "Letter G"), k(0x000B, "H", KB, "Letter H"), k(0x000C, "I", KB, "Letter I"),
+    k(0x000D, "J", KB, "Letter J"), k(0x000E, "K", KB, "Letter K"), k(0x000F, "L", KB, "Letter L"),
+    k(0x0010, "M", KB, "Letter M"), k(0x0011, "N", KB, "Letter N"), k(0x0012, "O", KB, "Letter O"),
+    k(0x0013, "P", KB, "Letter P"), k(0x0014, "Q", KB, "Letter Q"), k(0x0015, "R", KB, "Letter R"),
+    k(0x0016, "S", KB, "Letter S"), k(0x0017, "T", KB, "Letter T"), k(0x0018, "U", KB, "Letter U"),
+    k(0x0019, "V", KB, "Letter V"), k(0x001A, "W", KB, "Letter W"), k(0x001B, "X", KB, "Letter X"),
+    k(0x001C, "Y", KB, "Letter Y"), k(0x001D, "Z", KB, "Letter Z"),
+    k(0x001E, "1", KB, "1 and !"), k(0x001F, "2", KB, "2 and @"), k(0x0020, "3", KB, "3 and #"),
+    k(0x0021, "4", KB, "4 and $"), k(0x0022, "5", KB, "5 and %"), k(0x0023, "6", KB, "6 and ^"),
+    k(0x0024, "7", KB, "7 and &"), k(0x0025, "8", KB, "8 and *"), k(0x0026, "9", KB, "9 and ("),
     k(0x0027, "0", KB, "0 and )"),
     // --- Keyboard Key: F row ---
-    k(0x003A, "F1", KB, "F1"),
-    k(0x003B, "F2", KB, "F2"),
-    k(0x003C, "F3", KB, "F3"),
-    k(0x003D, "F4", KB, "F4"),
-    k(0x003E, "F5", KB, "F5"),
-    k(0x003F, "F6", KB, "F6"),
-    k(0x0040, "F7", KB, "F7"),
-    k(0x0041, "F8", KB, "F8"),
-    k(0x0042, "F9", KB, "F9"),
-    k(0x0043, "F10", KB, "F10"),
-    k(0x0044, "F11", KB, "F11"),
-    k(0x0045, "F12", KB, "F12"),
+    k(0x003A, "F1", KB, "F1"), k(0x003B, "F2", KB, "F2"), k(0x003C, "F3", KB, "F3"), k(0x003D, "F4", KB, "F4"),
+    k(0x003E, "F5", KB, "F5"), k(0x003F, "F6", KB, "F6"), k(0x0040, "F7", KB, "F7"), k(0x0041, "F8", KB, "F8"),
+    k(0x0042, "F9", KB, "F9"), k(0x0043, "F10", KB, "F10"), k(0x0044, "F11", KB, "F11"), k(0x0045, "F12", KB, "F12"),
     // --- Keyboard Key: number pad ---
-    k(0x0054, "KP_SLASH", KB, "Number pad /"),
-    k(0x0055, "KP_ASTERISK", KB, "Number pad *"),
-    k(0x0056, "KP_MINUS", KB, "Number pad -"),
-    k(0x0057, "KP_PLUS", KB, "Number pad +"),
-    k(0x0059, "KP_1", KB, "Number pad 1"),
-    k(0x005A, "KP_2", KB, "Number pad 2"),
-    k(0x005B, "KP_3", KB, "Number pad 3"),
-    k(0x005C, "KP_4", KB, "Number pad 4"),
-    k(0x005D, "KP_5", KB, "Number pad 5"),
-    k(0x005E, "KP_6", KB, "Number pad 6"),
-    k(0x005F, "KP_7", KB, "Number pad 7"),
-    k(0x0060, "KP_8", KB, "Number pad 8"),
-    k(0x0061, "KP_9", KB, "Number pad 9"),
-    k(0x0062, "KP_0", KB, "Number pad 0"),
-    k(0x0063, "KP_DOT", KB, "Number pad ."),
+    k(0x0054, "KP_SLASH", KB, "Number pad /"), k(0x0055, "KP_ASTERISK", KB, "Number pad *"),
+    k(0x0056, "KP_MINUS", KB, "Number pad -"), k(0x0057, "KP_PLUS", KB, "Number pad +"),
+    k(0x0059, "KP_1", KB, "Number pad 1"), k(0x005A, "KP_2", KB, "Number pad 2"), k(0x005B, "KP_3", KB, "Number pad 3"),
+    k(0x005C, "KP_4", KB, "Number pad 4"), k(0x005D, "KP_5", KB, "Number pad 5"), k(0x005E, "KP_6", KB, "Number pad 6"),
+    k(0x005F, "KP_7", KB, "Number pad 7"), k(0x0060, "KP_8", KB, "Number pad 8"), k(0x0061, "KP_9", KB, "Number pad 9"),
+    k(0x0062, "KP_0", KB, "Number pad 0"), k(0x0063, "KP_DOT", KB, "Number pad ."),
     // --- Keyboard Key: symbols, control and navigation ---
-    k(0x0035, "GRAVE", KB, "` and ~"),
-    k(0x002D, "MINUS", KB, "- and _"),
-    k(0x002E, "EQUAL", KB, "= and +"),
-    k(0x002F, "LBRACKET", KB, "[ and {"),
-    k(0x0030, "RBRACKET", KB, "] and }"),
-    k(0x0031, "BACKSLASH", KB, "\\ and |"),
-    k(0x0033, "SEMICOLON", KB, "; and :"),
-    k(0x0034, "QUOTE", KB, "' and \""),
-    k(0x0036, "COMMA", KB, ", and <"),
-    k(0x0037, "DOT", KB, ". and >"),
-    k(0x0038, "SLASH", KB, "/ and ?"),
-    k(0x0029, "ESC", KB, "Escape"),
-    k(0x002B, "TAB", KB, "Tab"),
-    k(0x002A, "BACKSPACE", KB, "Backspace"),
-    k(0x0028, "ENTER", KB, "Enter"),
-    k(0x002C, "SPACE", KB, "Space bar"),
-    k(0x00E3, "LWIN", KB, "Left Windows / Command key"),
-    k(0x00E0, "LCTRL", KB, "Left Ctrl"),
-    k(0x00E4, "RCTRL", KB, "Right Ctrl"),
-    k(0x00E2, "LALT", KB, "Left Alt / Option"),
-    k(0x00E6, "RALT", KB, "Right Alt / Option"),
-    k(0x00E1, "LSHIFT", KB, "Left Shift"),
-    k(0x00E5, "RSHIFT", KB, "Right Shift"),
-    k(0x0052, "UP", KB, "Arrow up"),
-    k(0x0050, "LEFT", KB, "Arrow left"),
-    k(0x0051, "DOWN", KB, "Arrow down"),
-    k(0x004F, "RIGHT", KB, "Arrow right"),
-    k(0x0046, "PRINTSCREEN", KB, "Print Screen"),
-    k(0x0047, "SCROLLLOCK", KB, "Scroll Lock"),
-    k(0x0048, "PAUSE", KB, "Pause / Break"),
-    k(0x0049, "INSERT", KB, "Insert"),
-    k(0x004A, "HOME", KB, "Home"),
-    k(0x004C, "DELETE", KB, "Delete"),
-    k(0x004D, "END", KB, "End"),
-    k(0x004B, "PGUP", KB, "Page Up"),
-    k(0x004E, "PGDN", KB, "Page Down"),
-    k(0x0039, "CAPSLOCK", KB, "Caps Lock"),
-    k(0x0053, "NUMLOCK", KB, "Num Lock"),
-    k(0x00E7, "RWIN", KB, "Right Windows / Command key"),
-    k(0x0065, "MENU", KB, "Menu (right-click menu) key"),
+    k(0x0035, "GRAVE", KB, "` and ~"), k(0x002D, "MINUS", KB, "- and _"), k(0x002E, "EQUAL", KB, "= and +"),
+    k(0x002F, "LBRACKET", KB, "[ and {"), k(0x0030, "RBRACKET", KB, "] and }"), k(0x0031, "BACKSLASH", KB, "\\ and |"),
+    k(0x0033, "SEMICOLON", KB, "; and :"), k(0x0034, "QUOTE", KB, "' and \""),
+    k(0x0036, "COMMA", KB, ", and <"), k(0x0037, "DOT", KB, ". and >"), k(0x0038, "SLASH", KB, "/ and ?"),
+    k(0x0029, "ESC", KB, "Escape"), k(0x002B, "TAB", KB, "Tab"), k(0x002A, "BACKSPACE", KB, "Backspace"),
+    k(0x0028, "ENTER", KB, "Enter"), k(0x002C, "SPACE", KB, "Space bar"),
+    k(0x00E3, "LWIN", KB, "Left Windows / Command key"), k(0x00E0, "LCTRL", KB, "Left Ctrl"), k(0x00E4, "RCTRL", KB, "Right Ctrl"),
+    k(0x00E2, "LALT", KB, "Left Alt / Option"), k(0x00E6, "RALT", KB, "Right Alt / Option"),
+    k(0x00E1, "LSHIFT", KB, "Left Shift"), k(0x00E5, "RSHIFT", KB, "Right Shift"),
+    k(0x0052, "UP", KB, "Arrow up"), k(0x0050, "LEFT", KB, "Arrow left"), k(0x0051, "DOWN", KB, "Arrow down"), k(0x004F, "RIGHT", KB, "Arrow right"),
+    k(0x0046, "PRINTSCREEN", KB, "Print Screen"), k(0x0047, "SCROLLLOCK", KB, "Scroll Lock"), k(0x0048, "PAUSE", KB, "Pause / Break"),
+    k(0x0049, "INSERT", KB, "Insert"), k(0x004A, "HOME", KB, "Home"), k(0x004C, "DELETE", KB, "Delete"),
+    k(0x004D, "END", KB, "End"), k(0x004B, "PGUP", KB, "Page Up"), k(0x004E, "PGDN", KB, "Page Down"),
+    k(0x0039, "CAPSLOCK", KB, "Caps Lock"), k(0x0053, "NUMLOCK", KB, "Num Lock"),
+    k(0x00E7, "RWIN", KB, "Right Windows / Command key"), k(0x0065, "MENU", KB, "Menu (right-click menu) key"),
     k(0x0058, "KP_ENTER", KB, "Number pad Enter"),
     // --- System ---
     k(0x00B2, "CALCULATOR", SY, "Open the calculator (web app label: \"Computer\"; Windows only)"),
@@ -545,63 +480,34 @@ pub const KEYCODES: &[KeycodeInfo] = &[
     k(0x00B8, "WWW_STOP", SY, "Browser stop loading (Windows only)"),
     k(0x00B9, "WWW_REFRESH", SY, "Browser refresh (Windows only)"),
     k(0x00BA, "WWW_FAVORITES", SY, "Browser favorites (Windows only)"),
-    k(0x00BD, "BRIGHTNESS_UP", SY, "Screen brightness up"),
-    k(0x00BE, "BRIGHTNESS_DOWN", SY, "Screen brightness down"),
-    k(0x00AC, "PREV_TRACK", SY, "Previous track"),
-    k(0x00AB, "NEXT_TRACK", SY, "Next track"),
-    k(0x00A8, "MUTE", SY, "Mute"),
-    k(0x00A9, "VOLUME_UP", SY, "Volume up"),
-    k(0x00AA, "VOLUME_DOWN", SY, "Volume down"),
-    k(0x00AD, "MEDIA_STOP", SY, "Stop playback"),
-    k(0x00AE, "PLAY_PAUSE", SY, "Play / pause"),
+    k(0x00BD, "BRIGHTNESS_UP", SY, "Screen brightness up"), k(0x00BE, "BRIGHTNESS_DOWN", SY, "Screen brightness down"),
+    k(0x00AC, "PREV_TRACK", SY, "Previous track"), k(0x00AB, "NEXT_TRACK", SY, "Next track"),
+    k(0x00A8, "MUTE", SY, "Mute"), k(0x00A9, "VOLUME_UP", SY, "Volume up"), k(0x00AA, "VOLUME_DOWN", SY, "Volume down"),
+    k(0x00AD, "MEDIA_STOP", SY, "Stop playback"), k(0x00AE, "PLAY_PAUSE", SY, "Play / pause"),
     k(0x0032, "NONUS_HASH", SY, "Extra # key on ISO layouts (web app label \"µ*\")"),
     k(0x0064, "NONUS_BACKSLASH", SY, "Extra \\ key next to left Shift on ISO layouts (label \"< >\")"),
     // --- Macro Key ---
-    k(0x7700, "M1", MK, "Play macro 1"),
-    k(0x7701, "M2", MK, "Play macro 2"),
-    k(0x7702, "M3", MK, "Play macro 3"),
-    k(0x7703, "M4", MK, "Play macro 4"),
-    k(0x7704, "M5", MK, "Play macro 5"),
-    k(0x7705, "M6", MK, "Play macro 6"),
-    k(0x7706, "M7", MK, "Play macro 7"),
-    k(0x7707, "M8", MK, "Play macro 8"),
-    k(0x7708, "M9", MK, "Play macro 9"),
-    k(0x7709, "M10", MK, "Play macro 10"),
-    k(0x770A, "M11", MK, "Play macro 11"),
-    k(0x770B, "M12", MK, "Play macro 12"),
-    k(0x770C, "M13", MK, "Play macro 13"),
-    k(0x770D, "M14", MK, "Play macro 14"),
-    k(0x770E, "M15", MK, "Play macro 15"),
-    k(0x770F, "M16", MK, "Play macro 16"),
+    k(0x7700, "M1", MK, "Play macro 1"), k(0x7701, "M2", MK, "Play macro 2"), k(0x7702, "M3", MK, "Play macro 3"), k(0x7703, "M4", MK, "Play macro 4"),
+    k(0x7704, "M5", MK, "Play macro 5"), k(0x7705, "M6", MK, "Play macro 6"), k(0x7706, "M7", MK, "Play macro 7"), k(0x7707, "M8", MK, "Play macro 8"),
+    k(0x7708, "M9", MK, "Play macro 9"), k(0x7709, "M10", MK, "Play macro 10"), k(0x770A, "M11", MK, "Play macro 11"), k(0x770B, "M12", MK, "Play macro 12"),
+    k(0x770C, "M13", MK, "Play macro 13"), k(0x770D, "M14", MK, "Play macro 14"), k(0x770E, "M15", MK, "Play macro 15"), k(0x770F, "M16", MK, "Play macro 16"),
     // --- Light Effect ---
     k(0x7820, "RGB_TOGGLE", LE, "Turn the key lighting on or off"),
-    k(0x7821, "RGB_MODE_NEXT", LE, "Next lighting effect"),
-    k(0x7822, "RGB_MODE_PREV", LE, "Previous lighting effect"),
-    k(0x7823, "RGB_HUE_UP", LE, "Shift the lighting colour forward"),
-    k(0x7824, "RGB_HUE_DOWN", LE, "Shift the lighting colour back"),
-    k(0x7827, "RGB_BRIGHT_UP", LE, "Lighting brighter"),
-    k(0x7828, "RGB_BRIGHT_DOWN", LE, "Lighting dimmer"),
-    k(0x7829, "RGB_SPEED_UP", LE, "Lighting effect faster"),
-    k(0x782A, "RGB_SPEED_DOWN", LE, "Lighting effect slower"),
+    k(0x7821, "RGB_MODE_NEXT", LE, "Next lighting effect"), k(0x7822, "RGB_MODE_PREV", LE, "Previous lighting effect"),
+    k(0x7823, "RGB_HUE_UP", LE, "Shift the lighting colour forward"), k(0x7824, "RGB_HUE_DOWN", LE, "Shift the lighting colour back"),
+    k(0x7827, "RGB_BRIGHT_UP", LE, "Lighting brighter"), k(0x7828, "RGB_BRIGHT_DOWN", LE, "Lighting dimmer"),
+    k(0x7829, "RGB_SPEED_UP", LE, "Lighting effect faster"), k(0x782A, "RGB_SPEED_DOWN", LE, "Lighting effect slower"),
     // --- Expand ---
     k(0x0001, "TRANSPARENT", EX, "Do whatever the key does on the layer below"),
     k(0x5221, "WIN_FN", EX, "Fn key for Windows mode: hold to use layer 1"),
     k(0x5223, "MAC_FN", EX, "Fn key for Mac mode: hold to use layer 3"),
-    k(0x00CD, "MOUSE_UP", EX, "Move the mouse pointer up"),
-    k(0x00CE, "MOUSE_DOWN", EX, "Move the mouse pointer down"),
-    k(0x00CF, "MOUSE_LEFT", EX, "Move the mouse pointer left"),
-    k(0x00D0, "MOUSE_RIGHT", EX, "Move the mouse pointer right"),
-    k(0x00D1, "MOUSE_1", EX, "Left mouse click"),
-    k(0x00D2, "MOUSE_2", EX, "Right mouse click"),
-    k(0x00D3, "MOUSE_3", EX, "Middle mouse click"),
-    k(0x00D4, "MOUSE_4", EX, "Mouse back button"),
-    k(0x00D5, "MOUSE_5", EX, "Mouse forward button"),
-    k(0x00D9, "WHEEL_UP", EX, "Scroll up"),
-    k(0x00DA, "WHEEL_DOWN", EX, "Scroll down"),
-    k(0x00DB, "WHEEL_LEFT", EX, "Scroll left"),
-    k(0x00DC, "WHEEL_RIGHT", EX, "Scroll right"),
-    k(0x00C1, "MISSION_CONTROL", EX, "Mission Control (macOS)"),
-    k(0x00C2, "LAUNCHPAD", EX, "Launchpad (macOS)"),
+    k(0x00CD, "MOUSE_UP", EX, "Move the mouse pointer up"), k(0x00CE, "MOUSE_DOWN", EX, "Move the mouse pointer down"),
+    k(0x00CF, "MOUSE_LEFT", EX, "Move the mouse pointer left"), k(0x00D0, "MOUSE_RIGHT", EX, "Move the mouse pointer right"),
+    k(0x00D1, "MOUSE_1", EX, "Left mouse click"), k(0x00D2, "MOUSE_2", EX, "Right mouse click"), k(0x00D3, "MOUSE_3", EX, "Middle mouse click"),
+    k(0x00D4, "MOUSE_4", EX, "Mouse back button"), k(0x00D5, "MOUSE_5", EX, "Mouse forward button"),
+    k(0x00D9, "WHEEL_UP", EX, "Scroll up"), k(0x00DA, "WHEEL_DOWN", EX, "Scroll down"),
+    k(0x00DB, "WHEEL_LEFT", EX, "Scroll left"), k(0x00DC, "WHEEL_RIGHT", EX, "Scroll right"),
+    k(0x00C1, "MISSION_CONTROL", EX, "Mission Control (macOS)"), k(0x00C2, "LAUNCHPAD", EX, "Launchpad (macOS)"),
     k(0x7E01, "SWAP_WASD", EX, "MADLIONS: swap WASD and the arrow keys (on/off)"),
     k(0x7E02, "WIN_MAC_SWITCH", EX, "MADLIONS: switch between Windows mode and Mac mode"),
     k(0x7E03, "WIN_LOCK", EX, "MADLIONS: lock the Windows key so it does nothing (on/off)"),
@@ -928,13 +834,7 @@ pub fn set_macros(kb: &mut Keyboard, macros: &[Vec<MacroAction>]) -> Result<()> 
     all.resize(count, Vec::new());
     let bytes = encode_macro_buffer(&all)?;
     ensure!(bytes.len() <= size, "macros need {} bytes but the keyboard has room for {size}", bytes.len());
-    for (i, chunk) in bytes.chunks(CHUNK).enumerate() {
-        let off = ((i * CHUNK) as u16).to_be_bytes();
-        let mut req = vec![cmd::MACRO_SET_BUFFER, off[0], off[1], chunk.len() as u8];
-        req.extend_from_slice(chunk);
-        kb.xfer(&req)?;
-    }
-    Ok(())
+    write_via_buffer(kb, cmd::MACRO_SET_BUFFER, &bytes)
 }
 
 /// Replace one macro slot (0-based) and keep the others, exactly like the web

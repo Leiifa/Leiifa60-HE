@@ -349,44 +349,32 @@ pub fn parse_and_verify_bytes(raw: &[u8], path: PathBuf, is_custom: bool) -> Res
         bail!("checksum mismatch: stored 0x{stored_cksum:08X} != expected 0x{expected_cksum:08X}");
     }
 
-    let msp = u32::from_le_bytes(payload[0..4].try_into().unwrap());
-    let reset = u32::from_le_bytes(payload[4..8].try_into().unwrap());
-    let nmi = u32::from_le_bytes(payload[8..12].try_into().unwrap());
-    let hardfault = u32::from_le_bytes(payload[12..16].try_into().unwrap());
-    let memmanage = u32::from_le_bytes(payload[16..20].try_into().unwrap());
-    let busfault = u32::from_le_bytes(payload[20..24].try_into().unwrap());
-    let usagefault = u32::from_le_bytes(payload[24..28].try_into().unwrap());
+    let le_u32 = |buf: &[u8], off: usize| u32::from_le_bytes(buf[off..off + 4].try_into().unwrap());
+    let (msp, reset, nmi, hardfault, memmanage, busfault, usagefault) = (
+        le_u32(&payload, 0), le_u32(&payload, 4), le_u32(&payload, 8), le_u32(&payload, 12),
+        le_u32(&payload, 16), le_u32(&payload, 20), le_u32(&payload, 24),
+    );
     let app_end = APP_BASE + fw_len as u32;
     let max_msp = if is_custom { SRAM_CUSTOM_TOP } else { SRAM_END_96K };
 
     if !(SRAM_MIN_MSP..=max_msp).contains(&msp) || (msp & 7) != 0 {
         bail!("invalid initial MSP 0x{msp:08X} (must be 8-byte aligned inside [0x{SRAM_MIN_MSP:08X}..0x{max_msp:08X}])");
     }
-    for (name, vec) in [
-        ("Reset_Handler", reset),
-        ("NMI_Handler", nmi),
-        ("HardFault_Handler", hardfault),
-        ("MemManage_Handler", memmanage),
-        ("BusFault_Handler", busfault),
-        ("UsageFault_Handler", usagefault),
-    ] {
-        if (vec & 1) == 0 || !(APP_BASE..app_end).contains(&(vec & !1)) {
+    let vectors = [
+        ("Reset_Handler", reset, false),
+        ("NMI_Handler", nmi, true),
+        ("HardFault_Handler", hardfault, true),
+        ("MemManage_Handler", memmanage, true),
+        ("BusFault_Handler", busfault, true),
+        ("UsageFault_Handler", usagefault, true),
+    ];
+    for (name, vec, check_loop) in vectors {
+        let addr = vec & !1;
+        if (vec & 1) == 0 || !(APP_BASE..app_end).contains(&addr) {
             bail!("invalid {name} vector 0x{vec:08X} for app base 0x{APP_BASE:08X}");
         }
-    }
-
-    let mut page0_crc32 = None;
-    if is_custom {
-        // Every startup + fault handler must reside in Page 0 and NOT be `b .` (0xE7FE)
-        for (name, vec, check_loop) in [
-            ("Reset_Handler", reset, false),
-            ("NMI_Handler", nmi, true),
-            ("HardFault_Handler", hardfault, true),
-            ("MemManage_Handler", memmanage, true),
-            ("BusFault_Handler", busfault, true),
-            ("UsageFault_Handler", usagefault, true),
-        ] {
-            let addr = vec & !1;
+        if is_custom {
+            // Every startup + fault handler must reside in Page 0 and NOT be `b .` (0xE7FE)
             if addr >= APP_BASE + PAGE_SIZE as u32 {
                 bail!("{name} at 0x{addr:08X} is outside Page 0");
             }
@@ -395,13 +383,15 @@ pub fn parse_and_verify_bytes(raw: &[u8], path: PathBuf, is_custom: bool) -> Res
                 if off + 1 >= payload.len() {
                     bail!("{name} at 0x{addr:08X} extends past payload end");
                 }
-                let hw = u16::from_le_bytes([payload[off], payload[off + 1]]);
-                if hw == 0xE7FE {
+                if u16::from_le_bytes([payload[off], payload[off + 1]]) == 0xE7FE {
                     bail!("{name} starts with infinite loop `b .` (0xE7FE)");
                 }
             }
         }
+    }
 
+    let mut page0_crc32 = None;
+    if is_custom {
         // Verify Page-0 MD60 power-outage self-CRC32 header
         let p0_end = PAGE_SIZE.min(payload.len());
         let hdr_off = payload[..p0_end]
@@ -411,8 +401,8 @@ pub fn parse_and_verify_bytes(raw: &[u8], path: PathBuf, is_custom: bool) -> Res
         if hdr_off + 16 > p0_end {
             bail!("MD60 header crosses Page 0 boundary");
         }
-        let hdr_len = u32::from_le_bytes(payload[hdr_off + 4..hdr_off + 8].try_into().unwrap()) as usize;
-        let hdr_crc = u32::from_le_bytes(payload[hdr_off + 8..hdr_off + 12].try_into().unwrap());
+        let hdr_len = le_u32(&payload, hdr_off + 4) as usize;
+        let hdr_crc = le_u32(&payload, hdr_off + 8);
         if hdr_len != payload.len() {
             bail!("MD60 header app_len={hdr_len} != payload length {}", payload.len());
         }
@@ -472,6 +462,23 @@ fn send_iap_packet(dev: &HidDevice, pkt: &mut [u8; 64], timeout_ms: i32) -> Resu
     bail!("did not receive 0xAA reply from 373B:210D")
 }
 
+fn find_hid(api: &HidApi, vid: u16, pid: u16, page: u16, usage: u16) -> Option<&hidapi::DeviceInfo> {
+    api.device_list().find(|d| d.vendor_id() == vid && d.product_id() == pid && d.usage_page() == page && d.usage() == usage)
+}
+
+fn send_iap_header_cmd(dev: &HidDevice, cmd: u8, page_count: u32, timeout_ms: i32, label: &str) -> Result<()> {
+    let mut pkt = [0u8; 64];
+    pkt[0] = 0xAA;
+    pkt[1] = cmd;
+    pkt[2..6].copy_from_slice(&page_count.to_be_bytes());
+    pkt[6..10].copy_from_slice(&APP_BASE.to_be_bytes());
+    let rep = send_iap_packet(dev, &mut pkt, timeout_ms).with_context(|| label.to_string())?;
+    if rep[0] != 0xAA || rep[1] != cmd {
+        bail!("{label} unexpected reply {:02X} {:02X}", rep[0], rep[1]);
+    }
+    Ok(())
+}
+
 /// Command the currently connected keyboard (either Custom `libhmk` `373B:1123`
 /// or Stock HE 1.01 `373B:1122`) to jump cleanly into DuckBread IAP (`373B:210D`).
 /// If already in `373B:210D`, returns `Ok(())` immediately.
@@ -480,32 +487,17 @@ pub fn enter_duckbread_iap() -> Result<()> {
     if api.device_list().any(|d| d.vendor_id() == BOOT_VID && d.product_id() == BOOT_PID) {
         return Ok(());
     }
-    if let Some(info) = api.device_list().find(|d| {
-        d.vendor_id() == NORMAL_VID
-            && d.product_id() == LIBHMK_PID
-            && d.usage_page() == LIBHMK_USAGE_PAGE
-            && d.usage() == LIBHMK_USAGE
-    }) {
+    if let Some(info) = find_hid(&api, NORMAL_VID, LIBHMK_PID, LIBHMK_USAGE_PAGE, LIBHMK_USAGE) {
         let dev = info.open_device(&api).context("opening libhmk Raw HID")?;
         let mut out = [0u8; 65];
-        out[0] = 0x00;
         out[1] = 0x02; // COMMAND_BOOTLOADER
         dev.write(&out).context("sending libhmk COMMAND_BOOTLOADER")?;
         return Ok(());
     }
-    if let Some(info) = api.device_list().find(|d| {
-        d.vendor_id() == NORMAL_VID
-            && d.product_id() == NORMAL_PID
-            && d.usage_page() == CFG_USAGE_PAGE
-            && d.usage() == CFG_USAGE
-    }) {
+    if let Some(info) = find_hid(&api, NORMAL_VID, NORMAL_PID, CFG_USAGE_PAGE, CFG_USAGE) {
         let dev = info.open_device(&api).context("opening stock HE 1.01 config HID")?;
         let mut out = [0u8; 33];
-        out[0] = 0x00;
-        out[1] = 0x96;
-        out[2] = 0x96;
-        out[3] = 0x96;
-        out[4] = 0x98; // DuckBread IAP jump
+        out[1..5].copy_from_slice(&[0x96, 0x96, 0x96, 0x98]); // DuckBread IAP jump
         dev.write(&out).context("sending stock IAP jump 96 96 96 98")?;
         return Ok(());
     }
@@ -517,12 +509,7 @@ pub fn wait_for_iap(timeout: Duration) -> Result<()> {
     let start = std::time::Instant::now();
     while start.elapsed() < timeout {
         if let Ok(api) = HidApi::new()
-            && api.device_list().any(|d| {
-                d.vendor_id() == BOOT_VID
-                    && d.product_id() == BOOT_PID
-                    && d.usage_page() == IAP_USAGE_PAGE
-                    && d.usage() == IAP_USAGE
-            })
+            && find_hid(&api, BOOT_VID, BOOT_PID, IAP_USAGE_PAGE, IAP_USAGE).is_some()
         {
             return Ok(());
         }
@@ -533,25 +520,14 @@ pub fn wait_for_iap(timeout: Duration) -> Result<()> {
 
 /// Flash a verified [`ParsedIap`] image over `373B:210D`, reporting human-readable
 /// progress messages via `on_progress`.
-pub fn flash_iap_with_progress(
-    iap: &ParsedIap,
-    mut on_progress: impl FnMut(&str),
-) -> Result<()> {
+pub fn flash_iap_with_progress(iap: &ParsedIap, mut on_progress: impl FnMut(&str)) -> Result<()> {
     let power_msg = check_power_safety()?;
     on_progress(&format!("Power check OK: {power_msg}"));
     let _no_sleep = SleepInhibitor::acquire();
 
     let api = HidApi::new()?;
-    let info = api
-        .device_list()
-        .find(|d| {
-            d.vendor_id() == BOOT_VID
-                && d.product_id() == BOOT_PID
-                && d.usage_page() == IAP_USAGE_PAGE
-                && d.usage() == IAP_USAGE
-        })
+    let info = find_hid(&api, BOOT_VID, BOOT_PID, IAP_USAGE_PAGE, IAP_USAGE)
         .ok_or_else(|| anyhow!("DuckBread IAP bootloader (373B:210D) not found"))?;
-
     let dev = info.open_device(&api).context("opening 373B:210D IAP interface")?;
     // Drain any stale queued HID reports before starting the IAP handshake.
     let mut junk = [0u8; 65];
@@ -562,69 +538,38 @@ pub fn flash_iap_with_progress(
         }
     }
     let page_count = iap.page_count();
-    on_progress(&format!(
-        "Opened bootloader · flashing {} B ({page_count} pages) to 0x{APP_BASE:08X}…",
-        iap.payload.len()
-    ));
+    on_progress(&format!("Opened bootloader · flashing {} B ({page_count} pages) to 0x{APP_BASE:08X}…", iap.payload.len()));
     thread::sleep(Duration::from_millis(1200));
 
-    // 1. AA 01: Init
-    let mut pkt = [0u8; 64];
-    pkt[0] = 0xAA;
-    pkt[1] = 0x01;
-    pkt[2..6].copy_from_slice(&page_count.to_be_bytes());
-    pkt[6..10].copy_from_slice(&APP_BASE.to_be_bytes());
-    let init_reply = send_iap_packet(&dev, &mut pkt, 3000).context("AA 01 Init")?;
-    if init_reply[0] != 0xAA || init_reply[1] != 0x01 {
-        bail!("AA 01 Init unexpected reply {:02X} {:02X}", init_reply[0], init_reply[1]);
-    }
-
-    // 2. AA 02: Erase
-    pkt.fill(0);
-    pkt[0] = 0xAA;
-    pkt[1] = 0x02;
-    pkt[2..6].copy_from_slice(&page_count.to_be_bytes());
-    pkt[6..10].copy_from_slice(&APP_BASE.to_be_bytes());
-    let erase_reply = send_iap_packet(&dev, &mut pkt, 5000).context("AA 02 Erase")?;
-    if erase_reply[0] != 0xAA || erase_reply[1] != 0x02 {
-        bail!("AA 02 Erase unexpected reply {:02X} {:02X}", erase_reply[0], erase_reply[1]);
-    }
-    let erase_wait_ms = (page_count as u64) * 20;
+    // 1. AA 01: Init, 2. AA 02: Erase
+    send_iap_header_cmd(&dev, 0x01, page_count, 3000, "AA 01 Init")?;
+    send_iap_header_cmd(&dev, 0x02, page_count, 5000, "AA 02 Erase")?;
     on_progress(&format!("Erasing {page_count} app pages (bootloader untouched)…"));
-    thread::sleep(Duration::from_millis(erase_wait_ms));
+    thread::sleep(Duration::from_millis((page_count as u64) * 20));
 
     // 3. AA 03: Write pages in 54-byte chunks
+    let mut pkt = [0u8; 64];
     for page_idx in 0..(page_count as usize) {
         let page_start = page_idx * PAGE_SIZE;
-        let page_end = (page_start + PAGE_SIZE).min(iap.payload.len());
-        let page_slice = &iap.payload[page_start..page_end];
+        let page_slice = &iap.payload[page_start..(page_start + PAGE_SIZE).min(iap.payload.len())];
         let chunks = page_slice.len().div_ceil(CHUNK_SIZE);
-
         for chunk_idx in 0..chunks {
             let off_in_page = chunk_idx * CHUNK_SIZE;
             let chunk = &page_slice[off_in_page..(off_in_page + CHUNK_SIZE).min(page_slice.len())];
             let abs_addr = APP_BASE + (page_start + off_in_page) as u32;
-            let is_last = if chunk_idx + 1 == chunks { 1u8 } else { 0u8 };
-
             pkt.fill(0);
             pkt[0] = 0xAA;
             pkt[1] = 0x03;
             pkt[2..6].copy_from_slice(&abs_addr.to_be_bytes());
             pkt[6] = chunk_idx as u8;
             pkt[7] = chunk.len() as u8;
-            pkt[8] = is_last;
+            pkt[8] = u8::from(chunk_idx + 1 == chunks);
             pkt[9..9 + chunk.len()].copy_from_slice(chunk);
 
-            let reply = send_iap_packet(&dev, &mut pkt, 3000).with_context(|| {
-                format!("AA 03 write failed at page {page_idx} chunk {chunk_idx} (0x{abs_addr:08X})")
-            })?;
+            let reply = send_iap_packet(&dev, &mut pkt, 3000)
+                .with_context(|| format!("AA 03 write failed at page {page_idx} chunk {chunk_idx} (0x{abs_addr:08X})"))?;
             if reply[1] != 0x03 || reply[63] != pkt[63] {
-                bail!(
-                    "Write ACK mismatch at 0x{abs_addr:08X}: sent cmd 0x03 or=0x{:02X}, recv cmd 0x{:02X} or=0x{:02X}",
-                    pkt[63],
-                    reply[1],
-                    reply[63]
-                );
+                bail!("Write ACK mismatch at 0x{abs_addr:08X}: sent cmd 0x03 or=0x{:02X}, recv cmd 0x{:02X} or=0x{:02X}", pkt[63], reply[1], reply[63]);
             }
         }
         if (page_idx + 1) % 4 == 0 || page_idx + 1 == page_count as usize {
@@ -638,7 +583,6 @@ pub fn flash_iap_with_progress(
     pkt[1] = 0x96;
     pkt[63] = or_check(&pkt);
     let mut out = [0u8; 65];
-    out[0] = 0x00;
     out[1..65].copy_from_slice(&pkt);
     dev.write(&out).context("HID write for AA 96 Reboot failed")?;
     let mut inp = [0u8; 65];
@@ -651,9 +595,22 @@ pub fn flash_iap_with_progress(
 mod tests {
     use super::*;
 
+    fn pack_iap_container(payload: &[u8]) -> Vec<u8> {
+        let mut c = Vec::with_capacity(payload.len() + 18);
+        c.extend_from_slice(&NORMAL_VID.to_be_bytes());
+        c.extend_from_slice(&NORMAL_PID.to_be_bytes());
+        c.extend_from_slice(&BOOT_VID.to_be_bytes());
+        c.extend_from_slice(&BOOT_PID.to_be_bytes());
+        c.extend_from_slice(&[2, 2]);
+        c.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+        c.extend_from_slice(payload);
+        let sum = payload.iter().fold(0u32, |a, &b| a.wrapping_add(b as u32));
+        c.extend_from_slice(&CHECKSUM_SEED.wrapping_sub(sum).to_be_bytes());
+        c
+    }
+
     fn make_synthetic_custom(corrupt_crc: bool, bad_hardfault: bool) -> Vec<u8> {
         let mut payload = vec![0u8; 4096];
-        // Vector table: MSP=0x20017FF0, Reset=0x08010201, NMI..UsageFault in Page 0
         payload[0..4].copy_from_slice(&0x2001_7FF0u32.to_le_bytes());
         payload[4..8].copy_from_slice(&0x0801_0201u32.to_le_bytes());
         for i in 2..7 {
@@ -661,76 +618,46 @@ mod tests {
             payload[i * 4..i * 4 + 4].copy_from_slice(&addr.to_le_bytes());
         }
         if bad_hardfault {
-            let off = 0x220 + 3 * 4;
-            payload[off..off + 2].copy_from_slice(&0xE7FEu16.to_le_bytes());
+            payload[0x22C..0x22E].copy_from_slice(&0xE7FEu16.to_le_bytes());
         }
-        // MD60 header at offset 0x1E0
         payload[0x1E0..0x1E4].copy_from_slice(b"MD60");
-        let crc = crc32_ieee(&payload);
-        let stored_crc = if corrupt_crc { crc ^ 1 } else { crc };
+        let crc = crc32_ieee(&payload) ^ u32::from(corrupt_crc);
         let plen = payload.len() as u32;
         payload[0x1E4..0x1E8].copy_from_slice(&plen.to_le_bytes());
-        payload[0x1E8..0x1EC].copy_from_slice(&stored_crc.to_le_bytes());
-
-        let mut container = Vec::with_capacity(payload.len() + 18);
-        container.extend_from_slice(&NORMAL_VID.to_be_bytes());
-        container.extend_from_slice(&NORMAL_PID.to_be_bytes());
-        container.extend_from_slice(&BOOT_VID.to_be_bytes());
-        container.extend_from_slice(&BOOT_PID.to_be_bytes());
-        container.push(2);
-        container.push(2);
-        container.extend_from_slice(&(payload.len() as u32).to_be_bytes());
-        container.extend_from_slice(&payload);
-        let sum = payload.iter().fold(0u32, |a, &b| a.wrapping_add(b as u32));
-        container.extend_from_slice(&CHECKSUM_SEED.wrapping_sub(sum).to_be_bytes());
-        container
+        payload[0x1E8..0x1EC].copy_from_slice(&crc.to_le_bytes());
+        pack_iap_container(&payload)
     }
 
     #[test]
     fn valid_synthetic_custom_passes() {
-        let raw = make_synthetic_custom(false, false);
-        let parsed = parse_and_verify_bytes(&raw, PathBuf::from("test.bin"), true).unwrap();
+        let parsed = parse_and_verify_bytes(&make_synthetic_custom(false, false), PathBuf::from("test.bin"), true).unwrap();
         assert_eq!(parsed.page_count(), 2);
         assert!(parsed.page0_crc32.is_some());
     }
 
     #[test]
     fn rejects_corrupt_page0_crc() {
-        let raw = make_synthetic_custom(true, false);
-        let err = parse_and_verify_bytes(&raw, PathBuf::from("test.bin"), true).unwrap_err();
+        let err = parse_and_verify_bytes(&make_synthetic_custom(true, false), PathBuf::from("test.bin"), true).unwrap_err();
         assert!(format!("{err:#}").contains("MD60 Page-0 self-CRC32 mismatch"));
     }
 
     #[test]
     fn rejects_infinite_loop_hardfault() {
-        let raw = make_synthetic_custom(false, true);
-        let err = parse_and_verify_bytes(&raw, PathBuf::from("test.bin"), true).unwrap_err();
+        let err = parse_and_verify_bytes(&make_synthetic_custom(false, true), PathBuf::from("test.bin"), true).unwrap_err();
         assert!(format!("{err:#}").contains("infinite loop"));
     }
 
     #[test]
     fn rejects_odd_length_boundary_vector_without_panicking() {
         let mut payload = vec![0x00u8; 0x201]; // odd length >= 0x200
-        let msp: u32 = 0x2001_7F00;
-        payload[0..4].copy_from_slice(&msp.to_le_bytes());
+        payload[0..4].copy_from_slice(&0x2001_7F00u32.to_le_bytes());
         // Reset_Handler inside payload; HardFault points to the final single byte (off = 0x200)
         payload[4..8].copy_from_slice(&(APP_BASE + 0x41).to_le_bytes());
         for i in 0..5 {
             let v = if i == 1 { APP_BASE + 0x201 } else { APP_BASE + 0x51 };
             payload[8 + i * 4..12 + i * 4].copy_from_slice(&v.to_le_bytes());
         }
-        let mut container = Vec::with_capacity(payload.len() + 18);
-        container.extend_from_slice(&NORMAL_VID.to_be_bytes());
-        container.extend_from_slice(&NORMAL_PID.to_be_bytes());
-        container.extend_from_slice(&BOOT_VID.to_be_bytes());
-        container.extend_from_slice(&BOOT_PID.to_be_bytes());
-        container.push(2);
-        container.push(2);
-        container.extend_from_slice(&(payload.len() as u32).to_be_bytes());
-        container.extend_from_slice(&payload);
-        let sum = payload.iter().fold(0u32, |a, &b| a.wrapping_add(b as u32));
-        container.extend_from_slice(&CHECKSUM_SEED.wrapping_sub(sum).to_be_bytes());
-        let err = parse_and_verify_bytes(&container, PathBuf::from("odd.bin"), true).unwrap_err();
+        let err = parse_and_verify_bytes(&pack_iap_container(&payload), PathBuf::from("odd.bin"), true).unwrap_err();
         assert!(format!("{err:#}").contains("extends past payload end"));
     }
 

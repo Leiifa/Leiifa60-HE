@@ -325,55 +325,43 @@ pub fn set_deadzone(kb: &mut Keyboard, dz: &Deadzone) -> Result<()> {
 // False touch prevention (sub 0x1D, BottomOptimizeSwitch)
 // ---------------------------------------------------------------------------
 
-/// "False touch prevention mode": the firmware smooths readings near the
-/// bottom of the press so desk vibration or up to ~0.1 mm of switch
-/// wobble/tolerance does not cause a stray press or release.
-/// One byte on the wire: 0 = off, 1 = on. No firmware gate on this model.
+fn get_bool_flag(kb: &mut Keyboard, sub_cmd: u8) -> Result<bool> {
+    Ok(proto::custom(kb, true, sub_cmd, &[])?[3] != 0)
+}
+
+fn set_bool_flag(kb: &mut Keyboard, sub_cmd: u8, on: bool) -> Result<()> {
+    proto::custom(kb, false, sub_cmd, &[on as u8])?;
+    Ok(())
+}
+
+/// "False touch prevention mode": smooths readings near bottom-out against desk vibration.
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct FalseTouchPrevention {
     pub on: bool,
 }
 
-/// Read: `02 96 1D` -> reply byte 3 = 0/1. The web app sends this on load.
+/// Read: `02 96 1D` -> reply byte 3 = 0/1.
 pub fn get_false_touch_prevention(kb: &mut Keyboard) -> Result<FalseTouchPrevention> {
-    let r = proto::custom(kb, true, sub::FALSE_TOUCH, &[])?;
-    Ok(FalseTouchPrevention { on: r[3] != 0 })
+    Ok(FalseTouchPrevention { on: get_bool_flag(kb, sub::FALSE_TOUCH)? })
 }
 
 /// Write: `03 96 1D 00|01`. Takes effect at once; no save step.
 pub fn set_false_touch_prevention(kb: &mut Keyboard, v: FalseTouchPrevention) -> Result<()> {
-    proto::custom(kb, false, sub::FALSE_TOUCH, &[v.on as u8])?;
-    Ok(())
+    set_bool_flag(kb, sub::FALSE_TOUCH, v.on)
 }
 
-// ---------------------------------------------------------------------------
-// Competitive mode (sub 0x1E, GameModeSwitch V2)
-// ---------------------------------------------------------------------------
-
-/// "Competitive mode": switches the firmware to its high-performance path.
-/// The web app then lowers the minimum RT distance from 0.02 to 0.01 mm and
-/// the actuation step from 0.02 to 0.01 mm. One byte: 0 = off, 1 = on.
-///
-/// Gate in the web app: the switch is only shown when the device title is not
-/// "MAD60 HE", "MAD68 HE" or "MAD 60 HE". This keyboard's title is
-/// "MAD60 HE V2", so it is shown. The controller reads it only when `isV2`
-/// (always true here). There is no firmware-version check on this model.
+/// "Competitive mode": lowers minimum RT distance and actuation step from 0.02 to 0.01 mm.
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CompetitiveMode {
     pub on: bool,
 }
 
-/// Read: `02 96 1E` -> reply byte 3 = 0/1. The web app sends this on load.
+/// Read: `02 96 1E` -> reply byte 3 = 0/1.
 pub fn get_competitive_mode(kb: &mut Keyboard) -> Result<CompetitiveMode> {
-    let r = proto::custom(kb, true, sub::COMPETITIVE, &[])?;
-    Ok(CompetitiveMode { on: r[3] != 0 })
+    Ok(CompetitiveMode { on: get_bool_flag(kb, sub::COMPETITIVE)? })
 }
 
-/// Write: `03 96 1E 00|01`. Takes effect at once; no save step.
-///
-/// Turning it off does not change stored RT values. If any key has RT at
-/// 0.01 mm it stays there; this function refuses to turn the mode off in
-/// that case so the keyboard never holds a value the normal limits reject.
+/// Write: `03 96 1E 00|01`. Refuses to turn off while any physical key uses RT < 0.02 mm.
 pub fn set_competitive_mode(kb: &mut Keyboard, v: CompetitiveMode) -> Result<()> {
     if !v.on {
         let rt = proto::get_rt_all(kb)?;
@@ -389,8 +377,7 @@ pub fn set_competitive_mode(kb: &mut Keyboard, v: CompetitiveMode) -> Result<()>
             );
         }
     }
-    proto::custom(kb, false, sub::COMPETITIVE, &[v.on as u8])?;
-    Ok(())
+    set_bool_flag(kb, sub::COMPETITIVE, v.on)
 }
 
 // ---------------------------------------------------------------------------

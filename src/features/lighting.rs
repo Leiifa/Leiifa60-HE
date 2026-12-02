@@ -265,15 +265,9 @@ impl From<Rgb> for String {
 
 /// The ten quick-pick colours shown next to the colour wheel ("Default Color").
 pub const PRESET_COLORS: [Rgb; 10] = [
-    Rgb::new(0xd9, 0x1a, 0xd9),
-    Rgb::new(0xf5, 0x31, 0x9d),
-    Rgb::new(0xf7, 0x69, 0x65),
-    Rgb::new(0xff, 0x7d, 0x00),
-    Rgb::new(0xf7, 0xba, 0x1e),
-    Rgb::new(0xfa, 0xdc, 0x19),
-    Rgb::new(0x9f, 0xdb, 0x1d),
-    Rgb::new(0x00, 0xb4, 0x2a),
-    Rgb::new(0x3c, 0x7e, 0xff),
+    Rgb::new(0xd9, 0x1a, 0xd9), Rgb::new(0xf5, 0x31, 0x9d), Rgb::new(0xf7, 0x69, 0x65),
+    Rgb::new(0xff, 0x7d, 0x00), Rgb::new(0xf7, 0xba, 0x1e), Rgb::new(0xfa, 0xdc, 0x19),
+    Rgb::new(0x9f, 0xdb, 0x1d), Rgb::new(0x00, 0xb4, 0x2a), Rgb::new(0x3c, 0x7e, 0xff),
     Rgb::new(0x72, 0x2e, 0xd1),
 ];
 
@@ -524,12 +518,15 @@ pub fn set_light_info(kb: &mut Keyboard, li: &LightInfo) -> Result<()> {
     Ok(())
 }
 
-/// Change only the effect (read, modify, write - like the web app, which
-/// writes the full block every time).
-pub fn set_effect(kb: &mut Keyboard, effect: Effect) -> Result<()> {
+fn edit_light_info(kb: &mut Keyboard, f: impl FnOnce(&mut LightInfo)) -> Result<()> {
     let mut li = get_light_info(kb)?;
-    li.effect = effect;
+    f(&mut li);
     set_light_info(kb, &li)
+}
+
+/// Change only the effect (read, modify, write - like the web app, which writes the full block every time).
+pub fn set_effect(kb: &mut Keyboard, effect: Effect) -> Result<()> {
+    edit_light_info(kb, |li| li.effect = effect)
 }
 
 /// Change only the brightness (raw 1-200).
@@ -537,9 +534,7 @@ pub fn set_brightness(kb: &mut Keyboard, raw: u8) -> Result<()> {
     if !(BRIGHTNESS_MIN..=BRIGHTNESS_MAX).contains(&raw) {
         bail!("brightness must be {BRIGHTNESS_MIN}-{BRIGHTNESS_MAX} (raw)");
     }
-    let mut li = get_light_info(kb)?;
-    li.brightness = raw;
-    set_light_info(kb, &li)
+    edit_light_info(kb, |li| li.brightness = raw)
 }
 
 /// Change only the speed (raw 1-255).
@@ -547,16 +542,12 @@ pub fn set_speed(kb: &mut Keyboard, raw: u8) -> Result<()> {
     if raw < SPEED_MIN {
         bail!("speed must be {SPEED_MIN}-{SPEED_MAX}");
     }
-    let mut li = get_light_info(kb)?;
-    li.speed = raw;
-    set_light_info(kb, &li)
+    edit_light_info(kb, |li| li.speed = raw)
 }
 
 /// Change only the main colour.
 pub fn set_color(kb: &mut Keyboard, color: Rgb) -> Result<()> {
-    let mut li = get_light_info(kb)?;
-    li.color = color;
-    set_light_info(kb, &li)
+    edit_light_info(kb, |li| li.color = color)
 }
 
 // ---------------------------------------------------------------------------
@@ -673,24 +664,10 @@ pub enum BoxEffect {
 
 impl BoxEffect {
     pub fn id(self) -> u8 {
-        match self {
-            BoxEffect::Off => 0,
-            BoxEffect::Wave => 1,
-            BoxEffect::RainbowCycle => 2,
-            BoxEffect::Solid => 3,
-            BoxEffect::Breathing => 4,
-            BoxEffect::Other(n) => n,
-        }
+        match self { Self::Off => 0, Self::Wave => 1, Self::RainbowCycle => 2, Self::Solid => 3, Self::Breathing => 4, Self::Other(n) => n }
     }
     pub fn from_id(n: u8) -> Self {
-        match n {
-            0 => BoxEffect::Off,
-            1 => BoxEffect::Wave,
-            2 => BoxEffect::RainbowCycle,
-            3 => BoxEffect::Solid,
-            4 => BoxEffect::Breathing,
-            n => BoxEffect::Other(n),
-        }
+        match n { 0 => Self::Off, 1 => Self::Wave, 2 => Self::RainbowCycle, 3 => Self::Solid, 4 => Self::Breathing, n => Self::Other(n) }
     }
 }
 

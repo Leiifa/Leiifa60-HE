@@ -57,7 +57,7 @@ typedef enum {
   COMMAND_GET_MACROS,
   COMMAND_SET_MACROS,
 
-  /* MAD60 HE V2 Custom Layered RGB + Tachyon Mode + Profile Switch + Per-Key Cal extensions (0xE0..0xE9) */
+  /* MAD60 HE V2 Custom Layered RGB + Tachyon Mode + Profile Switch + Per-Key Cal + Indicators extensions (0xE0..0xEB) */
   COMMAND_RGB_GET_STATE = 0xE0,
   COMMAND_RGB_SET_STATE,
   COMMAND_RGB_GET_LAYER,
@@ -68,6 +68,8 @@ typedef enum {
   COMMAND_SET_PROFILE,
   COMMAND_RESET_KEY_CALIBRATION,
   COMMAND_GET_KEY_CALIBRATION,
+  COMMAND_RGB_GET_INDICATORS = 0xEA,
+  COMMAND_RGB_SET_INDICATORS = 0xEB,
 
   COMMAND_UNKNOWN = 255,
 } command_id_t;
@@ -188,6 +190,7 @@ typedef struct __attribute__((packed)) {
     uint8_t target_profile;
     command_in_reset_key_cal_t reset_key_cal;
     command_in_get_key_cal_t get_key_cal;
+    rgb_indicators_t rgb_indicators;
   };
 } command_in_buffer_t;
 
@@ -258,6 +261,7 @@ typedef struct __attribute__((packed)) {
     rgb_global_state_t rgb_state;
     rgb_layer_t rgb_layer;
     rgb_color_t rgb_per_key[20];
+    rgb_indicators_t rgb_indicators;
     // For `COMMAND_GET_KEY_CALIBRATION`
     command_out_key_cal_t key_cal[15];
   };

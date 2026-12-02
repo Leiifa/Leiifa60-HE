@@ -58,6 +58,17 @@ pub const CMD_RGB_APPLY_PRESET: u8 = 0xE6;
 pub const CMD_SET_PROFILE: u8 = 0xE7;
 pub const CMD_RESET_KEY_CALIBRATION: u8 = 0xE8;
 pub const CMD_GET_KEY_CALIBRATION: u8 = 0xE9;
+pub const CMD_RGB_GET_INDICATORS: u8 = 0xEA;
+pub const CMD_RGB_SET_INDICATORS: u8 = 0xEB;
+
+pub const RGB_IND_CAPS_EN: u8 = 1 << 0;
+pub const RGB_IND_FN_EN: u8 = 1 << 1;
+pub const RGB_IND_FN_SMART_GROUPS: u8 = 1 << 2;
+pub const RGB_IND_FN_DIM_UNMAPPED: u8 = 1 << 3;
+pub const RGB_IND_SHOW_IN_TACHYON: u8 = 1 << 4;
+pub const RGB_IND_ACTIVE_PROFILE: u8 = 1 << 5;
+pub const RGB_IND_DEFAULT_FLAGS: u8 = 0x3F;
+pub const RGB_INDICATORS_WIRE_LEN: usize = 26;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub struct RgbColor {
@@ -174,9 +185,7 @@ impl Default for RgbGlobalState {
 
 impl RgbGlobalState {
     pub fn from_wire(buf: &[u8]) -> Result<Self> {
-        if buf.len() < 12 {
-            bail!("short RgbGlobalState payload ({} < 12)", buf.len());
-        }
+        ensure!(buf.len() >= 12, "short RgbGlobalState payload ({} < 12)", buf.len());
         Ok(Self {
             brightness: buf[0],
             brightness_unlock: buf[1] != 0,
@@ -184,25 +193,17 @@ impl RgbGlobalState {
             preset_id: buf[3],
             base_mode: buf[4],
             base_dir: buf[5],
-            base_color_a: RgbColor { r: buf[6], g: buf[7], b: buf[8] },
-            base_color_b: RgbColor { r: buf[9], g: buf[10], b: buf[11] },
+            base_color_a: RgbColor::new(buf[6], buf[7], buf[8]),
+            base_color_b: RgbColor::new(buf[9], buf[10], buf[11]),
         })
     }
 
     pub fn to_wire(&self) -> [u8; 12] {
         [
-            self.brightness,
-            if self.brightness_unlock { 1 } else { 0 },
-            if self.tachyon_mode { 1 } else { 0 },
-            self.preset_id,
-            self.base_mode,
-            self.base_dir,
-            self.base_color_a.r,
-            self.base_color_a.g,
-            self.base_color_a.b,
-            self.base_color_b.r,
-            self.base_color_b.g,
-            self.base_color_b.b,
+            self.brightness, self.brightness_unlock as u8, self.tachyon_mode as u8,
+            self.preset_id, self.base_mode, self.base_dir,
+            self.base_color_a.r, self.base_color_a.g, self.base_color_a.b,
+            self.base_color_b.r, self.base_color_b.g, self.base_color_b.b,
         ]
     }
 }
@@ -221,36 +222,106 @@ pub struct RgbLayer {
 
 impl RgbLayer {
     pub fn from_wire(buf: &[u8]) -> Result<Self> {
-        if buf.len() < 12 {
-            bail!("short RgbLayer payload ({} < 12)", buf.len());
-        }
+        ensure!(buf.len() >= 12, "short RgbLayer payload ({} < 12)", buf.len());
         Ok(Self {
-            fx_type: buf[0],
-            blend: buf[1],
-            dir: buf[2],
-            speed: buf[3],
-            width: buf[4],
-            opacity: buf[5],
-            color_a: RgbColor { r: buf[6], g: buf[7], b: buf[8] },
-            color_b: RgbColor { r: buf[9], g: buf[10], b: buf[11] },
+            fx_type: buf[0], blend: buf[1], dir: buf[2], speed: buf[3], width: buf[4], opacity: buf[5],
+            color_a: RgbColor::new(buf[6], buf[7], buf[8]),
+            color_b: RgbColor::new(buf[9], buf[10], buf[11]),
         })
     }
 
     pub fn to_wire(&self) -> [u8; 12] {
         [
-            self.fx_type,
-            self.blend,
-            self.dir,
-            self.speed,
-            self.width,
-            self.opacity,
-            self.color_a.r,
-            self.color_a.g,
-            self.color_a.b,
-            self.color_b.r,
-            self.color_b.g,
-            self.color_b.b,
+            self.fx_type, self.blend, self.dir, self.speed, self.width, self.opacity,
+            self.color_a.r, self.color_a.g, self.color_a.b,
+            self.color_b.r, self.color_b.g, self.color_b.b,
         ]
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct RgbIndicators {
+    pub flags: u8,
+    pub caps_color: RgbColor,
+    pub fn_layer_colors: [RgbColor; 3],
+    pub group_nav_color: RgbColor,
+    pub group_fkey_color: RgbColor,
+    pub group_media_color: RgbColor,
+    pub group_sys_color: RgbColor,
+}
+
+impl Default for RgbIndicators {
+    fn default() -> Self {
+        Self {
+            flags: RGB_IND_DEFAULT_FLAGS,
+            caps_color: RgbColor::new(0xFF, 0xFF, 0xFF),
+            fn_layer_colors: [
+                RgbColor::new(0x00, 0xD4, 0xFF),
+                RgbColor::new(0xC0, 0x84, 0xFC),
+                RgbColor::new(0x34, 0xD3, 0x99),
+            ],
+            group_nav_color: RgbColor::new(0xFF, 0xC4, 0x00),
+            group_fkey_color: RgbColor::new(0x38, 0xBD, 0xF8),
+            group_media_color: RgbColor::new(0x34, 0xD3, 0x99),
+            group_sys_color: RgbColor::new(0xC0, 0x84, 0xFC),
+        }
+    }
+}
+
+impl RgbIndicators {
+    pub fn from_wire(buf: &[u8]) -> Result<Self> {
+        ensure!(
+            buf.len() >= RGB_INDICATORS_WIRE_LEN,
+            "short RgbIndicators payload ({} < {RGB_INDICATORS_WIRE_LEN})",
+            buf.len()
+        );
+        let c = |off: usize| RgbColor::new(buf[off], buf[off + 1], buf[off + 2]);
+        Ok(Self {
+            flags: buf[0],
+            caps_color: c(2),
+            fn_layer_colors: [c(5), c(8), c(11)],
+            group_nav_color: c(14),
+            group_fkey_color: c(17),
+            group_media_color: c(20),
+            group_sys_color: c(23),
+        })
+    }
+
+    pub fn to_wire(&self) -> [u8; RGB_INDICATORS_WIRE_LEN] {
+        let mut out = [0u8; RGB_INDICATORS_WIRE_LEN];
+        out[0] = self.flags;
+        let colors = [
+            self.caps_color,
+            self.fn_layer_colors[0],
+            self.fn_layer_colors[1],
+            self.fn_layer_colors[2],
+            self.group_nav_color,
+            self.group_fkey_color,
+            self.group_media_color,
+            self.group_sys_color,
+        ];
+        for (i, c) in colors.iter().enumerate() {
+            let off = 2 + i * 3;
+            out[off] = c.r;
+            out[off + 1] = c.g;
+            out[off + 2] = c.b;
+        }
+        out
+    }
+
+    pub const fn caps_enabled(self) -> bool { (self.flags & RGB_IND_CAPS_EN) != 0 }
+    pub const fn fn_enabled(self) -> bool { (self.flags & RGB_IND_FN_EN) != 0 }
+    pub const fn smart_groups(self) -> bool { (self.flags & RGB_IND_FN_SMART_GROUPS) != 0 }
+    pub const fn dim_unmapped(self) -> bool { (self.flags & RGB_IND_FN_DIM_UNMAPPED) != 0 }
+    pub const fn show_in_tachyon(self) -> bool { (self.flags & RGB_IND_SHOW_IN_TACHYON) != 0 }
+    pub const fn active_profile_highlight(self) -> bool { (self.flags & RGB_IND_ACTIVE_PROFILE) != 0 }
+
+    pub fn set_flag(&mut self, bit: u8, on: bool) {
+        if on {
+            self.flags |= bit;
+        } else {
+            self.flags &= !bit;
+        }
     }
 }
 
@@ -268,6 +339,9 @@ pub const RGB_PRESETS: &[(u8, &str, &str)] = &[
 /// Mirror of firmware `rgb_apply_preset()` (`rgb_engine.c`) so RGB presets can be staged
 /// cleanly in the GUI draft, previewed live, undone/redone, and written only on Save.
 pub fn rgb_preset_config(preset_id: u8, brightness_unlock: bool) -> Option<(RgbGlobalState, [RgbLayer; RGB_MAX_LAYERS])> {
+    let fx = |fx_type, blend, dir, speed, width, opacity, a: u32, b: u32| RgbLayer {
+        fx_type, blend, dir, speed, width, opacity, color_a: RgbColor::from_u32(a), color_b: RgbColor::from_u32(b),
+    };
     let mut st = RgbGlobalState {
         brightness: 166,
         brightness_unlock,
@@ -279,107 +353,44 @@ pub fn rgb_preset_config(preset_id: u8, brightness_unlock: bool) -> Option<(RgbG
         base_color_b: RgbColor::default(),
     };
     let mut layers = [RgbLayer::default(); RGB_MAX_LAYERS];
+    let solid = |st: &mut RgbGlobalState, hex: u32| {
+        st.base_color_a = RgbColor::from_u32(hex);
+        st.base_color_b = st.base_color_a;
+    };
     match preset_id {
         0 => {
-            st.base_color_a = RgbColor::new(0x90, 0x5C, 0x00);
-            st.base_color_b = st.base_color_a;
-            layers[0] = RgbLayer {
-                fx_type: 6,
-                blend: 0,
-                dir: 0,
-                speed: 128,
-                width: 128,
-                opacity: 255,
-                color_a: RgbColor::new(0xFF, 0xC4, 0x00),
-                color_b: RgbColor::new(0xFF, 0xFF, 0xFF),
-            };
+            solid(&mut st, 0x905C00);
+            layers[0] = fx(6, 0, 0, 128, 128, 255, 0xFFC400, 0xFFFFFF);
         }
         1 => {
-            st.base_color_a = RgbColor::new(0x08, 0x60, 0x70);
-            st.base_color_b = st.base_color_a;
-            layers[0] = RgbLayer {
-                fx_type: 6,
-                blend: 0,
-                dir: 0,
-                speed: 128,
-                width: 128,
-                opacity: 255,
-                color_a: RgbColor::new(0x00, 0xFF, 0xCC),
-                color_b: RgbColor::new(0xFF, 0xD0, 0x00),
-            };
+            solid(&mut st, 0x086070);
+            layers[0] = fx(6, 0, 0, 128, 128, 255, 0x00FFCC, 0xFFD000);
         }
         2 => {
             st.base_mode = 0;
-            layers[0] = RgbLayer { fx_type: 1, blend: 3, dir: 0, speed: 96, width: 200, opacity: 220, ..Default::default() };
-            layers[1] = RgbLayer {
-                fx_type: 6,
-                blend: 1,
-                dir: 0,
-                speed: 128,
-                width: 128,
-                opacity: 255,
-                color_a: RgbColor::new(0x80, 0x80, 0x80),
-                color_b: RgbColor::new(0xFF, 0xFF, 0xFF),
-            };
+            layers[0] = fx(1, 3, 0, 96, 200, 220, 0, 0);
+            layers[1] = fx(6, 1, 0, 128, 128, 255, 0x808080, 0xFFFFFF);
         }
         3 => {
             st.brightness = 178;
             st.base_mode = 0;
-            layers[0] = RgbLayer {
-                fx_type: 6,
-                blend: 3,
-                dir: 0,
-                speed: 128,
-                width: 128,
-                opacity: 255,
-                color_a: RgbColor::new(0x00, 0xC0, 0xFF),
-                color_b: RgbColor::new(0xFF, 0x20, 0xB0),
-            };
+            layers[0] = fx(6, 3, 0, 128, 128, 255, 0x00C0FF, 0xFF20B0);
         }
         4 => {
             st.base_mode = 2;
-            st.base_color_a = RgbColor::new(0xFF, 0x1E, 0x8E);
-            st.base_color_b = RgbColor::new(0x00, 0xD4, 0xFF);
-            layers[0] = RgbLayer {
-                fx_type: 5,
-                blend: 1,
-                dir: 4,
-                speed: 144,
-                width: 36,
-                opacity: 255,
-                color_a: RgbColor::new(0xFF, 0xE0, 0x40),
-                color_b: RgbColor::new(0x40, 0x10, 0x60),
-            };
+            st.base_color_a = RgbColor::from_u32(0xFF1E8E);
+            st.base_color_b = RgbColor::from_u32(0x00D4FF);
+            layers[0] = fx(5, 1, 4, 144, 36, 255, 0xFFE040, 0x401060);
         }
         5 => {
-            st.base_color_a = RgbColor::new(0x55, 0x08, 0x08);
-            st.base_color_b = st.base_color_a;
-            layers[0] = RgbLayer {
-                fx_type: 3,
-                blend: 0,
-                dir: 0,
-                speed: 48,
-                width: 128,
-                opacity: 180,
-                color_a: RgbColor::new(0xFF, 0x38, 0x00),
-                color_b: RgbColor::new(0x70, 0x0A, 0x0A),
-            };
-            layers[1] = RgbLayer {
-                fx_type: 4,
-                blend: 1,
-                dir: 0,
-                speed: 128,
-                width: 128,
-                opacity: 255,
-                color_a: RgbColor::new(0xFF, 0xD0, 0x40),
-                color_b: RgbColor::new(0x90, 0x20, 0x00),
-            };
+            solid(&mut st, 0x550808);
+            layers[0] = fx(3, 0, 0, 48, 128, 180, 0xFF3800, 0x700A0A);
+            layers[1] = fx(4, 1, 0, 128, 128, 255, 0xFFD040, 0x902000);
         }
         6 => {
             st.brightness = 140;
             st.tachyon_mode = true;
-            st.base_color_a = RgbColor::new(0xFF, 0xB8, 0x20);
-            st.base_color_b = st.base_color_a;
+            solid(&mut st, 0xFFB820);
         }
         7 => {
             st.brightness = 0;
@@ -719,32 +730,13 @@ impl GamepadOptions {
 }
 
 pub const GAMEPAD_BUTTONS: &[(u8, &str)] = &[
-    (0, "None"),
-    (1, "A"),
-    (2, "B"),
-    (3, "X"),
-    (4, "Y"),
-    (5, "D-Up"),
-    (6, "D-Down"),
-    (7, "D-Left"),
-    (8, "D-Right"),
-    (9, "Start"),
-    (10, "Back"),
-    (11, "Home"),
-    (12, "L-Stick Click"),
-    (13, "R-Stick Click"),
-    (14, "LB"),
-    (15, "RB"),
-    (16, "L-Stick Up"),
-    (17, "L-Stick Down"),
-    (18, "L-Stick Left"),
-    (19, "L-Stick Right"),
-    (20, "R-Stick Up"),
-    (21, "R-Stick Down"),
-    (22, "R-Stick Left"),
-    (23, "R-Stick Right"),
-    (24, "LT (Analog)"),
-    (25, "RT (Analog)"),
+    (0, "None"), (1, "A"), (2, "B"), (3, "X"), (4, "Y"),
+    (5, "D-Up"), (6, "D-Down"), (7, "D-Left"), (8, "D-Right"),
+    (9, "Start"), (10, "Back"), (11, "Home"), (12, "L-Stick Click"), (13, "R-Stick Click"),
+    (14, "LB"), (15, "RB"),
+    (16, "L-Stick Up"), (17, "L-Stick Down"), (18, "L-Stick Left"), (19, "L-Stick Right"),
+    (20, "R-Stick Up"), (21, "R-Stick Down"), (22, "R-Stick Left"), (23, "R-Stick Right"),
+    (24, "LT (Analog)"), (25, "RT (Analog)"),
 ];
 
 /// Safe `libhmk` keycodes grouped for the Wootility-style Remap & Advanced Key pickers.
@@ -863,6 +855,7 @@ pub struct LibhmkStatus {
     pub rgb: Option<RgbGlobalState>,
     pub layers: [RgbLayer; RGB_MAX_LAYERS],
     pub per_key: [RgbColor; RGB_LED_COUNT],
+    pub indicators: Option<RgbIndicators>,
     pub key_cal: Option<[KeyCalInfo; NUM_KEYS]>,
 }
 
@@ -879,52 +872,25 @@ impl LibhmkStatus {
             && self.rgb == other.rgb
             && self.layers == other.layers
             && self.per_key == other.per_key
+            && self.indicators == other.indicators
     }
 
     /// Count of individual unsaved setting changes from `self` (stored) to `draft`.
     pub fn change_count(&self, draft: &Self) -> usize {
-        let mut n = 0usize;
-        if self.options != draft.options {
-            n += 1;
+        fn diff<T: PartialEq>(a: &[T], b: &[T]) -> usize {
+            a.iter().zip(b).filter(|(x, y)| x != y).count()
         }
-        for i in 0..NUM_KEYS {
-            if self.actuation[i] != draft.actuation[i] {
-                n += 1;
-            }
-            if self.gamepad_buttons[i] != draft.gamepad_buttons[i] {
-                n += 1;
-            }
-            if self.per_key[i] != draft.per_key[i] {
-                n += 1;
-            }
-        }
-        for l in 0..NUM_LAYERS {
-            for i in 0..NUM_KEYS {
-                if self.keymaps[l][i] != draft.keymaps[l][i] {
-                    n += 1;
-                }
-            }
-        }
-        for s in 0..NUM_ADVANCED_KEYS {
-            if self.advanced_keys[s] != draft.advanced_keys[s] {
-                n += 1;
-            }
-        }
-        if self.macros != draft.macros {
-            n += 1;
-        }
-        if self.gamepad_options != draft.gamepad_options {
-            n += 1;
-        }
-        if self.rgb != draft.rgb {
-            n += 1;
-        }
-        for i in 0..RGB_MAX_LAYERS {
-            if self.layers[i] != draft.layers[i] {
-                n += 1;
-            }
-        }
-        n
+        usize::from(self.options != draft.options)
+            + diff(&self.actuation, &draft.actuation)
+            + diff(&self.gamepad_buttons, &draft.gamepad_buttons)
+            + diff(&self.per_key, &draft.per_key)
+            + (0..NUM_LAYERS).map(|l| diff(&self.keymaps[l], &draft.keymaps[l])).sum::<usize>()
+            + diff(&self.advanced_keys, &draft.advanced_keys)
+            + usize::from(self.macros != draft.macros)
+            + usize::from(self.gamepad_options != draft.gamepad_options)
+            + usize::from(self.rgb != draft.rgb)
+            + diff(&self.layers, &draft.layers)
+            + usize::from(self.indicators != draft.indicators)
     }
 }
 
@@ -959,6 +925,8 @@ pub struct LibhmkBackup {
     pub rgb: Option<RgbGlobalState>,
     pub rgb_layers: Vec<RgbLayer>,          // 4 layers (empty when rgb is None)
     pub rgb_per_key: Vec<RgbColor>,         // 61 keys (empty when rgb is None)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rgb_indicators: Option<RgbIndicators>,
     #[serde(default)]
     pub switch_types: Option<Vec<u8>>,      // optional 61 per-key GUI switch travel types
 }
@@ -967,109 +935,52 @@ impl LibhmkBackup {
     /// Validate backup schema, lengths, analog curve monotonicity, and `SP_BOOT (0xD4)` safety
     /// before touching the keyboard.
     pub fn validate(&self) -> Result<()> {
+        let check_len = |got: usize, exp: usize, what: &str| -> Result<()> {
+            ensure!(got == exp, "{what} length {got} invalid (expected {exp})");
+            Ok(())
+        };
         ensure!(
             self.format_version == LIBHMK_BACKUP_FORMAT_VERSION,
             "unsupported backup format_version {} (expected {LIBHMK_BACKUP_FORMAT_VERSION})",
             self.format_version
         );
-        ensure!(
-            self.kind == LIBHMK_BACKUP_KIND,
-            "unexpected backup kind {:?} (expected {LIBHMK_BACKUP_KIND:?})",
-            self.kind
-        );
-        ensure!(
-            (self.active_profile as usize) < NUM_PROFILES,
-            "active_profile {} out of range (0..{NUM_PROFILES})",
-            self.active_profile
-        );
-        ensure!(
-            self.macros.len() == NUM_MACRO_NODES,
-            "macros length {} invalid (expected {NUM_MACRO_NODES})",
-            self.macros.len()
-        );
+        ensure!(self.kind == LIBHMK_BACKUP_KIND, "unexpected backup kind {:?} (expected {LIBHMK_BACKUP_KIND:?})", self.kind);
+        ensure!((self.active_profile as usize) < NUM_PROFILES, "active_profile {} out of range (0..{NUM_PROFILES})", self.active_profile);
+        check_len(self.macros.len(), NUM_MACRO_NODES, "macros")?;
         for (idx, node) in self.macros.iter().enumerate() {
-            validate_macro_node_sp_boot(node)
-                .with_context(|| format!("backup macro node {idx}"))?;
+            validate_macro_node_sp_boot(node).with_context(|| format!("backup macro node {idx}"))?;
         }
-        ensure!(
-            self.profiles.len() == NUM_PROFILES,
-            "profiles length {} invalid (expected {NUM_PROFILES})",
-            self.profiles.len()
-        );
+        check_len(self.profiles.len(), NUM_PROFILES, "profiles")?;
         for (p, prof) in self.profiles.iter().enumerate() {
-            ensure!(
-                prof.actuation.len() == NUM_KEYS,
-                "profile {} actuation length {} invalid (expected {NUM_KEYS})",
-                p + 1,
-                prof.actuation.len()
-            );
-            ensure!(
-                prof.keymaps.len() == NUM_LAYERS,
-                "profile {} keymaps layer count {} invalid (expected {NUM_LAYERS})",
-                p + 1,
-                prof.keymaps.len()
-            );
+            let pn = p + 1;
+            check_len(prof.actuation.len(), NUM_KEYS, &format!("profile {pn} actuation"))?;
+            check_len(prof.keymaps.len(), NUM_LAYERS, &format!("profile {pn} keymaps layer count"))?;
             for (l, layer) in prof.keymaps.iter().enumerate() {
-                ensure!(
-                    layer.len() == NUM_KEYS,
-                    "profile {} keymap layer {l} length {} invalid (expected {NUM_KEYS})",
-                    p + 1,
-                    layer.len()
-                );
+                check_len(layer.len(), NUM_KEYS, &format!("profile {pn} keymap layer {l}"))?;
             }
-            ensure!(
-                prof.advanced_keys.len() == NUM_ADVANCED_KEYS,
-                "profile {} advanced_keys length {} invalid (expected {NUM_ADVANCED_KEYS})",
-                p + 1,
-                prof.advanced_keys.len()
-            );
+            check_len(prof.advanced_keys.len(), NUM_ADVANCED_KEYS, &format!("profile {pn} advanced_keys"))?;
             for (s, ak) in prof.advanced_keys.iter().enumerate() {
-                validate_advanced_key_sp_boot(ak)
-                    .with_context(|| format!("profile {} advanced key slot {s}", p + 1))?;
+                validate_advanced_key_sp_boot(ak).with_context(|| format!("profile {pn} advanced key slot {s}"))?;
             }
-            ensure!(
-                prof.gamepad_buttons.len() == NUM_KEYS,
-                "profile {} gamepad_buttons length {} invalid (expected {NUM_KEYS})",
-                p + 1,
-                prof.gamepad_buttons.len()
-            );
+            check_len(prof.gamepad_buttons.len(), NUM_KEYS, &format!("profile {pn} gamepad_buttons"))?;
             let c = prof.gamepad_options.analog_curve;
             ensure!(
                 c[0][0] < c[1][0] && c[1][0] < c[2][0] && c[2][0] < c[3][0],
-                "profile {} gamepad analog_curve X points must be strictly increasing",
-                p + 1
+                "profile {pn} gamepad analog_curve X points must be strictly increasing"
             );
             if let Some(pm) = &prof.macros {
-                ensure!(
-                    pm.len() == NUM_MACRO_NODES,
-                    "profile {} macros length {} invalid (expected {NUM_MACRO_NODES})",
-                    p + 1,
-                    pm.len()
-                );
+                check_len(pm.len(), NUM_MACRO_NODES, &format!("profile {pn} macros"))?;
                 for (idx, node) in pm.iter().enumerate() {
-                    validate_macro_node_sp_boot(node)
-                        .with_context(|| format!("profile {} macro node {idx}", p + 1))?;
+                    validate_macro_node_sp_boot(node).with_context(|| format!("profile {pn} macro node {idx}"))?;
                 }
             }
         }
         if self.rgb.is_some() {
-            ensure!(
-                self.rgb_layers.len() == RGB_MAX_LAYERS,
-                "rgb_layers length {} invalid (expected {RGB_MAX_LAYERS})",
-                self.rgb_layers.len()
-            );
-            ensure!(
-                self.rgb_per_key.len() == RGB_LED_COUNT,
-                "rgb_per_key length {} invalid (expected {RGB_LED_COUNT})",
-                self.rgb_per_key.len()
-            );
+            check_len(self.rgb_layers.len(), RGB_MAX_LAYERS, "rgb_layers")?;
+            check_len(self.rgb_per_key.len(), RGB_LED_COUNT, "rgb_per_key")?;
         }
         if let Some(sw) = &self.switch_types {
-            ensure!(
-                sw.len() == NUM_KEYS,
-                "switch_types length {} invalid (expected {NUM_KEYS})",
-                sw.len()
-            );
+            check_len(sw.len(), NUM_KEYS, "switch_types")?;
         }
         Ok(())
     }
@@ -1193,10 +1104,6 @@ impl LibhmkDevice {
         Ok(Self { dev, product })
     }
 
-    fn xfer(&self, req: &[u8]) -> Result<[u8; 64]> {
-        self.xfer_with_timeout(req, 1500)
-    }
-
     fn xfer_with_timeout(&self, req: &[u8], timeout_ms: u64) -> Result<[u8; 64]> {
         if req.is_empty() {
             bail!("empty libhmk request");
@@ -1238,9 +1145,52 @@ impl LibhmkDevice {
         }
     }
 
+    fn xfer_expect(&self, req: &[u8], label: &str) -> Result<[u8; 64]> {
+        self.xfer_expect_timeout(req, 1500, label)
+    }
+
+    fn xfer_expect_timeout(&self, req: &[u8], timeout_ms: u64, label: &str) -> Result<[u8; 64]> {
+        let rep = self.xfer_with_timeout(req, timeout_ms)?;
+        ensure!(rep[0] == req[0], "{label} rejected (0x{:02X})", rep[0]);
+        Ok(rep)
+    }
+
+    fn xfer_opt(&self, req: &[u8], timeout_ms: u64, label: &str) -> Result<Option<[u8; 64]>> {
+        let rep = self.xfer_with_timeout(req, timeout_ms)?;
+        if rep[0] == CMD_UNKNOWN {
+            Ok(None)
+        } else if rep[0] == req[0] {
+            Ok(Some(rep))
+        } else {
+            bail!("{label} rejected (0x{:02X})", rep[0]);
+        }
+    }
+
+    fn read_chunked_bytes<const TOTAL: usize>(&self, cmd: u8, profile: u8, label: &str) -> Result<[u8; TOTAL]> {
+        let mut raw = [0u8; TOTAL];
+        let mut off = 0usize;
+        while off < TOTAL {
+            let ob = (off as u16).to_le_bytes();
+            let rep = self.xfer_expect(&[cmd, profile, ob[0], ob[1], 0], &format!("{label}(p={profile}, off={off})"))?;
+            let n = (rep[1] as usize).min(TOTAL - off).min(62);
+            ensure!(n > 0, "{label} returned empty chunk at offset {off}");
+            raw[off..off + n].copy_from_slice(&rep[2..2 + n]);
+            off += n;
+        }
+        Ok(raw)
+    }
+
+    fn write_chunked_u16(&self, cmd: u8, profile: u8, byte_off: u16, payload: &[u8], label: &str) -> Result<()> {
+        let ob = byte_off.to_le_bytes();
+        let mut req = [0u8; 64];
+        req[..5].copy_from_slice(&[cmd, profile, ob[0], ob[1], payload.len() as u8]);
+        req[5..5 + payload.len()].copy_from_slice(payload);
+        self.xfer_expect(&req[..5 + payload.len()], label)?;
+        Ok(())
+    }
+
     pub fn reboot(&self) -> Result<()> {
         let mut out = [0u8; 65];
-        out[0] = 0x00;
         out[1] = CMD_REBOOT;
         self.dev.write(&out).context("sending libhmk reboot command")?;
         Ok(())
@@ -1248,19 +1198,13 @@ impl LibhmkDevice {
 
     /// Re-sample resting Hall-effect baselines on-MCU (~500 ms blocking with WDT feeds).
     pub fn recalibrate(&self) -> Result<()> {
-        let rep = self.xfer_with_timeout(&[CMD_RECALIBRATE], 2500)?;
-        if rep[0] != CMD_RECALIBRATE {
-            bail!("recalibrate rejected (0x{:02X})", rep[0]);
-        }
+        self.xfer_expect_timeout(&[CMD_RECALIBRATE], 2500, "recalibrate")?;
         Ok(())
     }
 
     /// Persist learned per-key bottom-out thresholds to wear-leveled flash.
     pub fn save_calibration_threshold(&self) -> Result<()> {
-        let rep = self.xfer(&[CMD_SAVE_CALIBRATION_THRESHOLD])?;
-        if rep[0] != CMD_SAVE_CALIBRATION_THRESHOLD {
-            bail!("save_calibration_threshold rejected (0x{:02X})", rep[0]);
-        }
+        self.xfer_expect(&[CMD_SAVE_CALIBRATION_THRESHOLD], "save_calibration_threshold")?;
         Ok(())
     }
 
@@ -1269,14 +1213,7 @@ impl LibhmkDevice {
     /// Returns `Ok(false)` gracefully if the connected firmware doesn't support `0xE8` yet.
     pub fn reset_key_calibration(&self, keys: &[u8]) -> Result<bool> {
         let req = build_reset_key_cal_packet(keys)?;
-        let rep = self.xfer_with_timeout(&req, 2000)?;
-        if rep[0] == CMD_RESET_KEY_CALIBRATION {
-            Ok(true)
-        } else if rep[0] == CMD_UNKNOWN {
-            Ok(false)
-        } else {
-            bail!("reset_key_calibration rejected (0x{:02X})", rep[0]);
-        }
+        Ok(self.xfer_opt(&req, 2000, "reset_key_calibration")?.is_some())
     }
 
     /// Read per-key calibration state (live vs saved ADC span) via `0xE9` (firmware v2.04+).
@@ -1284,18 +1221,14 @@ impl LibhmkDevice {
     pub fn get_key_calibration(&self) -> Result<Option<[KeyCalInfo; NUM_KEYS]>> {
         let mut out = [KeyCalInfo::default(); NUM_KEYS];
         for &(offset, count) in &[(0usize, 15usize), (15, 15), (30, 15), (45, 15), (60, 1)] {
-            let rep = self.xfer(&[CMD_GET_KEY_CALIBRATION, offset as u8])?;
-            if rep[0] == CMD_UNKNOWN {
+            let Some(rep) = self.xfer_opt(&[CMD_GET_KEY_CALIBRATION, offset as u8], 1500, &format!("get_key_calibration(off={offset})"))? else {
                 return Ok(None);
-            }
-            if rep[0] != CMD_GET_KEY_CALIBRATION {
-                bail!("get_key_calibration(off={offset}) rejected (0x{:02X})", rep[0]);
-            }
+            };
             for i in 0..count {
-                let base = 1 + i * 4;
+                let b = 1 + i * 4;
                 out[offset + i] = KeyCalInfo {
-                    live_span: u16::from_le_bytes([rep[base], rep[base + 1]]),
-                    saved_span: u16::from_le_bytes([rep[base + 2], rep[base + 3]]),
+                    live_span: u16::from_le_bytes([rep[b], rep[b + 1]]),
+                    saved_span: u16::from_le_bytes([rep[b + 2], rep[b + 3]]),
                 };
             }
         }
@@ -1303,51 +1236,33 @@ impl LibhmkDevice {
     }
 
     pub fn firmware_version(&self) -> Result<u16> {
-        let rep = self.xfer(&[CMD_FIRMWARE_VERSION])?;
-        if rep[0] != CMD_FIRMWARE_VERSION {
-            bail!("unexpected version reply 0x{:02X}", rep[0]);
-        }
+        let rep = self.xfer_expect(&[CMD_FIRMWARE_VERSION], "firmware_version")?;
         Ok(u16::from_le_bytes([rep[1], rep[2]]))
     }
 
     pub fn get_profile(&self) -> Result<u8> {
-        let rep = self.xfer(&[CMD_GET_PROFILE])?;
-        if rep[0] != CMD_GET_PROFILE {
-            bail!("unexpected profile reply 0x{:02X}", rep[0]);
-        }
-        Ok(rep[1])
+        Ok(self.xfer_expect(&[CMD_GET_PROFILE], "get_profile")?[1])
     }
 
     pub fn get_options(&self) -> Result<LibhmkOptions> {
-        let rep = self.xfer(&[CMD_GET_OPTIONS])?;
-        if rep[0] != CMD_GET_OPTIONS {
-            bail!("unexpected options reply 0x{:02X}", rep[0]);
-        }
-        let raw = u16::from_le_bytes([rep[1], rep[2]]);
-        Ok(LibhmkOptions::from_raw(raw))
+        let rep = self.xfer_expect(&[CMD_GET_OPTIONS], "get_options")?;
+        Ok(LibhmkOptions::from_raw(u16::from_le_bytes([rep[1], rep[2]])))
     }
 
     pub fn set_options(&self, opts: LibhmkOptions) -> Result<()> {
         let b = opts.to_raw().to_le_bytes();
-        let rep = self.xfer(&[CMD_SET_OPTIONS, b[0], b[1]])?;
-        if rep[0] != CMD_SET_OPTIONS {
-            bail!("set_options rejected (0x{:02X})", rep[0]);
-        }
+        self.xfer_expect(&[CMD_SET_OPTIONS, b[0], b[1]], "set_options")?;
         Ok(())
     }
 
     pub fn analog_info_array(&self) -> Result<[(u16, u8); NUM_KEYS]> {
         let mut out = [(0u16, 0u8); NUM_KEYS];
         for offset in [0u8, 21, 42] {
-            let rep = self.xfer(&[CMD_ANALOG_INFO, offset])?;
-            if rep[0] != CMD_ANALOG_INFO {
-                bail!("unexpected analog_info reply 0x{:02X}", rep[0]);
-            }
+            let rep = self.xfer_expect(&[CMD_ANALOG_INFO, offset], "analog_info")?;
             let count = (NUM_KEYS - offset as usize).min(21);
             for i in 0..count {
-                let base = 1 + i * 3;
-                let adc = u16::from_le_bytes([rep[base], rep[base + 1]]);
-                out[offset as usize + i] = (adc, rep[base + 2]);
+                let b = 1 + i * 3;
+                out[offset as usize + i] = (u16::from_le_bytes([rep[b], rep[b + 1]]), rep[b + 2]);
             }
         }
         Ok(out)
@@ -1358,14 +1273,9 @@ impl LibhmkDevice {
     }
 
     pub fn rgb_get_state_opt(&self) -> Result<Option<RgbGlobalState>> {
-        let rep = self.xfer(&[CMD_RGB_GET_STATE])?;
-        if rep[0] == CMD_UNKNOWN {
-            return Ok(None);
-        }
-        if rep[0] != CMD_RGB_GET_STATE {
-            bail!("unexpected rgb_get_state reply (0x{:02X})", rep[0]);
-        }
-        Ok(Some(RgbGlobalState::from_wire(&rep[1..13])?))
+        self.xfer_opt(&[CMD_RGB_GET_STATE], 1500, "rgb_get_state")?
+            .map(|rep| RgbGlobalState::from_wire(&rep[1..13]))
+            .transpose()
     }
 
     pub fn rgb_get_state(&self) -> Result<RgbGlobalState> {
@@ -1377,18 +1287,12 @@ impl LibhmkDevice {
         let mut req = [0u8; 13];
         req[0] = CMD_RGB_SET_STATE;
         req[1..13].copy_from_slice(&st.to_wire());
-        let rep = self.xfer(&req)?;
-        if rep[0] != CMD_RGB_SET_STATE {
-            bail!("rgb_set_state rejected (0x{:02X})", rep[0]);
-        }
+        self.xfer_expect(&req, "rgb_set_state")?;
         Ok(())
     }
 
     pub fn rgb_get_layer(&self, idx: u8) -> Result<RgbLayer> {
-        let rep = self.xfer(&[CMD_RGB_GET_LAYER, idx])?;
-        if rep[0] != CMD_RGB_GET_LAYER {
-            bail!("rgb_get_layer({idx}) rejected (0x{:02X})", rep[0]);
-        }
+        let rep = self.xfer_expect(&[CMD_RGB_GET_LAYER, idx], &format!("rgb_get_layer({idx})"))?;
         RgbLayer::from_wire(&rep[1..13])
     }
 
@@ -1397,51 +1301,31 @@ impl LibhmkDevice {
         req[0] = CMD_RGB_SET_LAYER;
         req[1] = idx;
         req[2..14].copy_from_slice(&layer.to_wire());
-        let rep = self.xfer(&req)?;
-        if rep[0] != CMD_RGB_SET_LAYER {
-            bail!("rgb_set_layer({idx}) rejected (0x{:02X})", rep[0]);
-        }
+        self.xfer_expect(&req, &format!("rgb_set_layer({idx})"))?;
         Ok(())
     }
 
     pub fn rgb_get_per_key(&self) -> Result<[RgbColor; RGB_LED_COUNT]> {
         let mut out = [RgbColor::default(); RGB_LED_COUNT];
         for &(offset, count) in &[(0u8, 20u8), (20, 20), (40, 20), (60, 1)] {
-            let rep = self.xfer(&[CMD_RGB_GET_PER_KEY, offset, count])?;
-            if rep[0] != CMD_RGB_GET_PER_KEY {
-                bail!("rgb_get_per_key({offset}, {count}) rejected (0x{:02X})", rep[0]);
-            }
+            let rep = self.xfer_expect(&[CMD_RGB_GET_PER_KEY, offset, count], &format!("rgb_get_per_key({offset}, {count})"))?;
             for i in 0..count as usize {
-                let base = 1 + i * 3;
-                out[offset as usize + i] = RgbColor {
-                    r: rep[base],
-                    g: rep[base + 1],
-                    b: rep[base + 2],
-                };
+                let b = 1 + i * 3;
+                out[offset as usize + i] = RgbColor::new(rep[b], rep[b + 1], rep[b + 2]);
             }
         }
         Ok(out)
     }
 
     pub fn rgb_set_per_key_range(&self, offset: usize, colors: &[RgbColor]) -> Result<()> {
-        if colors.is_empty() || colors.len() > 20 || offset + colors.len() > RGB_LED_COUNT {
-            bail!("rgb_set_per_key_range({offset}, {}) out of range", colors.len());
-        }
+        ensure!(!colors.is_empty() && colors.len() <= 20 && offset + colors.len() <= RGB_LED_COUNT,
+            "rgb_set_per_key_range({offset}, {}) out of range", colors.len());
         let mut req = [0u8; 64];
-        req[0] = CMD_RGB_SET_PER_KEY;
-        req[1] = offset as u8;
-        req[2] = colors.len() as u8;
+        req[..3].copy_from_slice(&[CMD_RGB_SET_PER_KEY, offset as u8, colors.len() as u8]);
         for (i, &c) in colors.iter().enumerate() {
-            let base = 3 + i * 3;
-            req[base] = c.r;
-            req[base + 1] = c.g;
-            req[base + 2] = c.b;
+            req[3 + i * 3..6 + i * 3].copy_from_slice(&[c.r, c.g, c.b]);
         }
-        let len = 3 + colors.len() * 3;
-        let rep = self.xfer(&req[..len])?;
-        if rep[0] != CMD_RGB_SET_PER_KEY {
-            bail!("rgb_set_per_key({offset}, {}) rejected (0x{:02X})", colors.len(), rep[0]);
-        }
+        self.xfer_expect(&req[..3 + colors.len() * 3], &format!("rgb_set_per_key({offset}, {})", colors.len()))?;
         Ok(())
     }
 
@@ -1453,51 +1337,47 @@ impl LibhmkDevice {
     }
 
     pub fn rgb_apply_preset(&self, preset_id: u8) -> Result<()> {
-        let rep = self.xfer(&[CMD_RGB_APPLY_PRESET, preset_id])?;
-        if rep[0] != CMD_RGB_APPLY_PRESET {
-            bail!("rgb_apply_preset({preset_id}) rejected (0x{:02X})", rep[0]);
-        }
+        self.xfer_expect(&[CMD_RGB_APPLY_PRESET, preset_id], &format!("rgb_apply_preset({preset_id})"))?;
+        Ok(())
+    }
+
+    /// Read v2.09+ Caps Lock & Fn Layer RGB indicators (`0xEA`).
+    /// Returns `Ok(None)` cleanly on older firmware (`CMD_UNKNOWN`).
+    pub fn rgb_get_indicators(&self) -> Result<Option<RgbIndicators>> {
+        self.xfer_opt(&[CMD_RGB_GET_INDICATORS], 1500, "rgb_get_indicators")?
+            .map(|rep| RgbIndicators::from_wire(&rep[1..1 + RGB_INDICATORS_WIRE_LEN]))
+            .transpose()
+    }
+
+    /// Write v2.09+ Caps Lock & Fn Layer RGB indicators (`0xEB`).
+    pub fn rgb_set_indicators(&self, ind: &RgbIndicators) -> Result<()> {
+        let mut req = [0u8; 1 + RGB_INDICATORS_WIRE_LEN];
+        req[0] = CMD_RGB_SET_INDICATORS;
+        req[1..].copy_from_slice(&ind.to_wire());
+        self.xfer_expect(&req, "rgb_set_indicators")?;
         Ok(())
     }
 
     pub fn set_profile(&self, profile: u8) -> Result<()> {
-        if profile as usize >= NUM_PROFILES {
-            bail!("profile {profile} out of range (0..{NUM_PROFILES})");
-        }
-        let rep = self.xfer(&[CMD_SET_PROFILE, profile])?;
-        if rep[0] != CMD_SET_PROFILE {
-            bail!("set_profile({profile}) rejected (0x{:02X})", rep[0]);
-        }
+        ensure!((profile as usize) < NUM_PROFILES, "profile {profile} out of range (0..{NUM_PROFILES})");
+        self.xfer_expect(&[CMD_SET_PROFILE, profile], &format!("set_profile({profile})"))?;
         Ok(())
     }
 
     pub fn reset_profile(&self, profile: u8) -> Result<()> {
-        if profile as usize >= NUM_PROFILES {
-            bail!("profile {profile} out of range (0..{NUM_PROFILES})");
-        }
-        let rep = self.xfer(&[CMD_RESET_PROFILE, profile])?;
-        if rep[0] != CMD_RESET_PROFILE {
-            bail!("reset_profile({profile}) rejected (0x{:02X})", rep[0]);
-        }
+        ensure!((profile as usize) < NUM_PROFILES, "profile {profile} out of range (0..{NUM_PROFILES})");
+        self.xfer_expect(&[CMD_RESET_PROFILE, profile], &format!("reset_profile({profile})"))?;
         Ok(())
     }
 
     pub fn duplicate_profile(&self, dst: u8, src: u8) -> Result<()> {
-        if dst as usize >= NUM_PROFILES || src as usize >= NUM_PROFILES {
-            bail!("profile index out of range");
-        }
-        let rep = self.xfer(&[CMD_DUPLICATE_PROFILE, dst, src])?;
-        if rep[0] != CMD_DUPLICATE_PROFILE {
-            bail!("duplicate_profile({dst} <- {src}) rejected (0x{:02X})", rep[0]);
-        }
+        ensure!((dst as usize) < NUM_PROFILES && (src as usize) < NUM_PROFILES, "profile index out of range");
+        self.xfer_expect(&[CMD_DUPLICATE_PROFILE, dst, src], &format!("duplicate_profile({dst} <- {src})"))?;
         Ok(())
     }
 
     pub fn get_keymap(&self, profile: u8, layer: u8) -> Result<[u8; NUM_KEYS]> {
-        let rep = self.xfer(&[CMD_GET_KEYMAP, profile, layer, 0, 0])?;
-        if rep[0] != CMD_GET_KEYMAP {
-            bail!("get_keymap(p={profile}, l={layer}) rejected (0x{:02X})", rep[0]);
-        }
+        let rep = self.xfer_expect(&[CMD_GET_KEYMAP, profile, layer, 0, 0], &format!("get_keymap(p={profile}, l={layer})"))?;
         let mut out = [0u8; NUM_KEYS];
         out.copy_from_slice(&rep[1..1 + NUM_KEYS]);
         Ok(out)
@@ -1510,41 +1390,21 @@ impl LibhmkDevice {
     /// Write a keymap layer while allowing any pre-existing `SP_BOOT (0xD4)` binding
     /// (such as firmware's default Fn Layer 1 `\` key) to remain untouched, while still
     /// refusing to newly bind `0xD4` onto any key.
-    pub fn set_keymap_preserving(
-        &self,
-        profile: u8,
-        layer: u8,
-        prev: &[u8; NUM_KEYS],
-        keys: &[u8; NUM_KEYS],
-    ) -> Result<()> {
+    pub fn set_keymap_preserving(&self, profile: u8, layer: u8, prev: &[u8; NUM_KEYS], keys: &[u8; NUM_KEYS]) -> Result<()> {
         self.set_keymap_checked(profile, layer, Some(prev), keys)
     }
 
     fn set_keymap_range(&self, profile: u8, layer: u8, offset: usize, slice: &[u8]) -> Result<()> {
-        if slice.is_empty() || slice.len() > 59 || offset + slice.len() > NUM_KEYS {
-            bail!("set_keymap_range(off={offset}, len={}) out of range", slice.len());
-        }
+        ensure!(!slice.is_empty() && slice.len() <= 59 && offset + slice.len() <= NUM_KEYS,
+            "set_keymap_range(off={offset}, len={}) out of range", slice.len());
         let mut req = [0u8; 64];
-        req[0] = CMD_SET_KEYMAP;
-        req[1] = profile;
-        req[2] = layer;
-        req[3] = offset as u8;
-        req[4] = slice.len() as u8;
+        req[..5].copy_from_slice(&[CMD_SET_KEYMAP, profile, layer, offset as u8, slice.len() as u8]);
         req[5..5 + slice.len()].copy_from_slice(slice);
-        let rep = self.xfer(&req[..5 + slice.len()])?;
-        if rep[0] != CMD_SET_KEYMAP {
-            bail!("set_keymap(p={profile}, l={layer}, off={offset}) rejected (0x{:02X})", rep[0]);
-        }
+        self.xfer_expect(&req[..5 + slice.len()], &format!("set_keymap(p={profile}, l={layer}, off={offset})"))?;
         Ok(())
     }
 
-    fn set_keymap_checked(
-        &self,
-        profile: u8,
-        layer: u8,
-        prev: Option<&[u8; NUM_KEYS]>,
-        keys: &[u8; NUM_KEYS],
-    ) -> Result<()> {
+    fn set_keymap_checked(&self, profile: u8, layer: u8, prev: Option<&[u8; NUM_KEYS]>, keys: &[u8; NUM_KEYS]) -> Result<()> {
         validate_keymap_sp_boot(prev, keys)?;
         for &(offset, len) in &[(0usize, 59usize), (59, 2)] {
             self.set_keymap_range(profile, layer, offset, &keys[offset..offset + len])?;
@@ -1555,35 +1415,23 @@ impl LibhmkDevice {
     pub fn get_actuation_map(&self, profile: u8) -> Result<[Actuation; NUM_KEYS]> {
         let mut out = [Actuation::default(); NUM_KEYS];
         for &(offset, count) in &[(0usize, 15usize), (15, 15), (30, 15), (45, 15), (60, 1)] {
-            let rep = self.xfer(&[CMD_GET_ACTUATION_MAP, profile, offset as u8, 0])?;
-            if rep[0] != CMD_GET_ACTUATION_MAP {
-                bail!("get_actuation_map(p={profile}, off={offset}) rejected (0x{:02X})", rep[0]);
-            }
+            let rep = self.xfer_expect(&[CMD_GET_ACTUATION_MAP, profile, offset as u8, 0], &format!("get_actuation_map(p={profile}, off={offset})"))?;
             for i in 0..count {
-                let base = 1 + i * 4;
-                out[offset + i] = Actuation::from_wire(&rep[base..base + 4])?;
+                out[offset + i] = Actuation::from_wire(&rep[1 + i * 4..5 + i * 4])?;
             }
         }
         Ok(out)
     }
 
     pub fn set_actuation_range(&self, profile: u8, offset: usize, slice: &[Actuation]) -> Result<()> {
-        if slice.is_empty() || slice.len() > 15 || offset + slice.len() > NUM_KEYS {
-            bail!("set_actuation_range(off={offset}, len={}) out of range", slice.len());
-        }
+        ensure!(!slice.is_empty() && slice.len() <= 15 && offset + slice.len() <= NUM_KEYS,
+            "set_actuation_range(off={offset}, len={}) out of range", slice.len());
         let mut req = [0u8; 64];
-        req[0] = CMD_SET_ACTUATION_MAP;
-        req[1] = profile;
-        req[2] = offset as u8;
-        req[3] = slice.len() as u8;
+        req[..4].copy_from_slice(&[CMD_SET_ACTUATION_MAP, profile, offset as u8, slice.len() as u8]);
         for (i, act) in slice.iter().enumerate() {
-            let base = 4 + i * 4;
-            req[base..base + 4].copy_from_slice(&act.to_wire());
+            req[4 + i * 4..8 + i * 4].copy_from_slice(&act.to_wire());
         }
-        let rep = self.xfer(&req[..4 + slice.len() * 4])?;
-        if rep[0] != CMD_SET_ACTUATION_MAP {
-            bail!("set_actuation_map(p={profile}, off={offset}) rejected (0x{:02X})", rep[0]);
-        }
+        self.xfer_expect(&req[..4 + slice.len() * 4], &format!("set_actuation_map(p={profile}, off={offset})"))?;
         Ok(())
     }
 
@@ -1595,114 +1443,52 @@ impl LibhmkDevice {
     }
 
     pub fn get_advanced_keys(&self, profile: u8) -> Result<[AdvancedKey; NUM_ADVANCED_KEYS]> {
-        const TOTAL: usize = NUM_ADVANCED_KEYS * ADV_KEY_WIRE_LEN;
-        let mut raw = [0u8; TOTAL];
-        let mut off = 0usize;
-        while off < TOTAL {
-            let ob = (off as u16).to_le_bytes();
-            let rep = self.xfer(&[CMD_GET_ADVANCED_KEYS, profile, ob[0], ob[1], 0])?;
-            if rep[0] != CMD_GET_ADVANCED_KEYS {
-                bail!("get_advanced_keys(p={profile}, off={off}) rejected (0x{:02X})", rep[0]);
-            }
-            let n = (rep[1] as usize).min(TOTAL - off).min(62);
-            if n == 0 {
-                bail!("get_advanced_keys returned empty chunk at offset {off}");
-            }
-            raw[off..off + n].copy_from_slice(&rep[2..2 + n]);
-            off += n;
-        }
+        let raw = self.read_chunked_bytes::<{ NUM_ADVANCED_KEYS * ADV_KEY_WIRE_LEN }>(CMD_GET_ADVANCED_KEYS, profile, "get_advanced_keys")?;
         let mut out = [AdvancedKey::default(); NUM_ADVANCED_KEYS];
         for (i, slot) in out.iter_mut().enumerate() {
-            let base = i * ADV_KEY_WIRE_LEN;
-            *slot = AdvancedKey::from_wire(&raw[base..base + ADV_KEY_WIRE_LEN])?;
+            *slot = AdvancedKey::from_wire(&raw[i * ADV_KEY_WIRE_LEN..(i + 1) * ADV_KEY_WIRE_LEN])?;
         }
         Ok(out)
     }
 
     pub fn set_advanced_keys_range(&self, profile: u8, start_slot: usize, slots: &[AdvancedKey]) -> Result<()> {
-        if slots.is_empty() || slots.len() > 4 || start_slot + slots.len() > NUM_ADVANCED_KEYS {
-            bail!("set_advanced_keys_range(slot={start_slot}, len={}) out of range", slots.len());
-        }
-        for ak in slots {
-            validate_advanced_key_sp_boot(ak)?;
-        }
-        let off = (start_slot as u16) * (ADV_KEY_WIRE_LEN as u16);
-        let ob = off.to_le_bytes();
-        let byte_len = slots.len() * ADV_KEY_WIRE_LEN;
-        let mut req = [0u8; 64];
-        req[0] = CMD_SET_ADVANCED_KEYS;
-        req[1] = profile;
-        req[2] = ob[0];
-        req[3] = ob[1];
-        req[4] = byte_len as u8;
+        ensure!(!slots.is_empty() && slots.len() <= 4 && start_slot + slots.len() <= NUM_ADVANCED_KEYS,
+            "set_advanced_keys_range(slot={start_slot}, len={}) out of range", slots.len());
+        let mut payload = [0u8; 4 * ADV_KEY_WIRE_LEN];
         for (i, ak) in slots.iter().enumerate() {
-            let base = 5 + i * ADV_KEY_WIRE_LEN;
-            req[base..base + ADV_KEY_WIRE_LEN].copy_from_slice(&ak.to_wire());
+            validate_advanced_key_sp_boot(ak)?;
+            payload[i * ADV_KEY_WIRE_LEN..(i + 1) * ADV_KEY_WIRE_LEN].copy_from_slice(&ak.to_wire());
         }
-        let rep = self.xfer(&req[..5 + byte_len])?;
-        if rep[0] != CMD_SET_ADVANCED_KEYS {
-            bail!("set_advanced_keys_range(p={profile}, slot={start_slot}) rejected (0x{:02X})", rep[0]);
-        }
-        Ok(())
+        self.write_chunked_u16(
+            CMD_SET_ADVANCED_KEYS, profile, (start_slot * ADV_KEY_WIRE_LEN) as u16,
+            &payload[..slots.len() * ADV_KEY_WIRE_LEN], &format!("set_advanced_keys_range(p={profile}, slot={start_slot})"),
+        )
     }
 
     pub fn set_advanced_key(&self, profile: u8, slot: u8, ak: &AdvancedKey) -> Result<()> {
-        if slot as usize >= NUM_ADVANCED_KEYS {
-            bail!("advanced key slot {slot} out of range (0..{NUM_ADVANCED_KEYS})");
-        }
+        ensure!((slot as usize) < NUM_ADVANCED_KEYS, "advanced key slot {slot} out of range (0..{NUM_ADVANCED_KEYS})");
         self.set_advanced_keys_range(profile, slot as usize, std::slice::from_ref(ak))
     }
 
     pub fn get_macros(&self, profile: u8) -> Result<[MacroNode; NUM_MACRO_NODES]> {
-        const TOTAL: usize = NUM_MACRO_NODES * MACRO_NODE_WIRE_LEN;
-        let mut raw = [0u8; TOTAL];
-        let mut off = 0usize;
-        while off < TOTAL {
-            let ob = (off as u16).to_le_bytes();
-            let rep = self.xfer(&[CMD_GET_MACROS, profile, ob[0], ob[1], 0])?;
-            if rep[0] != CMD_GET_MACROS {
-                bail!("get_macros(p={profile}, off={off}) rejected (0x{:02X})", rep[0]);
-            }
-            let n = (rep[1] as usize).min(TOTAL - off).min(62);
-            if n == 0 {
-                bail!("get_macros returned empty chunk at offset {off}");
-            }
-            raw[off..off + n].copy_from_slice(&rep[2..2 + n]);
-            off += n;
-        }
+        let raw = self.read_chunked_bytes::<{ NUM_MACRO_NODES * MACRO_NODE_WIRE_LEN }>(CMD_GET_MACROS, profile, "get_macros")?;
         let mut out = [MacroNode::default(); NUM_MACRO_NODES];
         for (i, slot) in out.iter_mut().enumerate() {
-            let base = i * MACRO_NODE_WIRE_LEN;
-            *slot = MacroNode::from_wire(&raw[base..base + MACRO_NODE_WIRE_LEN])?;
+            *slot = MacroNode::from_wire(&raw[i * MACRO_NODE_WIRE_LEN..(i + 1) * MACRO_NODE_WIRE_LEN])?;
         }
         Ok(out)
     }
 
     pub fn set_macros_range(&self, profile: u8, start_node: usize, nodes: &[MacroNode]) -> Result<()> {
-        if nodes.is_empty() || nodes.len() > 14 || start_node + nodes.len() > NUM_MACRO_NODES {
-            bail!("set_macros_range(node={start_node}, len={}) out of range", nodes.len());
-        }
-        for n in nodes {
+        ensure!(!nodes.is_empty() && nodes.len() <= 14 && start_node + nodes.len() <= NUM_MACRO_NODES,
+            "set_macros_range(node={start_node}, len={}) out of range", nodes.len());
+        let mut payload = [0u8; 14 * MACRO_NODE_WIRE_LEN];
+        for (i, n) in nodes.iter().enumerate() {
             validate_macro_node_sp_boot(n)?;
+            payload[i * MACRO_NODE_WIRE_LEN..(i + 1) * MACRO_NODE_WIRE_LEN].copy_from_slice(&n.to_wire());
         }
         let off = (start_node * MACRO_NODE_WIRE_LEN) as u16;
-        let ob = off.to_le_bytes();
-        let byte_len = nodes.len() * MACRO_NODE_WIRE_LEN;
-        let mut req = [0u8; 64];
-        req[0] = CMD_SET_MACROS;
-        req[1] = profile;
-        req[2] = ob[0];
-        req[3] = ob[1];
-        req[4] = byte_len as u8;
-        for (i, n) in nodes.iter().enumerate() {
-            let base = 5 + i * MACRO_NODE_WIRE_LEN;
-            req[base..base + MACRO_NODE_WIRE_LEN].copy_from_slice(&n.to_wire());
-        }
-        let rep = self.xfer(&req[..5 + byte_len])?;
-        if rep[0] != CMD_SET_MACROS {
-            bail!("set_macros(p={profile}, off={off}) rejected (0x{:02X})", rep[0]);
-        }
-        Ok(())
+        self.write_chunked_u16(CMD_SET_MACROS, profile, off, &payload[..nodes.len() * MACRO_NODE_WIRE_LEN], &format!("set_macros(p={profile}, off={off})"))
     }
 
     pub fn set_macros(&self, profile: u8, nodes: &[MacroNode; NUM_MACRO_NODES]) -> Result<()> {
@@ -1714,29 +1500,19 @@ impl LibhmkDevice {
     }
 
     pub fn get_gamepad_buttons(&self, profile: u8) -> Result<[u8; NUM_KEYS]> {
-        let rep = self.xfer(&[CMD_GET_GAMEPAD_BUTTONS, profile, 0, 0])?;
-        if rep[0] != CMD_GET_GAMEPAD_BUTTONS {
-            bail!("get_gamepad_buttons(p={profile}) rejected (0x{:02X})", rep[0]);
-        }
+        let rep = self.xfer_expect(&[CMD_GET_GAMEPAD_BUTTONS, profile, 0, 0], &format!("get_gamepad_buttons(p={profile})"))?;
         let mut out = [0u8; NUM_KEYS];
         out.copy_from_slice(&rep[1..1 + NUM_KEYS]);
         Ok(out)
     }
 
     pub fn set_gamepad_buttons_range(&self, profile: u8, offset: usize, slice: &[u8]) -> Result<()> {
-        if slice.is_empty() || slice.len() > 60 || offset + slice.len() > NUM_KEYS {
-            bail!("set_gamepad_buttons_range(off={offset}, len={}) out of range", slice.len());
-        }
+        ensure!(!slice.is_empty() && slice.len() <= 60 && offset + slice.len() <= NUM_KEYS,
+            "set_gamepad_buttons_range(off={offset}, len={}) out of range", slice.len());
         let mut req = [0u8; 64];
-        req[0] = CMD_SET_GAMEPAD_BUTTONS;
-        req[1] = profile;
-        req[2] = offset as u8;
-        req[3] = slice.len() as u8;
+        req[..4].copy_from_slice(&[CMD_SET_GAMEPAD_BUTTONS, profile, offset as u8, slice.len() as u8]);
         req[4..4 + slice.len()].copy_from_slice(slice);
-        let rep = self.xfer(&req[..4 + slice.len()])?;
-        if rep[0] != CMD_SET_GAMEPAD_BUTTONS {
-            bail!("set_gamepad_buttons(p={profile}, off={offset}) rejected (0x{:02X})", rep[0]);
-        }
+        self.xfer_expect(&req[..4 + slice.len()], &format!("set_gamepad_buttons(p={profile}, off={offset})"))?;
         Ok(())
     }
 
@@ -1748,10 +1524,7 @@ impl LibhmkDevice {
     }
 
     pub fn get_gamepad_options(&self, profile: u8) -> Result<GamepadOptions> {
-        let rep = self.xfer(&[CMD_GET_GAMEPAD_OPTIONS, profile])?;
-        if rep[0] != CMD_GET_GAMEPAD_OPTIONS {
-            bail!("get_gamepad_options(p={profile}) rejected (0x{:02X})", rep[0]);
-        }
+        let rep = self.xfer_expect(&[CMD_GET_GAMEPAD_OPTIONS, profile], &format!("get_gamepad_options(p={profile})"))?;
         GamepadOptions::from_wire(&rep[1..10])
     }
 
@@ -1760,389 +1533,281 @@ impl LibhmkDevice {
         req[0] = CMD_SET_GAMEPAD_OPTIONS;
         req[1] = profile;
         req[2..11].copy_from_slice(&opts.to_wire());
-        let rep = self.xfer(&req)?;
-        if rep[0] != CMD_SET_GAMEPAD_OPTIONS {
-            bail!("set_gamepad_options(p={profile}) rejected (0x{:02X})", rep[0]);
-        }
+        self.xfer_expect(&req, &format!("set_gamepad_options(p={profile})"))?;
         Ok(())
+    }
+
+    fn read_rgb_bundle(&self) -> Result<(Option<RgbGlobalState>, [RgbLayer; RGB_MAX_LAYERS], [RgbColor; RGB_LED_COUNT], Option<RgbIndicators>)> {
+        let rgb = self.rgb_get_state_opt().context("reading RGB global state")?;
+        let mut layers = [RgbLayer::default(); RGB_MAX_LAYERS];
+        let mut per_key = [RgbColor::default(); RGB_LED_COUNT];
+        let mut indicators = None;
+        if rgb.is_some() {
+            for (i, slot) in layers.iter_mut().enumerate() {
+                *slot = self.rgb_get_layer(i as u8).with_context(|| format!("reading RGB layer {i}"))?;
+            }
+            per_key = self.rgb_get_per_key().context("reading RGB per-key colors")?;
+            indicators = self.rgb_get_indicators().context("reading RGB indicators")?;
+        }
+        Ok((rgb, layers, per_key, indicators))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn write_rgb_diff(
+        &self,
+        cur_rgb: Option<RgbGlobalState>,
+        cur_layers: &[RgbLayer; RGB_MAX_LAYERS],
+        cur_per_key: &[RgbColor; RGB_LED_COUNT],
+        cur_ind: Option<RgbIndicators>,
+        target_rgb: Option<RgbGlobalState>,
+        target_layers: &[RgbLayer],
+        target_per_key: &[RgbColor],
+        target_ind: Option<RgbIndicators>,
+        verb: &str,
+    ) -> Result<bool> {
+        let mut wrote = false;
+        if let Some(rgb_st) = target_rgb {
+            let mut wrote_core = false;
+            for (start, len) in changed_ranges(cur_per_key, target_per_key, 20) {
+                self.rgb_set_per_key_range(start, &target_per_key[start..start + len])
+                    .with_context(|| format!("{verb} RGB per-key colors"))?;
+                wrote_core = true;
+            }
+            for i in 0..RGB_MAX_LAYERS {
+                if target_layers[i] != cur_layers[i] {
+                    self.rgb_set_layer(i as u8, &target_layers[i])
+                        .with_context(|| format!("{verb} RGB layer {i}"))?;
+                    wrote_core = true;
+                }
+            }
+            // Write global RGB state last so preset_id / base_mode aren't clobbered by layer/per-key writes.
+            if cur_rgb != Some(rgb_st) || wrote_core {
+                self.rgb_set_state(&rgb_st).with_context(|| format!("{verb} RGB global state"))?;
+                wrote_core = true;
+            }
+            wrote |= wrote_core;
+        }
+        if target_ind != cur_ind
+            && let Some(ind) = target_ind
+        {
+            self.rgb_set_indicators(&ind).with_context(|| format!("{verb} RGB indicators"))?;
+            wrote = true;
+        }
+        Ok(wrote)
+    }
+
+    fn read_profile_arrays(&self, profile: u8, ctx: &str) -> Result<ProfileArrays> {
+        let mut keymaps = [[0u8; NUM_KEYS]; NUM_LAYERS];
+        for (l, slot) in keymaps.iter_mut().enumerate() {
+            *slot = self.get_keymap(profile, l as u8).with_context(|| format!("{ctx}keymap layer {l}"))?;
+        }
+        Ok(ProfileArrays {
+            keymaps,
+            actuation: self.get_actuation_map(profile).with_context(|| format!("{ctx}actuation"))?,
+            advanced_keys: self.get_advanced_keys(profile).with_context(|| format!("{ctx}advanced keys"))?,
+            macros: self.get_macros(profile).with_context(|| format!("{ctx}macros"))?,
+            gamepad_buttons: self.get_gamepad_buttons(profile).with_context(|| format!("{ctx}gamepad buttons"))?,
+            gamepad_options: self.get_gamepad_options(profile).with_context(|| format!("{ctx}gamepad options"))?,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn write_profile_diff(
+        &self,
+        profile: u8,
+        cur: &ProfileArrays,
+        dst_act: &[Actuation],
+        dst_km: &[&[u8]],
+        dst_adv: &[AdvancedKey],
+        dst_mac: &[MacroNode],
+        dst_gp: &[u8],
+        dst_gp_opt: &GamepadOptions,
+        ctx: &str,
+    ) -> Result<Vec<&'static str>> {
+        let mut written = Vec::new();
+        let act_ranges = changed_ranges(&cur.actuation, dst_act, 15);
+        if !act_ranges.is_empty() {
+            for (s, len) in act_ranges {
+                self.set_actuation_range(profile, s, &dst_act[s..s + len]).with_context(|| format!("{ctx}actuation"))?;
+            }
+            written.push("Actuation");
+        }
+        let mut wrote_km = false;
+        for (l, target_layer) in dst_km.iter().enumerate() {
+            let km_ranges = changed_ranges(&cur.keymaps[l], target_layer, 59);
+            if !km_ranges.is_empty() {
+                let target_arr: [u8; NUM_KEYS] = (*target_layer).try_into().expect("validated keymap length");
+                validate_keymap_sp_boot(Some(&cur.keymaps[l]), &target_arr)?;
+                for (s, len) in km_ranges {
+                    self.set_keymap_range(profile, l as u8, s, &target_arr[s..s + len]).with_context(|| format!("{ctx}keymap layer {l}"))?;
+                }
+                wrote_km = true;
+            }
+        }
+        if wrote_km { written.push("Keymap"); }
+        let mac_ranges = changed_ranges(&cur.macros, dst_mac, 14);
+        if !mac_ranges.is_empty() {
+            for (s, len) in mac_ranges {
+                self.set_macros_range(profile, s, &dst_mac[s..s + len]).with_context(|| format!("{ctx}macros"))?;
+            }
+            written.push("Macros");
+        }
+        let adv_ranges = changed_ranges(&cur.advanced_keys, dst_adv, 4);
+        if !adv_ranges.is_empty() {
+            for (s, len) in adv_ranges {
+                self.set_advanced_keys_range(profile, s, &dst_adv[s..s + len]).with_context(|| format!("{ctx}advanced keys"))?;
+            }
+            written.push("Advanced keys");
+        }
+        let mut wrote_gp = false;
+        for (s, len) in changed_ranges(&cur.gamepad_buttons, dst_gp, 60) {
+            self.set_gamepad_buttons_range(profile, s, &dst_gp[s..s + len]).with_context(|| format!("{ctx}gamepad buttons"))?;
+            wrote_gp = true;
+        }
+        if *dst_gp_opt != cur.gamepad_options {
+            self.set_gamepad_options(profile, dst_gp_opt).with_context(|| format!("{ctx}gamepad options"))?;
+            wrote_gp = true;
+        }
+        if wrote_gp { written.push("Gamepad"); }
+        Ok(written)
     }
 
     pub fn read_status(&self) -> Result<LibhmkStatus> {
         let version = self.firmware_version()?;
         let profile = self.get_profile()?;
         let options = self.get_options()?;
-        let mut keymaps = [[0u8; NUM_KEYS]; NUM_LAYERS];
-        for (l, slot) in keymaps.iter_mut().enumerate() {
-            *slot = self
-                .get_keymap(profile, l as u8)
-                .with_context(|| format!("reading keymap layer {l}"))?;
-        }
-        let actuation = self.get_actuation_map(profile).context("reading actuation map")?;
-        let advanced_keys = self.get_advanced_keys(profile).context("reading advanced keys")?;
-        let macros = self.get_macros(profile).context("reading macros")?;
-        let gamepad_buttons = self.get_gamepad_buttons(profile).context("reading gamepad buttons")?;
-        let gamepad_options = self.get_gamepad_options(profile).context("reading gamepad options")?;
+        let p = self.read_profile_arrays(profile, "reading ")?;
         // RGB extension (0xE0..0xE6) is optional for older Stage 2 builds without RGB support,
         // but once CMD_RGB_GET_STATE succeeds, layer/per-key read errors must propagate so a
         // transient HID glitch never overwrites real RGB settings with all-black defaults.
-        let rgb = self.rgb_get_state_opt().context("reading RGB global state")?;
-        let mut layers = [RgbLayer::default(); RGB_MAX_LAYERS];
-        let mut per_key = [RgbColor::default(); RGB_LED_COUNT];
-        if rgb.is_some() {
-            for (i, slot) in layers.iter_mut().enumerate() {
-                *slot = self.rgb_get_layer(i as u8).with_context(|| format!("reading RGB layer {i}"))?;
-            }
-            per_key = self.rgb_get_per_key().context("reading RGB per-key colors")?;
-        }
+        let (rgb, layers, per_key, indicators) = self.read_rgb_bundle()?;
         let key_cal = self.get_key_calibration().context("reading per-key calibration")?;
         Ok(LibhmkStatus {
-            version,
-            profile,
-            options,
-            keymaps,
-            actuation,
-            advanced_keys,
-            macros,
-            gamepad_buttons,
-            gamepad_options,
-            rgb,
-            layers,
-            per_key,
-            key_cal,
+            version, profile, options,
+            keymaps: p.keymaps, actuation: p.actuation, advanced_keys: p.advanced_keys,
+            macros: p.macros, gamepad_buttons: p.gamepad_buttons, gamepad_options: p.gamepad_options,
+            rgb, layers, per_key, indicators, key_cal,
         })
     }
 
     /// Write ONLY the sections and contiguous changed ranges between `stored` and `draft`.
     pub fn apply_diff(&self, stored: &LibhmkStatus, draft: &LibhmkStatus) -> Result<Vec<&'static str>> {
         let mut written = Vec::new();
-        let profile = draft.profile;
-
         if draft.options != stored.options {
             self.set_options(draft.options).context("writing USB options")?;
             written.push("USB options");
         }
-        let act_ranges = changed_ranges(&stored.actuation, &draft.actuation, 15);
-        if !act_ranges.is_empty() {
-            for (start, len) in act_ranges {
-                self.set_actuation_range(profile, start, &draft.actuation[start..start + len])
-                    .context("writing actuation")?;
-            }
-            written.push("Actuation");
-        }
-        let mut wrote_keymap = false;
-        for l in 0..NUM_LAYERS {
-            let km_ranges = changed_ranges(&stored.keymaps[l], &draft.keymaps[l], 59);
-            if !km_ranges.is_empty() {
-                validate_keymap_sp_boot(Some(&stored.keymaps[l]), &draft.keymaps[l])?;
-                for (start, len) in km_ranges {
-                    self.set_keymap_range(profile, l as u8, start, &draft.keymaps[l][start..start + len])
-                        .with_context(|| format!("writing keymap layer {l}"))?;
-                }
-                wrote_keymap = true;
-            }
-        }
-        if wrote_keymap {
-            written.push("Keymap");
-        }
-        let macro_ranges = changed_ranges(&stored.macros, &draft.macros, 14);
-        if !macro_ranges.is_empty() {
-            for (start, len) in macro_ranges {
-                self.set_macros_range(profile, start, &draft.macros[start..start + len])
-                    .context("writing macros")?;
-            }
-            written.push("Macros");
-        }
-        let adv_ranges = changed_ranges(&stored.advanced_keys, &draft.advanced_keys, 4);
-        if !adv_ranges.is_empty() {
-            for (start, len) in adv_ranges {
-                self.set_advanced_keys_range(profile, start, &draft.advanced_keys[start..start + len])
-                    .with_context(|| format!("writing advanced key slots {start}..{}", start + len))?;
-            }
-            written.push("Advanced keys");
-        }
-        let gp_ranges = changed_ranges(&stored.gamepad_buttons, &draft.gamepad_buttons, 60);
-        if !gp_ranges.is_empty() {
-            for (start, len) in gp_ranges {
-                self.set_gamepad_buttons_range(profile, start, &draft.gamepad_buttons[start..start + len])
-                    .context("writing gamepad buttons")?;
-            }
-            written.push("Gamepad");
-        }
-        if draft.gamepad_options != stored.gamepad_options {
-            self.set_gamepad_options(profile, &draft.gamepad_options).context("writing gamepad options")?;
-            if !written.contains(&"Gamepad") {
-                written.push("Gamepad");
-            }
-        }
-        if let Some(rgb_st) = draft.rgb {
-            let mut wrote_rgb = false;
-            let pk_ranges = changed_ranges(&stored.per_key, &draft.per_key, 20);
-            for (start, len) in pk_ranges {
-                self.rgb_set_per_key_range(start, &draft.per_key[start..start + len])
-                    .context("writing per-key RGB")?;
-                wrote_rgb = true;
-            }
-            for i in 0..RGB_MAX_LAYERS {
-                if draft.layers[i] != stored.layers[i] {
-                    self.rgb_set_layer(i as u8, &draft.layers[i])
-                        .with_context(|| format!("writing RGB layer {i}"))?;
-                    wrote_rgb = true;
-                }
-            }
-            // Write global RGB state last so preset_id / base_mode aren't clobbered by layer/per-key writes.
-            if draft.rgb != stored.rgb || wrote_rgb {
-                self.rgb_set_state(&rgb_st).context("writing RGB state")?;
-                wrote_rgb = true;
-            }
-            if wrote_rgb {
-                written.push("Lighting");
-            }
+        let cur = ProfileArrays {
+            keymaps: stored.keymaps, actuation: stored.actuation, advanced_keys: stored.advanced_keys,
+            macros: stored.macros, gamepad_buttons: stored.gamepad_buttons, gamepad_options: stored.gamepad_options,
+        };
+        let km_refs: [&[u8]; NUM_LAYERS] = std::array::from_fn(|l| draft.keymaps[l].as_slice());
+        written.extend(self.write_profile_diff(
+            draft.profile, &cur, &draft.actuation, &km_refs, &draft.advanced_keys,
+            &draft.macros, &draft.gamepad_buttons, &draft.gamepad_options, "writing ",
+        )?);
+        if self.write_rgb_diff(
+            stored.rgb, &stored.layers, &stored.per_key, stored.indicators,
+            draft.rgb, &draft.layers, &draft.per_key, draft.indicators, "writing",
+        )? {
+            written.push("Lighting");
         }
         Ok(written)
     }
 
     /// Read a complete 4-profile backup snapshot from the custom `libhmk` keyboard.
-    ///
-    /// Reads every profile directly by profile index (`0..NUM_PROFILES`) without calling
-    /// `set_profile`, so creating a backup causes zero flash writes and never disturbs
-    /// the keyboard's currently active profile.
-    pub fn read_full_backup(
-        &mut self,
-        switch_types: Option<[u8; NUM_KEYS]>,
-        created_at: String,
-    ) -> Result<LibhmkBackup> {
+    /// Reads every profile directly by index (`0..NUM_PROFILES`) without calling `set_profile`.
+    pub fn read_full_backup(&mut self, switch_types: Option<[u8; NUM_KEYS]>, created_at: String) -> Result<LibhmkBackup> {
         let firmware_version = self.firmware_version().context("reading firmware version")?;
         let active_profile = self.get_profile().context("reading active profile")?;
-        ensure!(
-            (active_profile as usize) < NUM_PROFILES,
-            "keyboard reported invalid active profile {active_profile}"
-        );
+        ensure!((active_profile as usize) < NUM_PROFILES, "keyboard reported invalid active profile {active_profile}");
         let options = self.get_options().context("reading USB options")?;
-
-        let rgb = self.rgb_get_state_opt().context("reading RGB global state")?;
-        let mut rgb_layers = Vec::new();
-        let mut rgb_per_key = Vec::new();
-        if rgb.is_some() {
-            rgb_layers.reserve(RGB_MAX_LAYERS);
-            for i in 0..RGB_MAX_LAYERS {
-                rgb_layers.push(
-                    self.rgb_get_layer(i as u8)
-                        .with_context(|| format!("reading RGB layer {i}"))?,
-                );
-            }
-            rgb_per_key = self
-                .rgb_get_per_key()
-                .context("reading RGB per-key colors")?
-                .to_vec();
-        }
+        let (rgb, layers_arr, per_key_arr, rgb_indicators) = self.read_rgb_bundle()?;
+        let (rgb_layers, rgb_per_key) = if rgb.is_some() { (layers_arr.to_vec(), per_key_arr.to_vec()) } else { (Vec::new(), Vec::new()) };
 
         let mut profiles = Vec::with_capacity(NUM_PROFILES);
         for p in 0..NUM_PROFILES {
-            let p_u8 = p as u8;
-            let actuation = self
-                .get_actuation_map(p_u8)
-                .with_context(|| format!("reading profile {} actuation", p + 1))?
-                .to_vec();
-            let mut keymaps = Vec::with_capacity(NUM_LAYERS);
-            for l in 0..NUM_LAYERS {
-                keymaps.push(
-                    self.get_keymap(p_u8, l as u8)
-                        .with_context(|| format!("reading profile {} keymap layer {l}", p + 1))?
-                        .to_vec(),
-                );
-            }
-            let advanced_keys = self
-                .get_advanced_keys(p_u8)
-                .with_context(|| format!("reading profile {} advanced keys", p + 1))?
-                .to_vec();
-            let gamepad_buttons = self
-                .get_gamepad_buttons(p_u8)
-                .with_context(|| format!("reading profile {} gamepad buttons", p + 1))?
-                .to_vec();
-            let gamepad_options = self
-                .get_gamepad_options(p_u8)
-                .with_context(|| format!("reading profile {} gamepad options", p + 1))?;
-            let prof_macros = self
-                .get_macros(p_u8)
-                .with_context(|| format!("reading profile {} macros", p + 1))?
-                .to_vec();
+            let pa = self.read_profile_arrays(p as u8, &format!("reading profile {} ", p + 1))?;
             profiles.push(LibhmkProfileBackup {
-                actuation,
-                keymaps,
-                advanced_keys,
-                gamepad_buttons,
-                gamepad_options,
-                macros: Some(prof_macros),
+                actuation: pa.actuation.to_vec(),
+                keymaps: pa.keymaps.iter().map(|k| k.to_vec()).collect(),
+                advanced_keys: pa.advanced_keys.to_vec(),
+                gamepad_buttons: pa.gamepad_buttons.to_vec(),
+                gamepad_options: pa.gamepad_options,
+                macros: Some(pa.macros.to_vec()),
             });
         }
-
-        let macros = profiles[active_profile as usize]
-            .macros
-            .clone()
-            .unwrap_or_else(|| vec![MacroNode::default(); NUM_MACRO_NODES]);
-
+        let macros = profiles[active_profile as usize].macros.clone().unwrap_or_else(|| vec![MacroNode::default(); NUM_MACRO_NODES]);
         Ok(LibhmkBackup {
             format_version: LIBHMK_BACKUP_FORMAT_VERSION,
             kind: LIBHMK_BACKUP_KIND.to_string(),
-            created_at,
-            firmware_version,
-            active_profile,
-            options,
-            macros,
-            profiles,
-            rgb,
-            rgb_layers,
-            rgb_per_key,
+            created_at, firmware_version, active_profile, options, macros, profiles,
+            rgb, rgb_layers, rgb_per_key, rgb_indicators,
             switch_types: switch_types.map(|s| s.to_vec()),
         })
     }
 
     /// Validate and restore a full 4-profile backup to the custom `libhmk` keyboard.
-    ///
-    /// Performs full structural, `SP_BOOT (0xD4)`, and keymap safety validation BEFORE
-    /// writing a single byte to the keyboard, then writes ONLY changed ranges via ranged
-    /// setters to minimize wear-leveled flash writes.
+    /// Validates everything (including `SP_BOOT` preservation across all 4x4 keymaps)
+    /// BEFORE writing a single byte, then diff-writes only changed ranges.
     pub fn restore_full_backup(&mut self, backup: &LibhmkBackup) -> Result<()> {
         backup.validate().context("validating backup file")?;
-
-        // Read full current keyboard state BEFORE writing a single byte so we can
-        // both validate SP_BOOT preservation across all 4x4 keymaps and diff-write
-        // only changed ranges.
         let cur_profile = self.get_profile().context("reading current active profile")?;
         let cur_options = self.get_options().context("reading current USB options")?;
 
+        let mut cur_profiles = Vec::with_capacity(NUM_PROFILES);
         let mut cur_keymaps = [[[0u8; NUM_KEYS]; NUM_LAYERS]; NUM_PROFILES];
-        let mut cur_actuation = [[Actuation::default(); NUM_KEYS]; NUM_PROFILES];
-        let mut cur_advanced_keys = [[AdvancedKey::default(); NUM_ADVANCED_KEYS]; NUM_PROFILES];
-        let mut cur_macros = [[MacroNode::default(); NUM_MACRO_NODES]; NUM_PROFILES];
-        let mut cur_gamepad_buttons = [[0u8; NUM_KEYS]; NUM_PROFILES];
-        let mut cur_gamepad_options = [GamepadOptions::default(); NUM_PROFILES];
-
         for p in 0..NUM_PROFILES {
-            let p_u8 = p as u8;
-            for (l, slot) in cur_keymaps[p].iter_mut().enumerate() {
-                *slot = self
-                    .get_keymap(p_u8, l as u8)
-                    .with_context(|| format!("reading current profile {} keymap layer {l}", p + 1))?;
-            }
-            cur_actuation[p] = self
-                .get_actuation_map(p_u8)
-                .with_context(|| format!("reading current profile {} actuation", p + 1))?;
-            cur_advanced_keys[p] = self
-                .get_advanced_keys(p_u8)
-                .with_context(|| format!("reading current profile {} advanced keys", p + 1))?;
-            cur_macros[p] = self
-                .get_macros(p_u8)
-                .with_context(|| format!("reading current profile {} macros", p + 1))?;
-            cur_gamepad_buttons[p] = self
-                .get_gamepad_buttons(p_u8)
-                .with_context(|| format!("reading current profile {} gamepad buttons", p + 1))?;
-            cur_gamepad_options[p] = self
-                .get_gamepad_options(p_u8)
-                .with_context(|| format!("reading current profile {} gamepad options", p + 1))?;
+            let pa = self.read_profile_arrays(p as u8, &format!("reading current profile {} ", p + 1))?;
+            cur_keymaps[p] = pa.keymaps;
+            cur_profiles.push(pa);
         }
 
         // Reject any newly injected SP_BOOT (0xD4) in any keymap before writing anything.
-        backup
-            .validate_keymaps_against(&cur_keymaps)
-            .context("validating backup keymaps against keyboard")?;
+        backup.validate_keymaps_against(&cur_keymaps).context("validating backup keymaps against keyboard")?;
 
-        let cur_rgb_opt = if backup.rgb.is_some() {
-            self.rgb_get_state_opt().context("reading current RGB global state")?
+        let (cur_rgb_opt, cur_rgb_layers, cur_rgb_per_key, cur_ind_opt) = if backup.rgb.is_some() {
+            self.read_rgb_bundle()?
         } else {
-            None
+            let cur_ind = if backup.rgb_indicators.is_some() {
+                self.rgb_get_indicators().context("reading current RGB indicators")?
+            } else {
+                None
+            };
+            (None, [RgbLayer::default(); RGB_MAX_LAYERS], [RgbColor::default(); RGB_LED_COUNT], cur_ind)
         };
-        let mut cur_rgb_layers = [RgbLayer::default(); RGB_MAX_LAYERS];
-        let mut cur_rgb_per_key = [RgbColor::default(); RGB_LED_COUNT];
-        if cur_rgb_opt.is_some() {
-            for (i, slot) in cur_rgb_layers.iter_mut().enumerate() {
-                *slot = self
-                    .rgb_get_layer(i as u8)
-                    .with_context(|| format!("reading current RGB layer {i}"))?;
-            }
-            cur_rgb_per_key = self
-                .rgb_get_per_key()
-                .context("reading current RGB per-key colors")?;
-        }
 
         // --- All validation passed; now apply ONLY changed fields/ranges ---
         if backup.options != cur_options {
             self.set_options(backup.options).context("restoring USB options")?;
         }
-
         for (p, prof) in backup.profiles.iter().enumerate() {
-            let p_u8 = p as u8;
-
-            for (start, len) in changed_ranges(&cur_actuation[p], &prof.actuation, 15) {
-                self.set_actuation_range(p_u8, start, &prof.actuation[start..start + len])
-                    .with_context(|| format!("restoring profile {} actuation", p + 1))?;
-            }
-
-            for (l, target_layer) in prof.keymaps.iter().enumerate() {
-                let km_ranges = changed_ranges(&cur_keymaps[p][l], target_layer, 59);
-                if !km_ranges.is_empty() {
-                    let target_arr: [u8; NUM_KEYS] = target_layer
-                        .as_slice()
-                        .try_into()
-                        .expect("validated keymap length");
-                    // Re-verify SP_BOOT preservation immediately before writing this layer.
-                    validate_keymap_sp_boot(Some(&cur_keymaps[p][l]), &target_arr)?;
-                    for (start, len) in km_ranges {
-                        self.set_keymap_range(p_u8, l as u8, start, &target_arr[start..start + len])
-                            .with_context(|| format!("restoring profile {} keymap layer {l}", p + 1))?;
-                    }
-                }
-            }
-
-            for (start, len) in changed_ranges(&cur_advanced_keys[p], &prof.advanced_keys, 4) {
-                self.set_advanced_keys_range(p_u8, start, &prof.advanced_keys[start..start + len])
-                    .with_context(|| format!("restoring profile {} advanced keys", p + 1))?;
-            }
-
+            let km_refs: Vec<&[u8]> = prof.keymaps.iter().map(Vec::as_slice).collect();
             let target_macros = prof.macros.as_deref().unwrap_or(&backup.macros);
-            for (start, len) in changed_ranges(&cur_macros[p], target_macros, 14) {
-                self.set_macros_range(p_u8, start, &target_macros[start..start + len])
-                    .with_context(|| format!("restoring profile {} macros", p + 1))?;
-            }
-
-            for (start, len) in changed_ranges(&cur_gamepad_buttons[p], &prof.gamepad_buttons, 60) {
-                self.set_gamepad_buttons_range(p_u8, start, &prof.gamepad_buttons[start..start + len])
-                    .with_context(|| format!("restoring profile {} gamepad buttons", p + 1))?;
-            }
-
-            if prof.gamepad_options != cur_gamepad_options[p] {
-                self.set_gamepad_options(p_u8, &prof.gamepad_options)
-                    .with_context(|| format!("restoring profile {} gamepad options", p + 1))?;
-            }
+            self.write_profile_diff(
+                p as u8, &cur_profiles[p], &prof.actuation, &km_refs, &prof.advanced_keys,
+                target_macros, &prof.gamepad_buttons, &prof.gamepad_options, &format!("restoring profile {} ", p + 1),
+            )?;
         }
-
-        if let (Some(target_rgb), Some(cur_rgb)) = (backup.rgb, cur_rgb_opt) {
-            let mut wrote_rgb = false;
-            for (start, len) in changed_ranges(&cur_rgb_per_key, &backup.rgb_per_key, 20) {
-                self.rgb_set_per_key_range(start, &backup.rgb_per_key[start..start + len])
-                    .context("restoring RGB per-key colors")?;
-                wrote_rgb = true;
-            }
-            for i in 0..RGB_MAX_LAYERS {
-                if backup.rgb_layers[i] != cur_rgb_layers[i] {
-                    self.rgb_set_layer(i as u8, &backup.rgb_layers[i])
-                        .with_context(|| format!("restoring RGB layer {i}"))?;
-                    wrote_rgb = true;
-                }
-            }
-            // Write global RGB state LAST so preset_id / base_mode aren't clobbered.
-            if target_rgb != cur_rgb || wrote_rgb {
-                self.rgb_set_state(&target_rgb).context("restoring RGB global state")?;
-            }
-        }
-
+        // Only write RGB / indicators if the connected firmware supports them.
+        self.write_rgb_diff(
+            cur_rgb_opt, &cur_rgb_layers, &cur_rgb_per_key, cur_ind_opt,
+            cur_rgb_opt.and(backup.rgb), &backup.rgb_layers, &backup.rgb_per_key, cur_ind_opt.and(backup.rgb_indicators), "restoring",
+        )?;
         if cur_profile != backup.active_profile {
-            self.set_profile(backup.active_profile)
-                .context("restoring active profile")?;
+            self.set_profile(backup.active_profile).context("restoring active profile")?;
         }
-
         Ok(())
     }
+}
+
+struct ProfileArrays {
+    keymaps: [[u8; NUM_KEYS]; NUM_LAYERS],
+    actuation: [Actuation; NUM_KEYS],
+    advanced_keys: [AdvancedKey; NUM_ADVANCED_KEYS],
+    macros: [MacroNode; NUM_MACRO_NODES],
+    gamepad_buttons: [u8; NUM_KEYS],
+    gamepad_options: GamepadOptions,
 }
 
 /// Split differences between `old` and `new` into contiguous `(start, len)` ranges,
@@ -2427,6 +2092,7 @@ mod tests {
             rgb: Some(RgbGlobalState::default()),
             layers: [RgbLayer::default(); RGB_MAX_LAYERS],
             per_key: [RgbColor::default(); RGB_LED_COUNT],
+            indicators: Some(RgbIndicators::default()),
             key_cal: None,
         };
         let mut draft = base.clone();
@@ -2601,6 +2267,7 @@ mod tests {
             rgb: Some(RgbGlobalState { tachyon_mode: true, ..RgbGlobalState::default() }),
             rgb_layers,
             rgb_per_key,
+            rgb_indicators: Some(RgbIndicators::default()),
             switch_types: Some(vec![1u8; NUM_KEYS]),
         }
     }
@@ -2638,66 +2305,28 @@ mod tests {
     #[test]
     fn backup_validation_rejects_malformed_lengths_and_metadata() {
         let base = sample_valid_backup();
-
-        let mut bad = base.clone();
-        bad.format_version = 2;
-        assert!(bad.validate().is_err());
-
-        let mut bad = base.clone();
-        bad.kind = "stock-he101".to_string();
-        assert!(bad.validate().is_err());
-
-        let mut bad = base.clone();
-        bad.active_profile = 4;
-        assert!(bad.validate().is_err());
-
-        let mut bad = base.clone();
-        bad.profiles.pop();
-        assert!(bad.validate().is_err());
-
-        let mut bad = base.clone();
-        bad.profiles[0].actuation.pop();
-        assert!(bad.validate().is_err());
-
-        let mut bad = base.clone();
-        bad.profiles[0].keymaps.pop();
-        assert!(bad.validate().is_err());
-
-        let mut bad = base.clone();
-        bad.profiles[0].keymaps[2].pop();
-        assert!(bad.validate().is_err());
-
-        let mut bad = base.clone();
-        bad.profiles[0].advanced_keys.pop();
-        assert!(bad.validate().is_err());
-
-        let mut bad = base.clone();
-        bad.profiles[0].gamepad_buttons.pop();
-        assert!(bad.validate().is_err());
-
-        let mut bad = base.clone();
-        bad.profiles[0].gamepad_options.analog_curve = [[50, 0], [50, 85], [170, 170], [245, 255]];
-        assert!(bad.validate().is_err());
-
-        let mut bad = base.clone();
-        bad.macros.pop();
-        assert!(bad.validate().is_err());
-
-        let mut bad = base.clone();
-        bad.profiles[2].macros.as_mut().unwrap().pop();
-        assert!(bad.validate().is_err());
-
-        let mut bad = base.clone();
-        bad.rgb_layers.pop();
-        assert!(bad.validate().is_err());
-
-        let mut bad = base.clone();
-        bad.rgb_per_key.pop();
-        assert!(bad.validate().is_err());
-
-        let mut bad = base.clone();
-        bad.switch_types.as_mut().unwrap().pop();
-        assert!(bad.validate().is_err());
+        let bad_cases: &[fn(&mut LibhmkBackup)] = &[
+            |b| b.format_version = 2,
+            |b| b.kind = "stock-he101".into(),
+            |b| b.active_profile = 4,
+            |b| { b.profiles.pop(); },
+            |b| { b.profiles[0].actuation.pop(); },
+            |b| { b.profiles[0].keymaps.pop(); },
+            |b| { b.profiles[0].keymaps[2].pop(); },
+            |b| { b.profiles[0].advanced_keys.pop(); },
+            |b| { b.profiles[0].gamepad_buttons.pop(); },
+            |b| b.profiles[0].gamepad_options.analog_curve = [[50, 0], [50, 85], [170, 170], [245, 255]],
+            |b| { b.macros.pop(); },
+            |b| { b.profiles[2].macros.as_mut().unwrap().pop(); },
+            |b| { b.rgb_layers.pop(); },
+            |b| { b.rgb_per_key.pop(); },
+            |b| { b.switch_types.as_mut().unwrap().pop(); },
+        ];
+        for mutate in bad_cases {
+            let mut bad = base.clone();
+            mutate(&mut bad);
+            assert!(bad.validate().is_err());
+        }
 
         // rgb: None allows empty rgb_layers / rgb_per_key
         let mut no_rgb = base;
@@ -2711,47 +2340,24 @@ mod tests {
     #[test]
     fn backup_validation_rejects_sp_boot_injection_and_preserves_existing_keymap_slot() {
         let base = sample_valid_backup();
-
-        // Top-level macro SP_BOOT injection rejected
-        let mut bad = base.clone();
-        bad.macros[5] = MacroNode { keycode: 0xD4, action: 2, delay: 10, next: MACRO_NODE_NONE };
-        assert!(bad.validate().is_err());
-
-        // Per-profile macro SP_BOOT injection rejected
-        let mut bad = base.clone();
-        bad.profiles[3].macros.as_mut().unwrap()[0] =
-            MacroNode { keycode: 0xD4, action: 1, delay: 0, next: MACRO_NODE_NONE };
-        assert!(bad.validate().is_err());
-
-        // Advanced key SP_BOOT injection rejected (DKS, TapHold, Toggle)
-        let mut bad = base.clone();
-        bad.profiles[0].advanced_keys[0] = AdvancedKey {
-            layer: 0,
-            key: 5,
-            data: AdvancedKeyData::Dks { keycodes: [0x02, 0xD4, 0, 0], bitmap: [1, 1, 0, 0], bottom_out_point: 200 },
-        };
-        assert!(bad.validate().is_err());
-
-        let mut bad = base.clone();
-        bad.profiles[0].advanced_keys[0] = AdvancedKey {
-            layer: 0,
-            key: 5,
-            data: AdvancedKeyData::TapHold {
-                tap_keycode: 0x27,
-                hold_keycode: 0xD4,
-                tapping_term: 180,
-                hold_on_other_key_press: false,
+        let bad_cases: &[fn(&mut LibhmkBackup)] = &[
+            |b| b.macros[5] = MacroNode { keycode: 0xD4, action: 2, delay: 10, next: MACRO_NODE_NONE },
+            |b| b.profiles[3].macros.as_mut().unwrap()[0] = MacroNode { keycode: 0xD4, action: 1, delay: 0, next: MACRO_NODE_NONE },
+            |b| b.profiles[0].advanced_keys[0] = AdvancedKey {
+                layer: 0, key: 5, data: AdvancedKeyData::Dks { keycodes: [0x02, 0xD4, 0, 0], bitmap: [1, 1, 0, 0], bottom_out_point: 200 },
             },
-        };
-        assert!(bad.validate().is_err());
-
-        let mut bad = base.clone();
-        bad.profiles[0].advanced_keys[0] = AdvancedKey {
-            layer: 0,
-            key: 5,
-            data: AdvancedKeyData::Toggle { keycode: 0xD4, tapping_term: 200 },
-        };
-        assert!(bad.validate().is_err());
+            |b| b.profiles[0].advanced_keys[0] = AdvancedKey {
+                layer: 0, key: 5, data: AdvancedKeyData::TapHold { tap_keycode: 0x27, hold_keycode: 0xD4, tapping_term: 180, hold_on_other_key_press: false },
+            },
+            |b| b.profiles[0].advanced_keys[0] = AdvancedKey {
+                layer: 0, key: 5, data: AdvancedKeyData::Toggle { keycode: 0xD4, tapping_term: 200 },
+            },
+        ];
+        for mutate in bad_cases {
+            let mut bad = base.clone();
+            mutate(&mut bad);
+            assert!(bad.validate().is_err());
+        }
 
         // Keymap SP_BOOT validation preserves existing Layer 1 '\' (index 27) across all 4 profiles
         let mut current_keymaps = [[[0x01u8; NUM_KEYS]; NUM_LAYERS]; NUM_PROFILES];
@@ -2764,5 +2370,53 @@ mod tests {
         let mut injected = base.clone();
         injected.profiles[2].keymaps[0][10] = 0xD4;
         assert!(injected.validate_keymaps_against(&current_keymaps).is_err());
+    }
+
+    #[test]
+    fn rgb_indicators_defaults_flags_and_wire_roundtrip() {
+        let def = RgbIndicators::default();
+        assert_eq!(def.flags, RGB_IND_DEFAULT_FLAGS);
+        assert_eq!(def.flags, 0x3F);
+        assert!(def.caps_enabled() && def.fn_enabled() && def.smart_groups());
+        assert!(def.dim_unmapped() && def.show_in_tachyon() && def.active_profile_highlight());
+        assert_eq!(def.caps_color, RgbColor::from_u32(0xFF_FF_FF));
+        assert_eq!(def.fn_layer_colors, [
+            RgbColor::from_u32(0x00_D4_FF),
+            RgbColor::from_u32(0xC0_84_FC),
+            RgbColor::from_u32(0x34_D3_99),
+        ]);
+        assert_eq!(def.group_nav_color, RgbColor::from_u32(0xFF_C4_00));
+        assert_eq!(def.group_fkey_color, RgbColor::from_u32(0x38_BD_F8));
+        assert_eq!(def.group_media_color, RgbColor::from_u32(0x34_D3_99));
+        assert_eq!(def.group_sys_color, RgbColor::from_u32(0xC0_84_FC));
+
+        let mut custom = def;
+        custom.set_flag(RGB_IND_FN_SMART_GROUPS, false);
+        custom.set_flag(RGB_IND_SHOW_IN_TACHYON, false);
+        assert!(!custom.smart_groups() && !custom.show_in_tachyon());
+        custom.set_flag(RGB_IND_SHOW_IN_TACHYON, true);
+        assert!(custom.show_in_tachyon());
+        custom.caps_color = RgbColor::new(1, 2, 3);
+        custom.fn_layer_colors[2] = RgbColor::new(4, 5, 6);
+        custom.group_sys_color = RgbColor::new(7, 8, 9);
+
+        let wire = custom.to_wire();
+        assert_eq!(wire.len(), 26);
+        assert_eq!(wire[0], custom.flags);
+        assert_eq!(wire[1], 0);
+        assert_eq!(&wire[2..5], &[1, 2, 3]);
+        assert_eq!(&wire[11..14], &[4, 5, 6]);
+        assert_eq!(&wire[23..26], &[7, 8, 9]);
+        assert_eq!(RgbIndicators::from_wire(&wire).unwrap(), custom);
+        assert!(RgbIndicators::from_wire(&wire[..25]).is_err());
+
+        // Legacy JSON backup without `rgb_indicators` deserializes cleanly as None
+        let mut legacy = sample_valid_backup();
+        legacy.rgb_indicators = None;
+        let json = serde_json::to_string(&legacy).unwrap();
+        assert!(!json.contains("rgb_indicators"));
+        let parsed: LibhmkBackup = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed.rgb_indicators, None);
+        parsed.validate().unwrap();
     }
 }

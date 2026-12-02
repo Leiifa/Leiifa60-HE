@@ -71,6 +71,27 @@ typedef struct __attribute__((packed)) {
   rgb_color_t base_color_b;
 } rgb_global_state_t;
 
+#define RGB_IND_CAPS_EN         (1U << 0)
+#define RGB_IND_FN_EN           (1U << 1)
+#define RGB_IND_FN_SMART_GROUPS (1U << 2)
+#define RGB_IND_FN_DIM_UNMAPPED (1U << 3)
+#define RGB_IND_SHOW_IN_TACHYON (1U << 4)
+#define RGB_IND_ACTIVE_PROFILE  (1U << 5)
+
+typedef struct __attribute__((packed)) {
+  uint8_t flags;                  /* bitmask of RGB_IND_* */
+  uint8_t reserved;               /* must be 0 */
+  rgb_color_t caps_color;         /* Caps Lock ON color */
+  rgb_color_t fn_layer_color[3];  /* Fn Layer 1, 2, 3 fallback/single color */
+  rgb_color_t group_nav_color;    /* Arrows & Navigation */
+  rgb_color_t group_fkey_color;   /* F1..F24 */
+  rgb_color_t group_media_color;  /* Consumer/Media/Vol/Brightness/System/Mouse */
+  rgb_color_t group_sys_color;    /* Profiles, Layer Lock, Key Lock, MO */
+} rgb_indicators_t; /* exact size: 26 bytes */
+
+_Static_assert(sizeof(rgb_indicators_t) == 26U,
+               "rgb_indicators_t must be 26 bytes");
+
 /* Low-level hardware API implemented by src/hardware/at32f405xx/rgb_aw20216s.c */
 typedef struct {
   uint8_t r_reg;
@@ -101,3 +122,9 @@ bool rgb_set_layer(uint8_t idx, const rgb_layer_t *in);
 bool rgb_get_per_key(uint8_t offset, uint8_t count, rgb_color_t *out);
 bool rgb_set_per_key(uint8_t offset, uint8_t count, const rgb_color_t *in);
 bool rgb_apply_preset(uint8_t preset_id);
+
+void rgb_get_indicators(rgb_indicators_t *out);
+bool rgb_set_indicators(const rgb_indicators_t *in);
+void rgb_notify_host_leds(uint8_t leds);
+void rgb_notify_layer_change(void);
+void rgb_notify_keymap_change(void);

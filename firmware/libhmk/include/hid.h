@@ -64,6 +64,15 @@ void hid_send_reports(void);
 void hid_task(void);
 
 /**
+ * @brief Get the last HID keyboard LED bitmask reported by the host
+ *
+ * Bit 0: Num Lock, Bit 1: Caps Lock (0x02), Bit 2: Scroll Lock.
+ *
+ * @return Host keyboard LED bitmask
+ */
+uint8_t hid_get_kb_leds(void);
+
+/**
  * @brief Re-open the USB PHY clock and issue USB remote wakeup when suspended
  *
  * Implemented by the board hardware layer.

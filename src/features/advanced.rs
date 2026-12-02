@@ -211,15 +211,21 @@ impl AdvancedUsage {
     }
 }
 
+fn active_pair_slots(kb: &mut Keyboard) -> Result<Vec<u8>> {
+    let mut out = Vec::new();
+    for slot in 0..PAIR_SLOTS {
+        if get_key_pair(kb, slot)?.mode != PairMode::None {
+            out.push(slot);
+        }
+    }
+    Ok(out)
+}
+
 /// Count used slots: scans the keymap and reads all 20 key-pair slots.
 pub fn get_advanced_usage(kb: &mut Keyboard) -> Result<AdvancedUsage> {
     let keymap = read_keymap(kb)?;
     let mut u = usage_from_keymap(&keymap);
-    for slot in 0..PAIR_SLOTS {
-        if get_key_pair(kb, slot)?.mode != PairMode::None {
-            u.pair_slots.push(slot);
-        }
-    }
+    u.pair_slots = active_pair_slots(kb)?;
     Ok(u)
 }
 
@@ -501,50 +507,45 @@ fn check_room(kb: &mut Keyboard, keymap: &[u16], layer: u8, row: u8, col: u8) ->
         return Ok(()); // editing an existing advanced key
     }
     let mut u = usage_from_keymap(keymap);
-    for slot in 0..PAIR_SLOTS {
-        if get_key_pair(kb, slot)?.mode != PairMode::None {
-            u.pair_slots.push(slot);
-        }
-    }
+    u.pair_slots = active_pair_slots(kb)?;
     ensure!(u.total() < MAX_ADVANCED_KEYS, "already {} advanced keys; the limit is {MAX_ADVANCED_KEYS}", u.total());
     Ok(())
 }
 
-/// Put a DKS on a key: write the slot (sub 0x0F), then the keycode (VIA 0x05).
-/// Returns the slot used.
-pub fn bind_dks(kb: &mut Keyboard, layer: u8, row: u8, col: u8, dks: &Dks) -> Result<u8> {
+#[allow(clippy::too_many_arguments)]
+fn bind_slot(
+    kb: &mut Keyboard,
+    layer: u8,
+    row: u8,
+    col: u8,
+    kind: fn(AdvancedRef) -> Option<u8>,
+    first: u8,
+    last: u8,
+    write: impl FnOnce(&mut Keyboard, u8) -> Result<()>,
+    to_keycode: fn(u8) -> u16,
+) -> Result<u8> {
     check_pos(layer, row, col)?;
     let keymap = read_keymap(kb)?;
     check_room(kb, &keymap, layer, row, col)?;
-    let kind = |r| if let AdvancedRef::Dks(s) = r { Some(s) } else { None };
-    let slot = pick_slot(&keymap, layer, row, col, kind, 0, DKS_SLOTS - 1)?;
-    set_dks(kb, slot, dks)?;
-    proto::set_keycode(kb, layer, row, col, dks_keycode(slot))?;
+    let slot = pick_slot(&keymap, layer, row, col, kind, first, last)?;
+    write(kb, slot)?;
+    proto::set_keycode(kb, layer, row, col, to_keycode(slot))?;
     Ok(slot)
+}
+
+/// Put a DKS on a key: write the slot (sub 0x0F), then the keycode (VIA 0x05). Returns the slot used.
+pub fn bind_dks(kb: &mut Keyboard, layer: u8, row: u8, col: u8, dks: &Dks) -> Result<u8> {
+    bind_slot(kb, layer, row, col, |r| if let AdvancedRef::Dks(s) = r { Some(s) } else { None }, 0, DKS_SLOTS - 1, |k, s| set_dks(k, s, dks), dks_keycode)
 }
 
 /// Put a hold/tap on a key: tap-dance slot first, then the keycode.
 pub fn bind_mt(kb: &mut Keyboard, layer: u8, row: u8, col: u8, mt: &HoldTap) -> Result<u8> {
-    check_pos(layer, row, col)?;
-    let keymap = read_keymap(kb)?;
-    check_room(kb, &keymap, layer, row, col)?;
-    let kind = |r| if let AdvancedRef::Mt(s) = r { Some(s) } else { None };
-    let index = pick_slot(&keymap, layer, row, col, kind, MT_FIRST, MT_LAST)?;
-    set_mt(kb, index, mt)?;
-    proto::set_keycode(kb, layer, row, col, tap_dance_keycode(index))?;
-    Ok(index)
+    bind_slot(kb, layer, row, col, |r| if let AdvancedRef::Mt(s) = r { Some(s) } else { None }, MT_FIRST, MT_LAST, |k, s| set_mt(k, s, mt), tap_dance_keycode)
 }
 
 /// Put a toggle on a key: tap-dance slot first, then the keycode.
 pub fn bind_tgl(kb: &mut Keyboard, layer: u8, row: u8, col: u8, tgl: &Toggle) -> Result<u8> {
-    check_pos(layer, row, col)?;
-    let keymap = read_keymap(kb)?;
-    check_room(kb, &keymap, layer, row, col)?;
-    let kind = |r| if let AdvancedRef::Tgl(s) = r { Some(s) } else { None };
-    let index = pick_slot(&keymap, layer, row, col, kind, TGL_FIRST, TGL_LAST)?;
-    set_tgl(kb, index, tgl)?;
-    proto::set_keycode(kb, layer, row, col, tap_dance_keycode(index))?;
-    Ok(index)
+    bind_slot(kb, layer, row, col, |r| if let AdvancedRef::Tgl(s) = r { Some(s) } else { None }, TGL_FIRST, TGL_LAST, |k, s| set_tgl(k, s, tgl), tap_dance_keycode)
 }
 
 /// Remove a DKS/MT/TGL from a key by writing a normal keycode back. Like the

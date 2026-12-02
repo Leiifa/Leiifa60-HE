@@ -37,85 +37,47 @@ enum Cmd {
     /// Key legends and their ROW,COL positions
     Keys,
     /// Actuation point: how deep a key must go before it counts as pressed
-    Actuation {
-        #[command(subcommand)]
-        action: Option<ActuationCmd>,
-    },
+    Actuation { #[command(subcommand)] action: Option<ActuationCmd> },
     /// Rapid trigger: re-trigger/release on direction change instead of a fixed point
-    Rt {
-        #[command(subcommand)]
-        action: Option<RtCmd>,
-    },
+    Rt { #[command(subcommand)] action: Option<RtCmd> },
     /// Deadzone: ignored travel at the very top and very bottom of every key
-    Deadzone {
-        #[command(subcommand)]
-        action: Option<DeadzoneCmd>,
-    },
+    Deadzone { #[command(subcommand)] action: Option<DeadzoneCmd> },
     /// Switch type per key (decides the usable travel range)
-    Switch {
-        #[command(subcommand)]
-        action: Option<SwitchCmd>,
-    },
+    Switch { #[command(subcommand)] action: Option<SwitchCmd> },
     /// Competitive mode and false-touch prevention
-    Mode {
-        #[command(subcommand)]
-        action: Option<ModeCmd>,
-    },
+    Mode { #[command(subcommand)] action: Option<ModeCmd> },
     /// Bottom-out calibration (press every key fully, then Enter)
     Calibrate,
     /// Live key depth; press keys to see their position and how deep they go
     Watch {
-        #[command(flatten)]
-        keys: KeyArgs,
+        #[command(flatten)] keys: KeyArgs,
         /// Stop by itself after this many seconds (no Enter needed) and print a sensor report
-        #[arg(long)]
-        seconds: Option<u64>,
+        #[arg(long)] seconds: Option<u64>,
     },
     /// Backlight effect, brightness, speed, colour, per-key colours
-    Light {
-        #[command(subcommand)]
-        action: Option<LightCmd>,
-    },
+    Light { #[command(subcommand)] action: Option<LightCmd> },
     /// Key bindings on the four layers
-    Keymap {
-        #[command(subcommand)]
-        action: Option<KeymapCmd>,
-    },
+    Keymap { #[command(subcommand)] action: Option<KeymapCmd> },
     /// Macros M1-M16
-    Macro {
-        #[command(subcommand)]
-        action: Option<MacroCmd>,
-    },
+    Macro { #[command(subcommand)] action: Option<MacroCmd> },
     /// Advanced keys: DKS, hold/tap, toggle, Rappy Snappy, SOCD
-    Advanced {
-        #[command(subcommand)]
-        action: Option<AdvancedCmd>,
-    },
+    Advanced { #[command(subcommand)] action: Option<AdvancedCmd> },
     /// WASD/arrow swap, Mac mode, Windows-key lock, NKRO
-    Features {
-        #[command(subcommand)]
-        action: Option<FeaturesCmd>,
-    },
+    Features { #[command(subcommand)] action: Option<FeaturesCmd> },
     /// Save every setting to a JSON file
     Backup { file: String },
     /// Write every setting from a JSON backup back to the keyboard
     Restore { file: String },
     /// Send a raw 32-byte request (hex bytes). Read-only unless --write
-    Raw {
-        bytes: Vec<String>,
-        #[arg(long)]
-        write: bool,
-    },
+    Raw { bytes: Vec<String>, #[arg(long)] write: bool },
 }
 
 #[derive(Args, Clone, Default)]
 struct KeyArgs {
     /// Key legend (A, Esc, Space) or ROW,COL; repeatable
-    #[arg(long = "key", value_parser = parse_key)]
-    keys: Vec<(u8, u8)>,
+    #[arg(long = "key", value_parser = parse_key)] keys: Vec<(u8, u8)>,
     /// Every physical key (the 9 empty matrix slots are left alone)
-    #[arg(long, conflicts_with = "keys")]
-    all: bool,
+    #[arg(long, conflicts_with = "keys")] all: bool,
 }
 
 #[derive(Subcommand)]
@@ -123,11 +85,9 @@ enum ActuationCmd {
     Show,
     Set {
         mm: f32,
-        #[command(flatten)]
-        keys: KeyArgs,
+        #[command(flatten)] keys: KeyArgs,
         /// Skip the switch-type travel limit check
-        #[arg(long)]
-        force: bool,
+        #[arg(long)] force: bool,
     },
 }
 
@@ -136,33 +96,20 @@ enum RtCmd {
     Show,
     Set {
         /// How far the key must go down again (after lifting) to re-trigger, mm
-        #[arg(long)]
-        press: Option<f32>,
+        #[arg(long)] press: Option<f32>,
         /// How far the key must lift to release, mm
-        #[arg(long)]
-        release: Option<f32>,
-        #[arg(long, conflicts_with = "off")]
-        on: bool,
-        #[arg(long)]
-        off: bool,
-        #[command(flatten)]
-        keys: KeyArgs,
-        #[arg(long)]
-        force: bool,
+        #[arg(long)] release: Option<f32>,
+        #[arg(long, conflicts_with = "off")] on: bool,
+        #[arg(long)] off: bool,
+        #[command(flatten)] keys: KeyArgs,
+        #[arg(long)] force: bool,
     },
 }
 
 #[derive(Subcommand)]
 enum DeadzoneCmd {
     Show,
-    Set {
-        #[arg(long)]
-        top: Option<f32>,
-        #[arg(long)]
-        bottom: Option<f32>,
-        #[arg(long)]
-        force: bool,
-    },
+    Set { #[arg(long)] top: Option<f32>, #[arg(long)] bottom: Option<f32>, #[arg(long)] force: bool },
 }
 
 #[derive(Subcommand)]
@@ -170,11 +117,7 @@ enum SwitchCmd {
     Show,
     /// Known switch types and their travel ranges
     List,
-    Set {
-        id: u8,
-        #[command(flatten)]
-        keys: KeyArgs,
-    },
+    Set { id: u8, #[command(flatten)] keys: KeyArgs },
 }
 
 #[derive(Subcommand)]
@@ -182,11 +125,9 @@ enum ModeCmd {
     Show,
     Set {
         /// on|off — finer steps (0.01 mm) and 0.01 mm minimum rapid trigger
-        #[arg(long, value_parser = parse_onoff)]
-        competitive: Option<bool>,
+        #[arg(long, value_parser = parse_onoff)] competitive: Option<bool>,
         /// on|off — filters accidental brushes of keys
-        #[arg(long, value_parser = parse_onoff)]
-        false_touch: Option<bool>,
+        #[arg(long, value_parser = parse_onoff)] false_touch: Option<bool>,
     },
 }
 
@@ -197,48 +138,34 @@ enum LightCmd {
     Effects,
     Set {
         /// Effect name or number (see `madctl light effects`)
-        #[arg(long)]
-        effect: Option<lt::Effect>,
+        #[arg(long)] effect: Option<lt::Effect>,
         /// Brightness 1-100 %
-        #[arg(long)]
-        brightness: Option<u8>,
+        #[arg(long)] brightness: Option<u8>,
         /// Speed 1-100 %
-        #[arg(long)]
-        speed: Option<u8>,
+        #[arg(long)] speed: Option<u8>,
         /// Main colour, #RRGGBB or R,G,B
-        #[arg(long)]
-        color: Option<lt::Rgb>,
+        #[arg(long)] color: Option<lt::Rgb>,
     },
     /// Show the per-key colours used by the Custom effect
     Colors,
     /// Paint keys for the Custom effect (saved to the keyboard)
-    Paint {
-        color: lt::Rgb,
-        #[command(flatten)]
-        keys: KeyArgs,
-    },
+    Paint { color: lt::Rgb, #[command(flatten)] keys: KeyArgs },
 }
 
 #[derive(Subcommand)]
 enum KeymapCmd {
     Show {
         /// 0 Windows base, 1 Windows Fn, 2 Mac base, 3 Mac Fn
-        #[arg(long, default_value_t = 0)]
-        layer: u8,
+        #[arg(long, default_value_t = 0)] layer: u8,
     },
     Set {
         layer: u8,
-        #[arg(value_parser = parse_key)]
-        key: (u8, u8),
+        #[arg(value_parser = parse_key)] key: (u8, u8),
         /// Key name (see `madctl keymap codes`) or hex like 0x0029
         code: String,
     },
     /// Put a key back to its factory binding
-    Reset {
-        layer: u8,
-        #[arg(value_parser = parse_key)]
-        key: (u8, u8),
-    },
+    Reset { layer: u8, #[arg(value_parser = parse_key)] key: (u8, u8) },
     /// List every key you can bind
     Codes {
         /// Only show names/descriptions containing this text
@@ -253,12 +180,9 @@ enum MacroCmd {
     Set {
         /// Slot 1-16
         slot: usize,
-        #[arg(required = true, allow_hyphen_values = true)]
-        steps: Vec<String>,
+        #[arg(required = true, allow_hyphen_values = true)] steps: Vec<String>,
     },
-    Clear {
-        slot: usize,
-    },
+    Clear { slot: usize },
 }
 
 #[derive(Subcommand)]
@@ -267,62 +191,47 @@ enum AdvancedCmd {
     /// Hold/tap: one key on a quick tap, another while held
     Mt {
         layer: u8,
-        #[arg(value_parser = parse_key)]
-        key: (u8, u8),
-        #[arg(long)]
-        tap: String,
-        #[arg(long)]
-        hold: String,
+        #[arg(value_parser = parse_key)] key: (u8, u8),
+        #[arg(long)] tap: String,
+        #[arg(long)] hold: String,
         /// How long to hold before it counts as held, 10-1000 ms
-        #[arg(long, default_value_t = 200)]
-        ms: u16,
+        #[arg(long, default_value_t = 200)] ms: u16,
     },
     /// Toggle: a tap latches the key down, the next tap lets go
     Tgl {
         layer: u8,
-        #[arg(value_parser = parse_key)]
-        key: (u8, u8),
+        #[arg(value_parser = parse_key)] key: (u8, u8),
         /// Key to latch
-        #[arg(long = "send")]
-        send: String,
+        #[arg(long = "send")] send: String,
     },
     /// Dynamic keystroke: up to 4 keys, each with its own action at 4 points
     Dks {
         layer: u8,
-        #[arg(value_parser = parse_key)]
-        key: (u8, u8),
+        #[arg(value_parser = parse_key)] key: (u8, u8),
         /// KEY:P1,P2,P3,P4 with each point none|tap|hold2|hold3|hold4.
         /// Points: 1 pressed past the first point, 2 bottomed out,
         /// 3 starting to rise from the bottom, 4 fully released. Repeat up to 4 times.
-        #[arg(long = "bind", required = true)]
-        binds: Vec<String>,
+        #[arg(long = "bind", required = true)] binds: Vec<String>,
     },
     /// Rappy Snappy / SOCD between two keys
     Pair {
         /// rs | socd-last | socd-first-key | socd-second-key | socd-neutral
-        #[arg(long)]
-        mode: String,
-        #[arg(value_parser = parse_key)]
-        key1: (u8, u8),
-        #[arg(value_parser = parse_key)]
-        key2: (u8, u8),
+        #[arg(long)] mode: String,
+        #[arg(value_parser = parse_key)] key1: (u8, u8),
+        #[arg(value_parser = parse_key)] key2: (u8, u8),
         /// Trigger travel for the pair, mm
-        #[arg(long, default_value_t = 1.5)]
-        travel: f32,
+        #[arg(long, default_value_t = 1.5)] travel: f32,
         /// Rapid trigger on for both keys
-        #[arg(long)]
-        rt: bool,
+        #[arg(long)] rt: bool,
     },
     /// Delete a Rappy Snappy / SOCD pair
     PairClear { slot: u8 },
     /// Remove an advanced key from a key and give it a normal binding back
     Unbind {
         layer: u8,
-        #[arg(value_parser = parse_key)]
-        key: (u8, u8),
+        #[arg(value_parser = parse_key)] key: (u8, u8),
         /// Binding to put back (default: the factory key)
-        #[arg(long)]
-        code: Option<String>,
+        #[arg(long)] code: Option<String>,
     },
 }
 
@@ -331,17 +240,13 @@ enum FeaturesCmd {
     Show,
     Set {
         /// on|off — WASD act as arrow keys and arrows as WASD
-        #[arg(long, value_parser = parse_onoff)]
-        wasd_swap: Option<bool>,
+        #[arg(long, value_parser = parse_onoff)] wasd_swap: Option<bool>,
         /// on|off — use the Mac layers
-        #[arg(long, value_parser = parse_onoff)]
-        mac: Option<bool>,
+        #[arg(long, value_parser = parse_onoff)] mac: Option<bool>,
         /// on|off — Windows key does nothing
-        #[arg(long, value_parser = parse_onoff)]
-        win_lock: Option<bool>,
+        #[arg(long, value_parser = parse_onoff)] win_lock: Option<bool>,
         /// on = all keys at once (NKRO), off = 6-key rollover
-        #[arg(long, value_parser = parse_onoff)]
-        nkro: Option<bool>,
+        #[arg(long, value_parser = parse_onoff)] nkro: Option<bool>,
     },
 }
 
@@ -446,22 +351,10 @@ fn main() -> Result<()> {
     let cli = Cli::parse();
     // commands that need no keyboard
     match &cli.cmd {
-        Cmd::Switch { action: Some(SwitchCmd::List) } => {
-            list_switches();
-            return Ok(());
-        }
-        Cmd::Keys => {
-            list_keys();
-            return Ok(());
-        }
-        Cmd::Light { action: Some(LightCmd::Effects) } => {
-            list_effects();
-            return Ok(());
-        }
-        Cmd::Keymap { action: Some(KeymapCmd::Codes { filter }) } => {
-            list_codes(filter.as_deref());
-            return Ok(());
-        }
+        Cmd::Switch { action: Some(SwitchCmd::List) } => return Ok(list_switches()),
+        Cmd::Keys => return Ok(list_keys()),
+        Cmd::Light { action: Some(LightCmd::Effects) } => return Ok(list_effects()),
+        Cmd::Keymap { action: Some(KeymapCmd::Codes { filter }) } => return Ok(list_codes(filter.as_deref())),
         _ => {}
     }
     let mut kb = Keyboard::open()?;
@@ -630,15 +523,15 @@ fn list_switches() {
     }
 }
 
-fn list_keys() {
+fn print_key_rows(prefix: &str, fmt: impl Fn(&km::PhysicalKey) -> String) {
     for r in 0..ROWS as u8 {
-        let row: Vec<String> = km::LAYOUT
-            .iter()
-            .filter(|k| k.row == r)
-            .map(|k| format!("{}={},{}", k.label, k.row, k.col))
-            .collect();
-        println!("{}", row.join("  "));
+        let row: Vec<String> = km::LAYOUT.iter().filter(|k| k.row == r).map(&fmt).collect();
+        println!("{prefix}{}", row.join("  "));
     }
+}
+
+fn list_keys() {
+    print_key_rows("", |k| format!("{}={},{}", k.label, k.row, k.col));
 }
 
 fn list_effects() {
@@ -960,14 +853,7 @@ fn keymap(c: &mut Ctx, cmd: KeymapCmd) -> Result<()> {
             let l = km::Layer::from_index(layer)?;
             let codes = km::get_keymap_layer(kb, l)?;
             println!("Layer {layer}: {} (web app: {})", l.name(), l.web_label());
-            for r in 0..ROWS as u8 {
-                let row: Vec<String> = km::LAYOUT
-                    .iter()
-                    .filter(|k| k.row == r)
-                    .map(|k| format!("{}={}", k.label, km::describe(codes[proto::key_index(k.row as usize, k.col as usize)])))
-                    .collect();
-                println!("  {}", row.join("  "));
-            }
+            print_key_rows("  ", |k| format!("{}={}", k.label, km::describe(codes[proto::key_index(k.row as usize, k.col as usize)])));
             Ok(())
         }
         KeymapCmd::Set { layer, key: (r, col), code } => {
@@ -1039,9 +925,7 @@ fn macros(c: &mut Ctx, cmd: MacroCmd) -> Result<()> {
         }
         MacroCmd::Set { slot, steps } => {
             caps.require(caps.macros, "Macros")?;
-            if !(1..=km::MACRO_SLOTS_UI).contains(&slot) {
-                bail!("macro slot must be 1-{}", km::MACRO_SLOTS_UI);
-            }
+            check_macro_slot(slot)?;
             let steps = parse_macro_steps(&steps)?;
             km::set_macro(kb, slot - 1, &km::steps_to_actions(&steps))?;
             println!("M{slot} saved ({} steps). Bind it with `madctl keymap set <layer> <key> M{slot}`.", steps.len());
@@ -1049,14 +933,19 @@ fn macros(c: &mut Ctx, cmd: MacroCmd) -> Result<()> {
         }
         MacroCmd::Clear { slot } => {
             caps.require(caps.macros, "Macros")?;
-            if !(1..=km::MACRO_SLOTS_UI).contains(&slot) {
-                bail!("macro slot must be 1-{}", km::MACRO_SLOTS_UI);
-            }
+            check_macro_slot(slot)?;
             km::set_macro(kb, slot - 1, &[])?;
             println!("M{slot} cleared");
             Ok(())
         }
     }
+}
+
+fn check_macro_slot(slot: usize) -> Result<()> {
+    if !(1..=km::MACRO_SLOTS_UI).contains(&slot) {
+        bail!("macro slot must be 1-{}", km::MACRO_SLOTS_UI);
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------- advanced keys

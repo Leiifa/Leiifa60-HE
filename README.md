@@ -17,7 +17,7 @@ The MAD60 HE V2 ships with capable hardware — an **Artery `AT32F405RCT7`** (Co
 **Leiifa60 HE** fixes both halves of the stack:
 
 1. **A flagship native desktop driver (`leiifa60-he`) + CLI (`madctl`)** that talks directly over USB HID, works 100% offline, supports both **Stock HE 1.01** and **Custom `libhmk`** seamlessly, and verifies every write with read-before-write + read-back diffs.
-2. **A custom open-source firmware (`firmware/libhmk`)** engineered specifically for the `61TR_8K_REV2.0` PCB that doubles the true Hall-effect scan rate, eliminates deadband & filter lag, unlocks 4 onboard profiles, Continuous Rapid Trigger, Layered RGB + Live RT Glow, Real Tachyon Mode, and Analog XInput Gamepad — while keeping the factory 32 KB recovery bootloader completely untouched.
+2. **A custom open-source firmware (`firmware/libhmk`)** engineered specifically for the `61TR_8K_REV2.0` PCB that doubles the true Hall-effect scan rate, eliminates deadband & filter lag, unlocks 4 onboard profiles, Continuous Rapid Trigger, Layered RGB + Live RT Glow + v2.09 Caps Lock & Fn Layer Indicators, Real Tachyon Mode, and Analog XInput Gamepad — while keeping the factory 32 KB recovery bootloader completely untouched.
 
 ---
 
@@ -38,10 +38,10 @@ Every MAD60 HE V2 number below was measured directly on real hardware (`research
 | **Worst-Case USB Spike** | `4,215.3 µs` *(measured)* | **`469.6–721.0 µs`** (**5.8×–9.0× lower**) | — | — |
 | **61-Key Telemetry Throughput** | `130.4 sweeps/s` *(measured)* | **`889.3 sweeps/s`** (**6.8× faster**) | — | — |
 | **Sensor Filtering & Deadband** | `9-tap` (`1.00 ms` delay) + `±5/±8` ADC deadband | **Zero deadband**, EMA `α=1/4`, **`1.47 µm`** rest noise (`0/61` drift keys) | Zero deadband | Zero deadband |
-| **Tachyon / Competitive Mode** | Cosmetic `0x1E` flag + hidden `< 3 mm` `0.02 mm` RT floor | **Real Tachyon Mode** (halts `SPI3` RGB, zero scan jitter) | **Tachyon Mode** | **Tachyon Mode** |
+| **Tachyon / Competitive Mode** | Cosmetic `0x1E` flag + hidden `< 3 mm` `0.02 mm` RT floor | **Real Tachyon Mode** (halts `SPI3` RGB, zero scan jitter, event-driven v2.09 indicators) | **Tachyon Mode** | **Tachyon Mode** |
 | **Rapid Trigger** | Standard RT + split press/release | **Continuous Rapid Trigger** + split press/release | **Continuous RT** | **Continuous RT** |
 | **Onboard Profiles** | `1` profile | **`4` onboard profiles (`P1–P4`)** | `4` profiles | `4` profiles |
-| **RGB Engine** | Single global effect (1 of 21) | **Base + 4 stackable Effect Layers + Live RT Glow** | Layered RGB + RT | Layered RGB + RT |
+| **RGB Engine** | Single global effect (1 of 21) | **Base + 4 stackable Effect Layers + Live RT Glow + v2.09 Caps/Fn Smart Indicators** | Layered RGB + RT | Layered RGB + RT |
 | **Advanced Keys** | `20` slots total | **`32` slots / profile** (`128` total: RS, SOCD, DKS, MT, TGL) | Rappy Snappy, SOCD, DKS, MT, TGL | Rappy Snappy, SOCD, DKS, MT, TGL |
 | **Analog Gamepad** | Not available | **Native XInput analog joystick & triggers** | **XInput / DInput** | **XInput / DInput** |
 | **Firmware & Driver Model** | Closed binary · Cloud web driver | **Open-source firmware · Offline native Rust app** | Proprietary · Wootility | Proprietary · Wootility |
@@ -61,7 +61,7 @@ Every MAD60 HE V2 number below was measured directly on real hardware (`research
     <td width="50%">
       <img src="docs/screenshots/lighting.png" alt="Layered Lighting Studio" />
       <br />
-      <strong>Layered Lighting Studio</strong> — Base Layer (Off / Solid / Gradient / 24-bit Per-Key Paint) + 4 stackable Effect Layers including Live RT Depth Glow, 8 built-in presets, and a 70% rail-stability cap with optional 100% unlock.
+      <strong>Layered Lighting Studio</strong> — Base Layer (Off / Solid / Gradient / 24-bit Per-Key Paint), 4 stackable Effect Layers including Live RT Depth Glow, v2.09 Caps Lock &amp; Fn Layer Indicators (Single Layer Color or Automatic Smart Groups + Active Profile Highlight, Tachyon-safe event-driven updates), 8 built-in presets, and a 70% rail-stability cap with optional 100% unlock.
     </td>
   </tr>
   <tr>
@@ -110,7 +110,7 @@ cargo build --release --features leiifa --bin leiifa60-he
 # Build the headless CLI (fast, no GPUI dependency)
 cargo build --release --bin madctl
 
-# Run the full unit test suite (78 protocol, draft, IAP & libhmk tests)
+# Run the full unit test suite (79 protocol, draft, IAP & libhmk tests)
 cargo test --lib
 ```
 
@@ -129,7 +129,7 @@ cargo run --features leiifa --bin leiifa60-he -- --page lighting --look black
 
 ### Building Custom `libhmk` Firmware
 
-The custom AT32F405 firmware source lives in [`firmware/libhmk`](firmware/libhmk) (PlatformIO project). A pre-verified custom IAP image is included at `firmware/builds/mad60he-v2-stage4-rgb-iap.bin`.
+The custom AT32F405 firmware source lives in [`firmware/libhmk`](firmware/libhmk) (PlatformIO project). A pre-verified custom **v2.09** IAP image (with Caps Lock & Fn Layer RGB Indicators) is included at `firmware/builds/mad60he-v2-stage4-rgb-iap.bin` (and archived at `firmware/builds/mad60he-v2-stage4-rgb-v2.09-iap.bin`).
 
 ```powershell
 cd firmware/libhmk
