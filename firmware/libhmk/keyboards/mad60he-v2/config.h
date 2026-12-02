@@ -1,0 +1,68 @@
+/*
+ * MADLIONS MAD60 HE V2 Ultra (AT32F405RCT7) board-specific safety & tuning config.
+ */
+#pragma once
+
+/* Enable all MAD60 HE V2 USB-only safety layers:
+ * - Reset_Handler masks IRQs, clears NVIC, sets SCB->VTOR = 0x08010000 (and restores after SystemInit)
+ * - Page-0 self-CRC32 power-outage shield -> auto-reboot to 373B:210D
+ * - Hardware WDT (~4.4-6.5 s) + WDT reset flag + SRAM crash cookie (0x20017FF0) -> auto-reboot to 373B:210D
+ * - NMI/HardFault/BusFault/MemManage/UsageFault -> auto-reboot to 373B:210D
+ * - Flash erase/write hard lower-bound lock (>= WL_BASE_ADDRESS), plus zero flash writes in Stage 1
+ * - Accept stock 96 96 96 98 on Raw HID in addition to libhmk COMMAND_BOOTLOADER */
+#define MAD60HE_V2_SAFE_BOOT 1
+
+/* Stage 2 Full Hall-Effect & 8 kHz Scan Build:
+ * Set to 1 for pure USB bring-up (no Hall/flash), or 0 for full 8 kHz Hall scan,
+ * real typing, Rapid Trigger, XInput, and wear-leveled flash persistence! */
+#define MAD60HE_BRINGUP_USB_ONLY 0
+
+#if defined(MAD60HE_BRINGUP_USB_ONLY) && MAD60HE_BRINGUP_USB_ONLY
+/* In Bring-Up Build #1, if the host PC does not mount/configure USB within 12 s,
+ * automatically reboot straight back to DuckBread IAP (373B:210D)! */
+#define MAD60HE_BRINGUP_AUTO_FALLBACK_MS 12000U
+
+/* In Bring-Up Build #1, even after USB mounts, keep MAD60_CRASH_COOKIE armed and
+ * auto-reboot back to DuckBread IAP (373B:210D) after 45 s unless a valid Raw HID
+ * command (e.g. `mad60_iap_flash ping-libhmk`) has been processed! */
+#define MAD60HE_BRINGUP_HID_CONFIRM_TIMEOUT_MS 45000U
+#endif
+
+/* Application base address (after 32 KB DuckBread IAP + 32 KB EasyFlash) */
+#define MAD60_APP_BASE_ADDR 0x08010000UL
+
+/* Enable Stage 4 Custom Layered AW20216S RGB Engine + Live RT Depth Glow +
+ * Real Tachyon Mode (SPI3 @ 6.75 MHz in-spec + low-priority DMA1_CHANNEL2) */
+#define MAD60HE_V2_RGB_ENABLED 1
+
+/* In-spec 71.5-cycle ADC sample time (2.65 us @ 27 MHz) + active-only 61-key
+ * per-mux ADC sequences + 19 us deterministic RC settling: eliminates ADC1
+ * internal S/H capacitor charge carryover between consecutive channels in
+ * ADC1->osq (which caused +7..+11 cnt ghosting on Esc->Q, 1->3, 2->4, F->H,
+ * 5->U, 6->9, 7->I, P->Fn at 28.5 cycles) by >1000x while running ~2.93 kHz
+ * full-board scan + true 8 kHz USB HS. */
+#define ADC_NUM_SAMPLE_CYCLES ADC_SAMPLETIME_71_5
+
+/* Adaptive Q4 EMA thresholds (ADC counts) & rest/bottom-out stability tuning:
+ * - Rest deadband 9 cnt (~0.09-0.11 mm noise gate on MAD60 512 Hall sensors,
+ *   stock-style gate-only without subtracting deadband from the LUT origin):
+ *   with 71.5-cycle S/H eliminating inter-channel ADC bleed (< 0.1 cnt),
+ *   9 cnt cleanly clears PA7 (Enter) idle noise while keeping 2-curve Wanci 512
+ *   and Raptor HE V2 travel accurate across the full stroke.
+ * - Bottom-out deadband 40 cnt (~0.03 mm near magnet): locks full presses
+ *   cleanly at 255 without finger-pressure wobble or flex overshoot.
+ * - Med/Fast thresholds 12/24 cnt: keeps single-sample PA7 spikes (7..11 cnt)
+ *   inside the 1/16 rest filter while real keystrokes instantly enter 1/2 fast mode. */
+#define MATRIX_REST_DEADBAND 9U
+#define MATRIX_BOTTOM_DEADBAND 40U
+#define MATRIX_MED_DELTA_COUNTS 12U
+#define MATRIX_FAST_DELTA_COUNTS 24U
+#define MATRIX_DRIFT_INTERVAL_MS 200U
+#define MATRIX_DRIFT_UP_LIMIT 14U
+#define MATRIX_DRIFT_DOWN_LIMIT 14U
+
+/* Per-key Type 3 Hall curve bitmask (Geonworks Raptor HE V2, 3.4 mm):
+ * - Key 37: L (Row 2, Col 9, KC_L)
+ * - Key 39: ' (Row 2, Col 11, KC_QUOT)
+ * All other 59 keys use the default MAD60 512 Type 4 Wanci curve. */
+#define MATRIX_RAPTOR_KEY_MASK ((1ULL << 37) | (1ULL << 39))

@@ -1,0 +1,37 @@
+# Rust build output & compiled binaries
+/target
+*.exe
+*.pdb
+
+# Python caches
+__pycache__/
+*.pyc
+
+# Local agent / editor / environment files
+/.gemini/
+/.impeccable/
+.env
+.env.*
+*.key
+*.pem
+
+# Personal keyboard backups & Obsidian notes
+/backups/
+/mad60he v2 ultimate Guidance/
+
+# PlatformIO build caches & downloaded toolchains
+firmware/libhmk/.pio/
+
+# Intermediate firmware staging artifacts (track only the latest verified custom IAP)
+/firmware/builds/*.bin
+!/firmware/builds/mad60he-v2-stage4-rgb-iap.bin
+
+# Proprietary vendor web-driver dumps, stock binaries & personal settings dumps
+/research/web-driver/
+/research/firmware/stock/*.bin
+/research/benchmarks/*settings-backup*
+
+# Legacy development/reference captures (curated shots live in docs/screenshots/)
+/docs/ref-ui/
+/docs/img/
+/assets/mad60-he-v2-*.png

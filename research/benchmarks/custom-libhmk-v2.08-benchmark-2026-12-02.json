@@ -1,0 +1,46 @@
+{
+  "firmware": "Custom libhmk v2.08",
+  "proto_version": "0x0108",
+  "high_polling_8khz": true,
+  "rgb_brightness": 166,
+  "tachyon_mode": true,
+  "cal_defaults": [
+    1400,
+    950
+  ],
+  "usb_rtt_500": {
+    "mean_us": 372.36,
+    "sd_us": 18.77,
+    "min_us": 284.5,
+    "p50_us": 373.1,
+    "p95_us": 380.6,
+    "p99_us": 398.0,
+    "max_us": 721.0
+  },
+  "full_61_sweep_400": {
+    "mean_us": 1125.79,
+    "p50_us": 1124.5,
+    "p95_us": 1142.9,
+    "p99_us": 1167.4,
+    "sweeps_per_sec_p50": 889.3
+  },
+  "rest_sensor_noise_400": {
+    "mean_sd_cnt": 0.514,
+    "mean_sd_um": 1.47,
+    "max_sd_cnt": 1.26,
+    "max_sd_key": "Enter (40)",
+    "mean_spread_cnt": 2.54,
+    "max_spread_cnt": 9,
+    "max_spread_key": "Enter (40)",
+    "adc_rest_range": [
+      943.9,
+      1087.7
+    ],
+    "saved_span_mean": 1225.1,
+    "saved_span_min_max": [
+      1102,
+      1409
+    ],
+    "nonzero_dist_keys": []
+  }
+}

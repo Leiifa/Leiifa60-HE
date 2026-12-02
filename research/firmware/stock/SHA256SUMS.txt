@@ -1,0 +1,6 @@
+# SHA-256 checksums for MADLIONS MAD60 HE V2 Ultra (373B:1122 / boot 373B:210D) stock firmware v1.01
+# Primary source: https://bpcdn.atkgear.com/hub-cloud/file/6a2105092755e77b24a57e418479af3d.bin
+# Mirror source:  https://cdn.atk.pro/device/download/keyboard/mad60/MAD60HEV2_%E6%97%97%E8%88%B0%E7%89%88_V101.bin
+# Primary and mirror verified 100% byte-for-byte identical (78,742 bytes).
+6e7a8ddb4cdfa0798d9ad3060fd60337cdb41596906e187705d4a49b25d5c6ea *MAD60HE_V2_Ultra_V101_stock.bin
+c669372312be6ebb2d1f3fd27292e123a4683d4e5f6470582f3c295cf6430d2d *app_0x08010000.bin

@@ -1,0 +1,5944 @@
+{
+  "metadata": {
+    "project": "MADLIONS MAD60 HE V2 Ultra",
+    "firmware_version": "1.01",
+    "source_binary": "research/firmware/stock/app_0x08010000.bin",
+    "binary_size_bytes": 78724,
+    "binary_sha256": "c669372312be6ebb2d1f3fd27292e123a4683d4e5f6470582f3c295cf6430d2d",
+    "load_address": "0x08010000",
+    "generator": "research/firmware/extract_blueprint.py"
+  },
+  "clocks": {
+    "mcu": "Artery AT32F405xC",
+    "hext_hz": 12000000,
+    "crm_pllcfg_hex": "0x40523103",
+    "crm_pllcfg_fields": {
+      "pll_rcs": 1,
+      "pll_ms": 3,
+      "pll_ns": 196,
+      "pll_fp_code": 2,
+      "pll_fp_div": 4,
+      "pllu_en": 1
+    },
+    "crm_cfg_hex": "0x400C1002",
+    "vco_hz": 784000000,
+    "sclk_hz": 196000000,
+    "hclk_hz": 196000000,
+    "pclk1_hz": 98000000,
+    "pclk2_hz": 196000000,
+    "apb1_timer_clk_hz": 196000000,
+    "ertc_div": 12,
+    "adccom_cctrl_hex": "0x00020000",
+    "adcdiv_code": 2,
+    "adcdiv_enum": "ADC_DIV_4",
+    "adcclk_hz": 49000000,
+    "adcclk_datasheet_max_hz": 28000000,
+    "adcclk_overclock_warning": "Stock firmware writes ADCCOM->CCTRL = 0x00020000 (adcdiv=2 -> ADC_DIV_4 = HCLK/4 = 49.0 MHz), which is 1.75x above the AT32F405 28 MHz ADCCLK spec (likely a ChibiOS STM32F4->AT32F405 port bug where 2<<16 meant PCLK2/6). Use ADC_DIV_7 (0x05 << 16 = 0x00050000 -> 196/7 = 28.0 MHz exact) in custom firmware."
+  },
+  "aw20216s": {
+    "driver_ic": "Awinic AW20216S (18x12 = 216-ch SPI RGB matrix driver)",
+    "driver_count": 1,
+    "led_count": 63,
+    "key_led_count": 61,
+    "extra_led_count": 2,
+    "extra_leds_note": "LEDs 61 and 62 are normal keys: Right Ctrl (4,11) and Fn (4,12). The 2 non-matrix LEDs out of 63 are LED 56 (x=69, y=64) and LED 58 (x=130, y=64), which flank Spacebar center LED 57 (x=103, y=64) to form a 3-LED Spacebar light bar.",
+    "spi": {
+      "peripheral": "SPI3",
+      "base_addr": "0x40003C00",
+      "bus": "APB1",
+      "pclk1_hz": 98000000,
+      "pins": {
+        "SCK": {
+          "pin": "PC10",
+          "af": 6,
+          "mode": "AF_PP"
+        },
+        "MISO": {
+          "pin": "PC11",
+          "af": 6,
+          "mode": "AF_PP"
+        },
+        "MOSI": {
+          "pin": "PC12",
+          "af": 6,
+          "mode": "AF_PP"
+        },
+        "CS": {
+          "pin": "PC8",
+          "mode": "OUT_PP",
+          "active": "LOW"
+        },
+        "EN": {
+          "pin": "PC9",
+          "mode": "OUT_PP",
+          "active": "HIGH"
+        }
+      },
+      "mode": 0,
+      "cpol": 0,
+      "cpha": 0,
+      "bit_order": "MSB_FIRST",
+      "data_bits": 8,
+      "ctrl1_hex": "0x0054",
+      "ctrl2_hex": "0x0007",
+      "stock_divisor": 8,
+      "stock_sck_hz": 12250000,
+      "aw20216s_datasheet_max_sck_hz": 10000000,
+      "overclock_note": "Stock firmware uses divisor=8 (PCLK1/8 = 12.25 MHz), slightly above the AW20216S 10 MHz datasheet max. Using divisor=16 yields 6.125 MHz (in-spec, 284.7 us per 218-byte full frame).",
+      "stock_frame_time_us": 142.37,
+      "spec_div16_sck_hz": 6125000,
+      "spec_div16_frame_time_us": 284.73,
+      "dma": {
+        "controller": "DMA1 (dynamic ChibiOS stream)",
+        "dmamux_rx_req": 14,
+        "dmamux_tx_req": 15
+      }
+    },
+    "protocol": {
+      "command_byte_formula": "0xA0 | (page_num << 1) | rw_bit  (firmware passes pre-shifted page: 0=Func, 2=PWM, 4=Scaling)",
+      "page_cmd_bytes": {
+        "page0_function_write": "0xA0",
+        "page1_pwm_write": "0xA2",
+        "page2_scaling_write": "0xA4"
+      },
+      "init_sequence": [
+        {
+          "step": 1,
+          "action": "Drive EN (PC9) HIGH",
+          "addr": "0x0801B926"
+        },
+        {
+          "step": 2,
+          "cmd_byte": "0xA0",
+          "page": 0,
+          "reg": "0x2F",
+          "reg_name": "RSTN",
+          "value": "0xAE",
+          "desc": "Software reset",
+          "addr": "0x0801B8E8"
+        },
+        {
+          "step": 3,
+          "action": "Delay 20 ms",
+          "addr": "0x0801B92E"
+        },
+        {
+          "step": 4,
+          "cmd_byte": "0xA0",
+          "page": 0,
+          "reg": "0x01",
+          "reg_name": "GCCR",
+          "value": "0xC8",
+          "desc": "Global Current Control = 200/255 (78.4%)",
+          "addr": "0x0801B934"
+        },
+        {
+          "step": 5,
+          "cmd_byte": "0xA4",
+          "page": 2,
+          "reg": "0x00..0xD7",
+          "reg_name": "SL0..SL215",
+          "value": "0xC8",
+          "desc": "Set all 216 per-channel current scaling regs = 200/255",
+          "addr": "0x0801B94A"
+        },
+        {
+          "step": 6,
+          "cmd_byte": "0xA0",
+          "page": 0,
+          "reg": "0x00",
+          "reg_name": "GCR",
+          "value": "0xB1",
+          "desc": "SWSEL=11 (12 scan lines SW1..SW12), CHIPEN=1",
+          "addr": "0x0801B966"
+        },
+        {
+          "step": 7,
+          "cmd_byte": "0xA0",
+          "page": 0,
+          "reg": "0x46",
+          "reg_name": "MIXCR",
+          "value": "0x02",
+          "desc": "LPEN=1 (low-power auto-sleep when all PWM=0)",
+          "addr": "0x0801B97C"
+        }
+      ],
+      "frame_flush": {
+        "func_addr": "0x0801BA34",
+        "pwm_buffer_ram": "0x20006645",
+        "dirty_flag_ram": "0x20003559",
+        "cmd_byte": "0xA2",
+        "start_reg": "0x00",
+        "length_bytes": 216
+      }
+    },
+    "table_addresses": {
+      "g_aw20216s_leds": "0x080221A1",
+      "g_led_config_matrix_co_flash": "0x080230D8",
+      "g_led_config_point_flash": "0x0802311E",
+      "g_led_config_flags_flash": "0x0802319C",
+      "g_led_config_ram_vma": "0x20000CB0",
+      "indicators_ptr_table": "0x080222D4"
+    },
+    "matrix_co_5x14": [
+      [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13
+      ],
+      [
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27
+      ],
+      [
+        28,
+        29,
+        30,
+        31,
+        32,
+        33,
+        34,
+        35,
+        36,
+        37,
+        38,
+        39,
+        255,
+        40
+      ],
+      [
+        255,
+        41,
+        255,
+        42,
+        43,
+        44,
+        45,
+        46,
+        47,
+        48,
+        49,
+        50,
+        51,
+        52
+      ],
+      [
+        53,
+        54,
+        55,
+        255,
+        255,
+        255,
+        57,
+        255,
+        255,
+        59,
+        60,
+        61,
+        62,
+        255
+      ]
+    ],
+    "leds": [
+      {
+        "led_index": 0,
+        "row": 0,
+        "col": 0,
+        "label": "Esc",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 7,
+        "reg_r": 119,
+        "reg_g": 118,
+        "reg_b": 117,
+        "cs_r": 12,
+        "cs_g": 11,
+        "cs_b": 10,
+        "pin_r": "CS12_SW7",
+        "pin_g": "CS11_SW7",
+        "pin_b": "CS10_SW7",
+        "x": 0,
+        "y": 0,
+        "flags": 4,
+        "flags_hex": "0x04",
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 1,
+        "row": 0,
+        "col": 1,
+        "label": "1",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 5,
+        "reg_r": 83,
+        "reg_g": 82,
+        "reg_b": 81,
+        "cs_r": 12,
+        "cs_g": 11,
+        "cs_b": 10,
+        "pin_r": "CS12_SW5",
+        "pin_g": "CS11_SW5",
+        "pin_b": "CS10_SW5",
+        "x": 17,
+        "y": 0,
+        "flags": 4,
+        "flags_hex": "0x04",
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 2,
+        "row": 0,
+        "col": 2,
+        "label": "2",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 3,
+        "reg_r": 47,
+        "reg_g": 46,
+        "reg_b": 45,
+        "cs_r": 12,
+        "cs_g": 11,
+        "cs_b": 10,
+        "pin_r": "CS12_SW3",
+        "pin_g": "CS11_SW3",
+        "pin_b": "CS10_SW3",
+        "x": 34,
+        "y": 0,
+        "flags": 4,
+        "flags_hex": "0x04",
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 3,
+        "row": 0,
+        "col": 3,
+        "label": "3",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 1,
+        "reg_r": 11,
+        "reg_g": 10,
+        "reg_b": 9,
+        "cs_r": 12,
+        "cs_g": 11,
+        "cs_b": 10,
+        "pin_r": "CS12_SW1",
+        "pin_g": "CS11_SW1",
+        "pin_b": "CS10_SW1",
+        "x": 52,
+        "y": 0,
+        "flags": 4,
+        "flags_hex": "0x04",
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 4,
+        "row": 0,
+        "col": 4,
+        "label": "4",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 2,
+        "reg_r": 29,
+        "reg_g": 28,
+        "reg_b": 27,
+        "cs_r": 12,
+        "cs_g": 11,
+        "cs_b": 10,
+        "pin_r": "CS12_SW2",
+        "pin_g": "CS11_SW2",
+        "pin_b": "CS10_SW2",
+        "x": 69,
+        "y": 0,
+        "flags": 4,
+        "flags_hex": "0x04",
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 5,
+        "row": 0,
+        "col": 5,
+        "label": "5",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 4,
+        "reg_r": 65,
+        "reg_g": 64,
+        "reg_b": 63,
+        "cs_r": 12,
+        "cs_g": 11,
+        "cs_b": 10,
+        "pin_r": "CS12_SW4",
+        "pin_g": "CS11_SW4",
+        "pin_b": "CS10_SW4",
+        "x": 86,
+        "y": 0,
+        "flags": 4,
+        "flags_hex": "0x04",
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 6,
+        "row": 0,
+        "col": 6,
+        "label": "6",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 6,
+        "reg_r": 101,
+        "reg_g": 100,
+        "reg_b": 99,
+        "cs_r": 12,
+        "cs_g": 11,
+        "cs_b": 10,
+        "pin_r": "CS12_SW6",
+        "pin_g": "CS11_SW6",
+        "pin_b": "CS10_SW6",
+        "x": 103,
+        "y": 0,
+        "flags": 4,
+        "flags_hex": "0x04",
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 7,
+        "row": 0,
+        "col": 7,
+        "label": "7",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 8,
+        "reg_r": 137,
+        "reg_g": 136,
+        "reg_b": 135,
+        "cs_r": 12,
+        "cs_g": 11,
+        "cs_b": 10,
+        "pin_r": "CS12_SW8",
+        "pin_g": "CS11_SW8",
+        "pin_b": "CS10_SW8",
+        "x": 121,
+        "y": 0,
+        "flags": 4,
+        "flags_hex": "0x04",
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 8,
+        "row": 0,
+        "col": 8,
+        "label": "8",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 10,
+        "reg_r": 173,
+        "reg_g": 172,
+        "reg_b": 171,
+        "cs_r": 12,
+        "cs_g": 11,
+        "cs_b": 10,
+        "pin_r": "CS12_SW10",
+        "pin_g": "CS11_SW10",
+        "pin_b": "CS10_SW10",
+        "x": 138,
+        "y": 0,
+        "flags": 4,
+        "flags_hex": "0x04",
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 9,
+        "row": 0,
+        "col": 9,
+        "label": "9",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 12,
+        "reg_r": 209,
+        "reg_g": 208,
+        "reg_b": 207,
+        "cs_r": 12,
+        "cs_g": 11,
+        "cs_b": 10,
+        "pin_r": "CS12_SW12",
+        "pin_g": "CS11_SW12",
+        "pin_b": "CS10_SW12",
+        "x": 155,
+        "y": 0,
+        "flags": 4,
+        "flags_hex": "0x04",
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 10,
+        "row": 0,
+        "col": 10,
+        "label": "0",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 11,
+        "reg_r": 191,
+        "reg_g": 190,
+        "reg_b": 189,
+        "cs_r": 12,
+        "cs_g": 11,
+        "cs_b": 10,
+        "pin_r": "CS12_SW11",
+        "pin_g": "CS11_SW11",
+        "pin_b": "CS10_SW11",
+        "x": 172,
+        "y": 0,
+        "flags": 4,
+        "flags_hex": "0x04",
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 11,
+        "row": 0,
+        "col": 11,
+        "label": "-",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 9,
+        "reg_r": 155,
+        "reg_g": 154,
+        "reg_b": 153,
+        "cs_r": 12,
+        "cs_g": 11,
+        "cs_b": 10,
+        "pin_r": "CS12_SW9",
+        "pin_g": "CS11_SW9",
+        "pin_b": "CS10_SW9",
+        "x": 190,
+        "y": 0,
+        "flags": 4,
+        "flags_hex": "0x04",
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 12,
+        "row": 0,
+        "col": 12,
+        "label": "=",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 7,
+        "reg_r": 113,
+        "reg_g": 111,
+        "reg_b": 112,
+        "cs_r": 6,
+        "cs_g": 4,
+        "cs_b": 5,
+        "pin_r": "CS6_SW7",
+        "pin_g": "CS4_SW7",
+        "pin_b": "CS5_SW7",
+        "x": 207,
+        "y": 0,
+        "flags": 4,
+        "flags_hex": "0x04",
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 13,
+        "row": 0,
+        "col": 13,
+        "label": "Backspace",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 2,
+        "reg_r": 23,
+        "reg_g": 21,
+        "reg_b": 22,
+        "cs_r": 6,
+        "cs_g": 4,
+        "cs_b": 5,
+        "pin_r": "CS6_SW2",
+        "pin_g": "CS4_SW2",
+        "pin_b": "CS5_SW2",
+        "x": 224,
+        "y": 0,
+        "flags": 5,
+        "flags_hex": "0x05",
+        "flag_names": [
+          "MODIFIER",
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 14,
+        "row": 1,
+        "col": 0,
+        "label": "Tab",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 7,
+        "reg_r": 122,
+        "reg_g": 120,
+        "reg_b": 121,
+        "cs_r": 15,
+        "cs_g": 13,
+        "cs_b": 14,
+        "pin_r": "CS15_SW7",
+        "pin_g": "CS13_SW7",
+        "pin_b": "CS14_SW7",
+        "x": 0,
+        "y": 16,
+        "flags": 5,
+        "flags_hex": "0x05",
+        "flag_names": [
+          "MODIFIER",
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 15,
+        "row": 1,
+        "col": 1,
+        "label": "Q",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 5,
+        "reg_r": 86,
+        "reg_g": 84,
+        "reg_b": 85,
+        "cs_r": 15,
+        "cs_g": 13,
+        "cs_b": 14,
+        "pin_r": "CS15_SW5",
+        "pin_g": "CS13_SW5",
+        "pin_b": "CS14_SW5",
+        "x": 17,
+        "y": 16,
+        "flags": 4,
+        "flags_hex": "0x04",
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 16,
+        "row": 1,
+        "col": 2,
+        "label": "W",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 3,
+        "reg_r": 50,
+        "reg_g": 48,
+        "reg_b": 49,
+        "cs_r": 15,
+        "cs_g": 13,
+        "cs_b": 14,
+        "pin_r": "CS15_SW3",
+        "pin_g": "CS13_SW3",
+        "pin_b": "CS14_SW3",
+        "x": 34,
+        "y": 16,
+        "flags": 4,
+        "flags_hex": "0x04",
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 17,
+        "row": 1,
+        "col": 3,
+        "label": "E",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 1,
+        "reg_r": 14,
+        "reg_g": 12,
+        "reg_b": 13,
+        "cs_r": 15,
+        "cs_g": 13,
+        "cs_b": 14,
+        "pin_r": "CS15_SW1",
+        "pin_g": "CS13_SW1",
+        "pin_b": "CS14_SW1",
+        "x": 52,
+        "y": 16,
+        "flags": 4,
+        "flags_hex": "0x04",
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 18,
+        "row": 1,
+        "col": 4,
+        "label": "R",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 2,
+        "reg_r": 32,
+        "reg_g": 30,
+        "reg_b": 31,
+        "cs_r": 15,
+        "cs_g": 13,
+        "cs_b": 14,
+        "pin_r": "CS15_SW2",
+        "pin_g": "CS13_SW2",
+        "pin_b": "CS14_SW2",
+        "x": 69,
+        "y": 16,
+        "flags": 4,
+        "flags_hex": "0x04",
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 19,
+        "row": 1,
+        "col": 5,
+        "label": "T",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 4,
+        "reg_r": 68,
+        "reg_g": 66,
+        "reg_b": 67,
+        "cs_r": 15,
+        "cs_g": 13,
+        "cs_b": 14,
+        "pin_r": "CS15_SW4",
+        "pin_g": "CS13_SW4",
+        "pin_b": "CS14_SW4",
+        "x": 86,
+        "y": 16,
+        "flags": 4,
+        "flags_hex": "0x04",
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 20,
+        "row": 1,
+        "col": 6,
+        "label": "Y",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 6,
+        "reg_r": 104,
+        "reg_g": 102,
+        "reg_b": 103,
+        "cs_r": 15,
+        "cs_g": 13,
+        "cs_b": 14,
+        "pin_r": "CS15_SW6",
+        "pin_g": "CS13_SW6",
+        "pin_b": "CS14_SW6",
+        "x": 103,
+        "y": 16,
+        "flags": 4,
+        "flags_hex": "0x04",
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 21,
+        "row": 1,
+        "col": 7,
+        "label": "U",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 8,
+        "reg_r": 140,
+        "reg_g": 138,
+        "reg_b": 139,
+        "cs_r": 15,
+        "cs_g": 13,
+        "cs_b": 14,
+        "pin_r": "CS15_SW8",
+        "pin_g": "CS13_SW8",
+        "pin_b": "CS14_SW8",
+        "x": 121,
+        "y": 16,
+        "flags": 4,
+        "flags_hex": "0x04",
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 22,
+        "row": 1,
+        "col": 8,
+        "label": "I",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 10,
+        "reg_r": 176,
+        "reg_g": 174,
+        "reg_b": 175,
+        "cs_r": 15,
+        "cs_g": 13,
+        "cs_b": 14,
+        "pin_r": "CS15_SW10",
+        "pin_g": "CS13_SW10",
+        "pin_b": "CS14_SW10",
+        "x": 138,
+        "y": 16,
+        "flags": 4,
+        "flags_hex": "0x04",
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 23,
+        "row": 1,
+        "col": 9,
+        "label": "O",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 12,
+        "reg_r": 212,
+        "reg_g": 210,
+        "reg_b": 211,
+        "cs_r": 15,
+        "cs_g": 13,
+        "cs_b": 14,
+        "pin_r": "CS15_SW12",
+        "pin_g": "CS13_SW12",
+        "pin_b": "CS14_SW12",
+        "x": 155,
+        "y": 16,
+        "flags": 4,
+        "flags_hex": "0x04",
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 24,
+        "row": 1,
+        "col": 10,
+        "label": "P",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 11,
+        "reg_r": 194,
+        "reg_g": 192,
+        "reg_b": 193,
+        "cs_r": 15,
+        "cs_g": 13,
+        "cs_b": 14,
+        "pin_r": "CS15_SW11",
+        "pin_g": "CS13_SW11",
+        "pin_b": "CS14_SW11",
+        "x": 172,
+        "y": 16,
+        "flags": 4,
+        "flags_hex": "0x04",
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 25,
+        "row": 1,
+        "col": 11,
+        "label": "[",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 9,
+        "reg_r": 158,
+        "reg_g": 156,
+        "reg_b": 157,
+        "cs_r": 15,
+        "cs_g": 13,
+        "cs_b": 14,
+        "pin_r": "CS15_SW9",
+        "pin_g": "CS13_SW9",
+        "pin_b": "CS14_SW9",
+        "x": 190,
+        "y": 16,
+        "flags": 4,
+        "flags_hex": "0x04",
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 26,
+        "row": 1,
+        "col": 12,
+        "label": "]",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 5,
+        "reg_r": 77,
+        "reg_g": 75,
+        "reg_b": 76,
+        "cs_r": 6,
+        "cs_g": 4,
+        "cs_b": 5,
+        "pin_r": "CS6_SW5",
+        "pin_g": "CS4_SW5",
+        "pin_b": "CS5_SW5",
+        "x": 207,
+        "y": 16,
+        "flags": 4,
+        "flags_hex": "0x04",
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 27,
+        "row": 1,
+        "col": 13,
+        "label": "\\",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 3,
+        "reg_r": 41,
+        "reg_g": 39,
+        "reg_b": 40,
+        "cs_r": 6,
+        "cs_g": 4,
+        "cs_b": 5,
+        "pin_r": "CS6_SW3",
+        "pin_g": "CS4_SW3",
+        "pin_b": "CS5_SW3",
+        "x": 224,
+        "y": 16,
+        "flags": 4,
+        "flags_hex": "0x04",
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 28,
+        "row": 2,
+        "col": 0,
+        "label": "Caps Lock",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 7,
+        "reg_r": 116,
+        "reg_g": 114,
+        "reg_b": 115,
+        "cs_r": 9,
+        "cs_g": 7,
+        "cs_b": 8,
+        "pin_r": "CS9_SW7",
+        "pin_g": "CS7_SW7",
+        "pin_b": "CS8_SW7",
+        "x": 0,
+        "y": 32,
+        "flags": 5,
+        "flags_hex": "0x05",
+        "flag_names": [
+          "MODIFIER",
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 29,
+        "row": 2,
+        "col": 1,
+        "label": "A",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 5,
+        "reg_r": 80,
+        "reg_g": 78,
+        "reg_b": 79,
+        "cs_r": 9,
+        "cs_g": 7,
+        "cs_b": 8,
+        "pin_r": "CS9_SW5",
+        "pin_g": "CS7_SW5",
+        "pin_b": "CS8_SW5",
+        "x": 17,
+        "y": 32,
+        "flags": 4,
+        "flags_hex": "0x04",
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 30,
+        "row": 2,
+        "col": 2,
+        "label": "S",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 3,
+        "reg_r": 44,
+        "reg_g": 42,
+        "reg_b": 43,
+        "cs_r": 9,
+        "cs_g": 7,
+        "cs_b": 8,
+        "pin_r": "CS9_SW3",
+        "pin_g": "CS7_SW3",
+        "pin_b": "CS8_SW3",
+        "x": 34,
+        "y": 32,
+        "flags": 4,
+        "flags_hex": "0x04",
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 31,
+        "row": 2,
+        "col": 3,
+        "label": "D",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 1,
+        "reg_r": 8,
+        "reg_g": 6,
+        "reg_b": 7,
+        "cs_r": 9,
+        "cs_g": 7,
+        "cs_b": 8,
+        "pin_r": "CS9_SW1",
+        "pin_g": "CS7_SW1",
+        "pin_b": "CS8_SW1",
+        "x": 52,
+        "y": 32,
+        "flags": 4,
+        "flags_hex": "0x04",
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 32,
+        "row": 2,
+        "col": 4,
+        "label": "F",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 2,
+        "reg_r": 26,
+        "reg_g": 24,
+        "reg_b": 25,
+        "cs_r": 9,
+        "cs_g": 7,
+        "cs_b": 8,
+        "pin_r": "CS9_SW2",
+        "pin_g": "CS7_SW2",
+        "pin_b": "CS8_SW2",
+        "x": 69,
+        "y": 32,
+        "flags": 4,
+        "flags_hex": "0x04",
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 33,
+        "row": 2,
+        "col": 5,
+        "label": "G",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 4,
+        "reg_r": 62,
+        "reg_g": 60,
+        "reg_b": 61,
+        "cs_r": 9,
+        "cs_g": 7,
+        "cs_b": 8,
+        "pin_r": "CS9_SW4",
+        "pin_g": "CS7_SW4",
+        "pin_b": "CS8_SW4",
+        "x": 86,
+        "y": 32,
+        "flags": 4,
+        "flags_hex": "0x04",
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 34,
+        "row": 2,
+        "col": 6,
+        "label": "H",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 6,
+        "reg_r": 98,
+        "reg_g": 96,
+        "reg_b": 97,
+        "cs_r": 9,
+        "cs_g": 7,
+        "cs_b": 8,
+        "pin_r": "CS9_SW6",
+        "pin_g": "CS7_SW6",
+        "pin_b": "CS8_SW6",
+        "x": 103,
+        "y": 32,
+        "flags": 4,
+        "flags_hex": "0x04",
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 35,
+        "row": 2,
+        "col": 7,
+        "label": "J",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 8,
+        "reg_r": 134,
+        "reg_g": 132,
+        "reg_b": 133,
+        "cs_r": 9,
+        "cs_g": 7,
+        "cs_b": 8,
+        "pin_r": "CS9_SW8",
+        "pin_g": "CS7_SW8",
+        "pin_b": "CS8_SW8",
+        "x": 121,
+        "y": 32,
+        "flags": 4,
+        "flags_hex": "0x04",
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 36,
+        "row": 2,
+        "col": 8,
+        "label": "K",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 10,
+        "reg_r": 170,
+        "reg_g": 168,
+        "reg_b": 169,
+        "cs_r": 9,
+        "cs_g": 7,
+        "cs_b": 8,
+        "pin_r": "CS9_SW10",
+        "pin_g": "CS7_SW10",
+        "pin_b": "CS8_SW10",
+        "x": 138,
+        "y": 32,
+        "flags": 4,
+        "flags_hex": "0x04",
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 37,
+        "row": 2,
+        "col": 9,
+        "label": "L",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 12,
+        "reg_r": 206,
+        "reg_g": 204,
+        "reg_b": 205,
+        "cs_r": 9,
+        "cs_g": 7,
+        "cs_b": 8,
+        "pin_r": "CS9_SW12",
+        "pin_g": "CS7_SW12",
+        "pin_b": "CS8_SW12",
+        "x": 155,
+        "y": 32,
+        "flags": 4,
+        "flags_hex": "0x04",
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 38,
+        "row": 2,
+        "col": 10,
+        "label": ";",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 11,
+        "reg_r": 188,
+        "reg_g": 186,
+        "reg_b": 187,
+        "cs_r": 9,
+        "cs_g": 7,
+        "cs_b": 8,
+        "pin_r": "CS9_SW11",
+        "pin_g": "CS7_SW11",
+        "pin_b": "CS8_SW11",
+        "x": 172,
+        "y": 32,
+        "flags": 4,
+        "flags_hex": "0x04",
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 39,
+        "row": 2,
+        "col": 11,
+        "label": "'",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 9,
+        "reg_r": 152,
+        "reg_g": 150,
+        "reg_b": 151,
+        "cs_r": 9,
+        "cs_g": 7,
+        "cs_b": 8,
+        "pin_r": "CS9_SW9",
+        "pin_g": "CS7_SW9",
+        "pin_b": "CS8_SW9",
+        "x": 190,
+        "y": 32,
+        "flags": 4,
+        "flags_hex": "0x04",
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 40,
+        "row": 2,
+        "col": 13,
+        "label": "Enter",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 1,
+        "reg_r": 5,
+        "reg_g": 3,
+        "reg_b": 4,
+        "cs_r": 6,
+        "cs_g": 4,
+        "cs_b": 5,
+        "pin_r": "CS6_SW1",
+        "pin_g": "CS4_SW1",
+        "pin_b": "CS5_SW1",
+        "x": 224,
+        "y": 32,
+        "flags": 5,
+        "flags_hex": "0x05",
+        "flag_names": [
+          "MODIFIER",
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 41,
+        "row": 3,
+        "col": 1,
+        "label": "Left Shift",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 7,
+        "reg_r": 110,
+        "reg_g": 109,
+        "reg_b": 108,
+        "cs_r": 3,
+        "cs_g": 2,
+        "cs_b": 1,
+        "pin_r": "CS3_SW7",
+        "pin_g": "CS2_SW7",
+        "pin_b": "CS1_SW7",
+        "x": 17,
+        "y": 48,
+        "flags": 5,
+        "flags_hex": "0x05",
+        "flag_names": [
+          "MODIFIER",
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 42,
+        "row": 3,
+        "col": 3,
+        "label": "Z",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 3,
+        "reg_r": 38,
+        "reg_g": 37,
+        "reg_b": 36,
+        "cs_r": 3,
+        "cs_g": 2,
+        "cs_b": 1,
+        "pin_r": "CS3_SW3",
+        "pin_g": "CS2_SW3",
+        "pin_b": "CS1_SW3",
+        "x": 52,
+        "y": 48,
+        "flags": 4,
+        "flags_hex": "0x04",
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 43,
+        "row": 3,
+        "col": 4,
+        "label": "X",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 1,
+        "reg_r": 2,
+        "reg_g": 1,
+        "reg_b": 0,
+        "cs_r": 3,
+        "cs_g": 2,
+        "cs_b": 1,
+        "pin_r": "CS3_SW1",
+        "pin_g": "CS2_SW1",
+        "pin_b": "CS1_SW1",
+        "x": 69,
+        "y": 48,
+        "flags": 4,
+        "flags_hex": "0x04",
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 44,
+        "row": 3,
+        "col": 5,
+        "label": "C",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 2,
+        "reg_r": 20,
+        "reg_g": 19,
+        "reg_b": 18,
+        "cs_r": 3,
+        "cs_g": 2,
+        "cs_b": 1,
+        "pin_r": "CS3_SW2",
+        "pin_g": "CS2_SW2",
+        "pin_b": "CS1_SW2",
+        "x": 86,
+        "y": 48,
+        "flags": 4,
+        "flags_hex": "0x04",
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 45,
+        "row": 3,
+        "col": 6,
+        "label": "V",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 4,
+        "reg_r": 56,
+        "reg_g": 55,
+        "reg_b": 54,
+        "cs_r": 3,
+        "cs_g": 2,
+        "cs_b": 1,
+        "pin_r": "CS3_SW4",
+        "pin_g": "CS2_SW4",
+        "pin_b": "CS1_SW4",
+        "x": 103,
+        "y": 48,
+        "flags": 4,
+        "flags_hex": "0x04",
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 46,
+        "row": 3,
+        "col": 7,
+        "label": "B",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 6,
+        "reg_r": 92,
+        "reg_g": 91,
+        "reg_b": 90,
+        "cs_r": 3,
+        "cs_g": 2,
+        "cs_b": 1,
+        "pin_r": "CS3_SW6",
+        "pin_g": "CS2_SW6",
+        "pin_b": "CS1_SW6",
+        "x": 121,
+        "y": 48,
+        "flags": 4,
+        "flags_hex": "0x04",
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 47,
+        "row": 3,
+        "col": 8,
+        "label": "N",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 8,
+        "reg_r": 128,
+        "reg_g": 127,
+        "reg_b": 126,
+        "cs_r": 3,
+        "cs_g": 2,
+        "cs_b": 1,
+        "pin_r": "CS3_SW8",
+        "pin_g": "CS2_SW8",
+        "pin_b": "CS1_SW8",
+        "x": 138,
+        "y": 48,
+        "flags": 4,
+        "flags_hex": "0x04",
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 48,
+        "row": 3,
+        "col": 9,
+        "label": "M",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 10,
+        "reg_r": 164,
+        "reg_g": 163,
+        "reg_b": 162,
+        "cs_r": 3,
+        "cs_g": 2,
+        "cs_b": 1,
+        "pin_r": "CS3_SW10",
+        "pin_g": "CS2_SW10",
+        "pin_b": "CS1_SW10",
+        "x": 155,
+        "y": 48,
+        "flags": 4,
+        "flags_hex": "0x04",
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 49,
+        "row": 3,
+        "col": 10,
+        "label": ",",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 12,
+        "reg_r": 200,
+        "reg_g": 199,
+        "reg_b": 198,
+        "cs_r": 3,
+        "cs_g": 2,
+        "cs_b": 1,
+        "pin_r": "CS3_SW12",
+        "pin_g": "CS2_SW12",
+        "pin_b": "CS1_SW12",
+        "x": 172,
+        "y": 48,
+        "flags": 4,
+        "flags_hex": "0x04",
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 50,
+        "row": 3,
+        "col": 11,
+        "label": ".",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 11,
+        "reg_r": 182,
+        "reg_g": 181,
+        "reg_b": 180,
+        "cs_r": 3,
+        "cs_g": 2,
+        "cs_b": 1,
+        "pin_r": "CS3_SW11",
+        "pin_g": "CS2_SW11",
+        "pin_b": "CS1_SW11",
+        "x": 190,
+        "y": 48,
+        "flags": 4,
+        "flags_hex": "0x04",
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 51,
+        "row": 3,
+        "col": 12,
+        "label": "/",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 9,
+        "reg_r": 146,
+        "reg_g": 145,
+        "reg_b": 144,
+        "cs_r": 3,
+        "cs_g": 2,
+        "cs_b": 1,
+        "pin_r": "CS3_SW9",
+        "pin_g": "CS2_SW9",
+        "pin_b": "CS1_SW9",
+        "x": 207,
+        "y": 48,
+        "flags": 4,
+        "flags_hex": "0x04",
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 52,
+        "row": 3,
+        "col": 13,
+        "label": "Right Shift",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 4,
+        "reg_r": 59,
+        "reg_g": 57,
+        "reg_b": 58,
+        "cs_r": 6,
+        "cs_g": 4,
+        "cs_b": 5,
+        "pin_r": "CS6_SW4",
+        "pin_g": "CS4_SW4",
+        "pin_b": "CS5_SW4",
+        "x": 224,
+        "y": 48,
+        "flags": 5,
+        "flags_hex": "0x05",
+        "flag_names": [
+          "MODIFIER",
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 53,
+        "row": 4,
+        "col": 0,
+        "label": "Left Ctrl",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 7,
+        "reg_r": 125,
+        "reg_g": 124,
+        "reg_b": 123,
+        "cs_r": 18,
+        "cs_g": 17,
+        "cs_b": 16,
+        "pin_r": "CS18_SW7",
+        "pin_g": "CS17_SW7",
+        "pin_b": "CS16_SW7",
+        "x": 0,
+        "y": 64,
+        "flags": 5,
+        "flags_hex": "0x05",
+        "flag_names": [
+          "MODIFIER",
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 54,
+        "row": 4,
+        "col": 1,
+        "label": "Left Win",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 5,
+        "reg_r": 89,
+        "reg_g": 88,
+        "reg_b": 87,
+        "cs_r": 18,
+        "cs_g": 17,
+        "cs_b": 16,
+        "pin_r": "CS18_SW5",
+        "pin_g": "CS17_SW5",
+        "pin_b": "CS16_SW5",
+        "x": 17,
+        "y": 64,
+        "flags": 5,
+        "flags_hex": "0x05",
+        "flag_names": [
+          "MODIFIER",
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 55,
+        "row": 4,
+        "col": 2,
+        "label": "Left Alt",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 3,
+        "reg_r": 53,
+        "reg_g": 52,
+        "reg_b": 51,
+        "cs_r": 18,
+        "cs_g": 17,
+        "cs_b": 16,
+        "pin_r": "CS18_SW3",
+        "pin_g": "CS17_SW3",
+        "pin_b": "CS16_SW3",
+        "x": 34,
+        "y": 64,
+        "flags": 5,
+        "flags_hex": "0x05",
+        "flag_names": [
+          "MODIFIER",
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 56,
+        "row": null,
+        "col": null,
+        "label": "Space (Left Wing LED)",
+        "role": "spacebar_flank_led",
+        "driver_index": 0,
+        "sw": 2,
+        "reg_r": 35,
+        "reg_g": 34,
+        "reg_b": 33,
+        "cs_r": 18,
+        "cs_g": 17,
+        "cs_b": 16,
+        "pin_r": "CS18_SW2",
+        "pin_g": "CS17_SW2",
+        "pin_b": "CS16_SW2",
+        "x": 69,
+        "y": 64,
+        "flags": 4,
+        "flags_hex": "0x04",
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 57,
+        "row": 4,
+        "col": 6,
+        "label": "Space",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 6,
+        "reg_r": 107,
+        "reg_g": 106,
+        "reg_b": 105,
+        "cs_r": 18,
+        "cs_g": 17,
+        "cs_b": 16,
+        "pin_r": "CS18_SW6",
+        "pin_g": "CS17_SW6",
+        "pin_b": "CS16_SW6",
+        "x": 103,
+        "y": 64,
+        "flags": 4,
+        "flags_hex": "0x04",
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 58,
+        "row": null,
+        "col": null,
+        "label": "Space (Right Wing LED)",
+        "role": "spacebar_flank_led",
+        "driver_index": 0,
+        "sw": 10,
+        "reg_r": 179,
+        "reg_g": 178,
+        "reg_b": 177,
+        "cs_r": 18,
+        "cs_g": 17,
+        "cs_b": 16,
+        "pin_r": "CS18_SW10",
+        "pin_g": "CS17_SW10",
+        "pin_b": "CS16_SW10",
+        "x": 130,
+        "y": 64,
+        "flags": 4,
+        "flags_hex": "0x04",
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 59,
+        "row": 4,
+        "col": 9,
+        "label": "Right Alt",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 12,
+        "reg_r": 215,
+        "reg_g": 214,
+        "reg_b": 213,
+        "cs_r": 18,
+        "cs_g": 17,
+        "cs_b": 16,
+        "pin_r": "CS18_SW12",
+        "pin_g": "CS17_SW12",
+        "pin_b": "CS16_SW12",
+        "x": 155,
+        "y": 64,
+        "flags": 5,
+        "flags_hex": "0x05",
+        "flag_names": [
+          "MODIFIER",
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 60,
+        "row": 4,
+        "col": 10,
+        "label": "Menu",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 11,
+        "reg_r": 197,
+        "reg_g": 196,
+        "reg_b": 195,
+        "cs_r": 18,
+        "cs_g": 17,
+        "cs_b": 16,
+        "pin_r": "CS18_SW11",
+        "pin_g": "CS17_SW11",
+        "pin_b": "CS16_SW11",
+        "x": 172,
+        "y": 64,
+        "flags": 5,
+        "flags_hex": "0x05",
+        "flag_names": [
+          "MODIFIER",
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 61,
+        "row": 4,
+        "col": 11,
+        "label": "Right Ctrl",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 9,
+        "reg_r": 161,
+        "reg_g": 160,
+        "reg_b": 159,
+        "cs_r": 18,
+        "cs_g": 17,
+        "cs_b": 16,
+        "pin_r": "CS18_SW9",
+        "pin_g": "CS17_SW9",
+        "pin_b": "CS16_SW9",
+        "x": 190,
+        "y": 64,
+        "flags": 5,
+        "flags_hex": "0x05",
+        "flag_names": [
+          "MODIFIER",
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 62,
+        "row": 4,
+        "col": 12,
+        "label": "Fn",
+        "role": "key",
+        "driver_index": 0,
+        "sw": 4,
+        "reg_r": 71,
+        "reg_g": 70,
+        "reg_b": 69,
+        "cs_r": 18,
+        "cs_g": 17,
+        "cs_b": 16,
+        "pin_r": "CS18_SW4",
+        "pin_g": "CS17_SW4",
+        "pin_b": "CS16_SW4",
+        "x": 207,
+        "y": 64,
+        "flags": 5,
+        "flags_hex": "0x05",
+        "flag_names": [
+          "MODIFIER",
+          "KEYLIGHT"
+        ]
+      }
+    ],
+    "non_matrix_leds": [
+      {
+        "led_index": 56,
+        "row": null,
+        "col": null,
+        "label": "Space (Left Wing LED)",
+        "role": "spacebar_flank_led",
+        "driver_index": 0,
+        "sw": 2,
+        "reg_r": 35,
+        "reg_g": 34,
+        "reg_b": 33,
+        "cs_r": 18,
+        "cs_g": 17,
+        "cs_b": 16,
+        "pin_r": "CS18_SW2",
+        "pin_g": "CS17_SW2",
+        "pin_b": "CS16_SW2",
+        "x": 69,
+        "y": 64,
+        "flags": 4,
+        "flags_hex": "0x04",
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      {
+        "led_index": 58,
+        "row": null,
+        "col": null,
+        "label": "Space (Right Wing LED)",
+        "role": "spacebar_flank_led",
+        "driver_index": 0,
+        "sw": 10,
+        "reg_r": 179,
+        "reg_g": 178,
+        "reg_b": 177,
+        "cs_r": 18,
+        "cs_g": 17,
+        "cs_b": 16,
+        "pin_r": "CS18_SW10",
+        "pin_g": "CS17_SW10",
+        "pin_b": "CS16_SW10",
+        "x": 130,
+        "y": 64,
+        "flags": 4,
+        "flags_hex": "0x04",
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      }
+    ],
+    "unused_aw20216s_triplets": [
+      {
+        "sw": 1,
+        "regs": [
+          15,
+          16,
+          17
+        ],
+        "cs_pins": [
+          "CS16_SW1",
+          "CS17_SW1",
+          "CS18_SW1"
+        ]
+      },
+      {
+        "sw": 5,
+        "regs": [
+          72,
+          73,
+          74
+        ],
+        "cs_pins": [
+          "CS1_SW5",
+          "CS2_SW5",
+          "CS3_SW5"
+        ]
+      },
+      {
+        "sw": 6,
+        "regs": [
+          93,
+          94,
+          95
+        ],
+        "cs_pins": [
+          "CS4_SW6",
+          "CS5_SW6",
+          "CS6_SW6"
+        ]
+      },
+      {
+        "sw": 8,
+        "regs": [
+          129,
+          130,
+          131
+        ],
+        "cs_pins": [
+          "CS4_SW8",
+          "CS5_SW8",
+          "CS6_SW8"
+        ]
+      },
+      {
+        "sw": 8,
+        "regs": [
+          141,
+          142,
+          143
+        ],
+        "cs_pins": [
+          "CS16_SW8",
+          "CS17_SW8",
+          "CS18_SW8"
+        ]
+      },
+      {
+        "sw": 9,
+        "regs": [
+          147,
+          148,
+          149
+        ],
+        "cs_pins": [
+          "CS4_SW9",
+          "CS5_SW9",
+          "CS6_SW9"
+        ]
+      },
+      {
+        "sw": 10,
+        "regs": [
+          165,
+          166,
+          167
+        ],
+        "cs_pins": [
+          "CS4_SW10",
+          "CS5_SW10",
+          "CS6_SW10"
+        ]
+      },
+      {
+        "sw": 11,
+        "regs": [
+          183,
+          184,
+          185
+        ],
+        "cs_pins": [
+          "CS4_SW11",
+          "CS5_SW11",
+          "CS6_SW11"
+        ]
+      },
+      {
+        "sw": 12,
+        "regs": [
+          201,
+          202,
+          203
+        ],
+        "cs_pins": [
+          "CS4_SW12",
+          "CS5_SW12",
+          "CS6_SW12"
+        ]
+      }
+    ],
+    "indicators": [
+      {
+        "indicator_id": 0,
+        "name": "caps_lock",
+        "descriptor_addr": "0x0802229D",
+        "segments": [
+          {
+            "start_led": 28,
+            "count": 1,
+            "led_indices": [
+              28
+            ],
+            "hsv": [
+              0,
+              255,
+              255
+            ]
+          }
+        ]
+      },
+      {
+        "indicator_id": 1,
+        "name": "win_lock",
+        "descriptor_addr": "0x080222FF",
+        "segments": [
+          {
+            "start_led": 54,
+            "count": 1,
+            "led_indices": [
+              54
+            ],
+            "hsv": [
+              0,
+              255,
+              255
+            ]
+          }
+        ]
+      },
+      {
+        "indicator_id": 2,
+        "name": "nkro_6kro_toggle",
+        "descriptor_addr": "0x080222CA",
+        "segments": [
+          {
+            "start_led": 47,
+            "count": 1,
+            "led_indices": [
+              47
+            ],
+            "hsv": [
+              0,
+              0,
+              255
+            ]
+          }
+        ]
+      },
+      {
+        "indicator_id": 3,
+        "name": "win_mac_switch",
+        "descriptor_addr": "0x080222C0",
+        "segments": [
+          {
+            "start_led": 48,
+            "count": 1,
+            "led_indices": [
+              48
+            ],
+            "hsv": [
+              0,
+              0,
+              255
+            ]
+          }
+        ]
+      },
+      {
+        "indicator_id": 4,
+        "name": "power_rail_brownout_perimeter",
+        "descriptor_addr": "0x080222A7",
+        "segments": [
+          {
+            "start_led": 0,
+            "count": 15,
+            "led_indices": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8,
+              9,
+              10,
+              11,
+              12,
+              13,
+              14
+            ],
+            "hsv": [
+              0,
+              255,
+              255
+            ]
+          },
+          {
+            "start_led": 27,
+            "count": 2,
+            "led_indices": [
+              27,
+              28
+            ],
+            "hsv": [
+              0,
+              255,
+              255
+            ]
+          },
+          {
+            "start_led": 40,
+            "count": 2,
+            "led_indices": [
+              40,
+              41
+            ],
+            "hsv": [
+              0,
+              255,
+              255
+            ]
+          },
+          {
+            "start_led": 52,
+            "count": 11,
+            "led_indices": [
+              52,
+              53,
+              54,
+              55,
+              56,
+              57,
+              58,
+              59,
+              60,
+              61,
+              62
+            ],
+            "hsv": [
+              0,
+              255,
+              255
+            ]
+          }
+        ]
+      },
+      {
+        "indicator_id": 5,
+        "name": "wasd_arrow_swap",
+        "descriptor_addr": "0x080222F0",
+        "segments": [
+          {
+            "start_led": 16,
+            "count": 1,
+            "led_indices": [
+              16
+            ],
+            "hsv": [
+              0,
+              255,
+              255
+            ]
+          },
+          {
+            "start_led": 29,
+            "count": 3,
+            "led_indices": [
+              29,
+              30,
+              31
+            ],
+            "hsv": [
+              0,
+              255,
+              255
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "hall_matrix": {
+    "mux_ic": "9x Nexperia NMUX1308PW (8:1 low-Ron CMOS analog multiplexer, ~60 Ohm typ, 1.5-5.5V)",
+    "mux_select_pins": {
+      "S0_bit0": {
+        "pin": "PB3",
+        "gpio_port": "GPIOB",
+        "pin_num": 3,
+        "mask": "0x0008"
+      },
+      "S1_bit1": {
+        "pin": "PB4",
+        "gpio_port": "GPIOB",
+        "pin_num": 4,
+        "mask": "0x0010"
+      },
+      "S2_bit2": {
+        "pin": "PB5",
+        "gpio_port": "GPIOB",
+        "pin_num": 5,
+        "mask": "0x0020"
+      },
+      "note": "Shared across all 9 NMUX1308PW chips; active-high binary select (mux_state 0..7 = PB5:PB4:PB3)."
+    },
+    "tmr2": {
+      "base_addr": "0x40000000",
+      "input_clock_hz": 196000000,
+      "gpt_config_addr": "0x080219C0",
+      "gpt_configured_freq_hz": 320000,
+      "gpt_continuous_period": 10,
+      "psc_div_reg": 611,
+      "arr_pr_reg": 9,
+      "ctrl2_hex": "0x00000020",
+      "ctrl2_desc": "PTOS = 0b010 (Update event -> TMR2_TRGOUT triggers ADC1)",
+      "actual_trigger_hz": 32026.14,
+      "actual_mux_period_us": 31.2245,
+      "actual_full_board_scan_hz": 4003.27,
+      "actual_full_board_period_us": 249.7959,
+      "prescaler_truncation_note": "196,000,000 / 320,000 = 612.5 truncates to 612 (PSC=611) in ChibiOS udiv at 0x08020744, giving 32,026.14 Hz trigger / 4,003.27 Hz full-board scan (+0.082%)."
+    },
+    "adc1": {
+      "base_addr": "0x40012000",
+      "common_base_addr": "0x40012300",
+      "odt_addr": "0x4001204C",
+      "conversion_group_flash_addr": "0x0802308C",
+      "conversion_group_ram_addr": "0x20000C64",
+      "dma_buffer_ram_addr": "0x20005834",
+      "dma_buffer_samples": 12,
+      "dma_controller": "DMA1 (dynamic ChibiOS stream)",
+      "dmamux_req": 5,
+      "dma_irq_priority": 5,
+      "dma_callback_addr": "0x08012654",
+      "circular": true,
+      "num_channels": 12,
+      "resolution_bits": 12,
+      "sar_conversion_cycles": 12.5,
+      "ctrl1_hex": "0x00000100",
+      "ctrl1_desc": "SQEN=1 (bit 8, sequence/scan mode)",
+      "ctrl2_group_hex": "0x00940000",
+      "ctrl2_runtime_hex": "0x00940101",
+      "ctrl2_desc": "ITSRVEN=1 (bit 23), OCTEN=1 (bit 20), OCTESEL=0b010 (TMR2_TRGOUT), OCDMAEN=1 (bit 8), ADCEN=1 (bit 0)",
+      "spt1_hex": "0x00B6DB6D",
+      "spt2_hex": "0x2DB6DB6D",
+      "spt_uniform_code": 5,
+      "spt_uniform_cycles": 55.5,
+      "osq1_runtime_hex": "0x00B00000",
+      "osq2_hex": "0x0E628C41",
+      "osq3_hex": "0x00F49111",
+      "adccom_cctrl_hex": "0x00020000",
+      "adcdiv_enum": "ADC_DIV_4",
+      "stock_adcclk_hz": 49000000,
+      "total_cycles_per_trigger_12ch": 816.0,
+      "stock_conversion_time_us": 16.653,
+      "dma_slots": [
+        {
+          "dma_slot": 0,
+          "osq_rank": 1,
+          "adc_channel": 17,
+          "pin": "VREFINT",
+          "spt_code": 5,
+          "spt_cycles": 55.5,
+          "total_adc_cycles": 68.0,
+          "role": "rail_monitor"
+        },
+        {
+          "dma_slot": 1,
+          "osq_rank": 2,
+          "adc_channel": 8,
+          "pin": "PB0",
+          "spt_code": 5,
+          "spt_cycles": 55.5,
+          "total_adc_cycles": 68.0,
+          "role": "rail_monitor"
+        },
+        {
+          "dma_slot": 2,
+          "osq_rank": 3,
+          "adc_channel": 4,
+          "pin": "PA4",
+          "spt_code": 5,
+          "spt_cycles": 55.5,
+          "total_adc_cycles": 68.0,
+          "role": "rail_monitor"
+        },
+        {
+          "dma_slot": 3,
+          "osq_rank": 4,
+          "adc_channel": 9,
+          "pin": "PB1",
+          "spt_code": 5,
+          "spt_cycles": 55.5,
+          "total_adc_cycles": 68.0,
+          "role": "hall_mux_line_0"
+        },
+        {
+          "dma_slot": 4,
+          "osq_rank": 5,
+          "adc_channel": 15,
+          "pin": "PC5",
+          "spt_code": 5,
+          "spt_cycles": 55.5,
+          "total_adc_cycles": 68.0,
+          "role": "hall_mux_line_1"
+        },
+        {
+          "dma_slot": 5,
+          "osq_rank": 6,
+          "adc_channel": 0,
+          "pin": "PA0",
+          "spt_code": 5,
+          "spt_cycles": 55.5,
+          "total_adc_cycles": 68.0,
+          "role": "hall_mux_line_2"
+        },
+        {
+          "dma_slot": 6,
+          "osq_rank": 7,
+          "adc_channel": 1,
+          "pin": "PA1",
+          "spt_code": 5,
+          "spt_cycles": 55.5,
+          "total_adc_cycles": 68.0,
+          "role": "hall_mux_line_3"
+        },
+        {
+          "dma_slot": 7,
+          "osq_rank": 8,
+          "adc_channel": 2,
+          "pin": "PA2",
+          "spt_code": 5,
+          "spt_cycles": 55.5,
+          "total_adc_cycles": 68.0,
+          "role": "hall_mux_line_4"
+        },
+        {
+          "dma_slot": 8,
+          "osq_rank": 9,
+          "adc_channel": 3,
+          "pin": "PA3",
+          "spt_code": 5,
+          "spt_cycles": 55.5,
+          "total_adc_cycles": 68.0,
+          "role": "hall_mux_line_5"
+        },
+        {
+          "dma_slot": 9,
+          "osq_rank": 10,
+          "adc_channel": 5,
+          "pin": "PA5",
+          "spt_code": 5,
+          "spt_cycles": 55.5,
+          "total_adc_cycles": 68.0,
+          "role": "hall_mux_line_6"
+        },
+        {
+          "dma_slot": 10,
+          "osq_rank": 11,
+          "adc_channel": 6,
+          "pin": "PA6",
+          "spt_code": 5,
+          "spt_cycles": 55.5,
+          "total_adc_cycles": 68.0,
+          "role": "hall_mux_line_7"
+        },
+        {
+          "dma_slot": 11,
+          "osq_rank": 12,
+          "adc_channel": 7,
+          "pin": "PA7",
+          "spt_code": 5,
+          "spt_cycles": 55.5,
+          "total_adc_cycles": 68.0,
+          "role": "hall_mux_line_8"
+        }
+      ]
+    },
+    "rail_monitors": {
+      "channels": [
+        {
+          "rail_index": 0,
+          "dma_slot": 0,
+          "adc_channel": 17,
+          "pin": "VREFINT (internal ~1.20 V bandgap)",
+          "ram_addr": "0x20003E4C",
+          "valid_min_adc": 1360,
+          "valid_max_adc": 1550,
+          "approx_vdda_range_v": [
+            3.17,
+            3.61
+          ],
+          "gpio_init_note": "Internal ADC1_IN17 enabled via ADC1->CTRL2.ITSRVEN (bit 23 = 0x00800000)"
+        },
+        {
+          "rail_index": 1,
+          "dma_slot": 1,
+          "adc_channel": 8,
+          "pin": "PB0",
+          "ram_addr": "0x20003E4E",
+          "valid_min_adc": 2300,
+          "valid_max_adc": 4095,
+          "min_pin_voltage_at_3v3": 1.853,
+          "gpio_init_note": "Stock firmware never calls palSetPadMode(PB0, ANALOG); left in boardInit default INPUT_PULLUP (MODER=00, PUPDR=01). Custom firmware should set PB0 to ANALOG mode."
+        },
+        {
+          "rail_index": 2,
+          "dma_slot": 2,
+          "adc_channel": 4,
+          "pin": "PA4",
+          "ram_addr": "0x20003E50",
+          "valid_min_adc": 2400,
+          "valid_max_adc": 4095,
+          "min_pin_voltage_at_3v3": 1.934,
+          "gpio_init_note": "Stock firmware never calls palSetPadMode(PA4, ANALOG); left in boardInit default INPUT_PULLUP (MODER=00, PUPDR=01). Custom firmware should set PA4 to ANALOG mode."
+        }
+      ],
+      "brownout_behavior": {
+        "check_addr": "0x08012FF8..0x08013056",
+        "handler_addr": "0x08013006..0x080130BE",
+        "recovery_addr": "0x08013058..0x0801307E + 0x080131D2..0x080131E6",
+        "actions_on_fault": [
+          "Immediately pauses all Hall key matrix scanning (matrix_scan returns 0).",
+          "Triggers indicator 4 (0x0801718C(4, 500, 5)): blinks entire keyboard perimeter RED (LEDs 0..14, 27..28, 40..41, 52..62) 5 times at 500 ms interval.",
+          "Every 500 ms while fault persists, if RGB is enabled and brightness > 16, calls rgb_matrix_decrease_val_noeeprom() (0x0801B838) to shed USB current draw."
+        ],
+        "actions_on_recovery": [
+          "Waits 100 ms with all 3 rails within valid thresholds (0x080131D8).",
+          "Calls 0x08012F34 (8 rounds x 10 ms = 80 ms) to re-seed RAM rest_adc baselines via 0x08015F24 before resuming scanning."
+        ]
+      }
+    },
+    "table_addresses": {
+      "hall_adc_pins_9x_u32": "0x080219D0",
+      "hall_mux_matrix_8x9x2": "0x080219F4",
+      "filter_structs_72x92B_ram": "0x20003E54"
+    },
+    "hall_adc_lines": [
+      {
+        "mux_ic_index": 0,
+        "pin": "PB1",
+        "pal_line_hex": "0x40020401",
+        "adc_channel": 9,
+        "dma_slot": 3
+      },
+      {
+        "mux_ic_index": 1,
+        "pin": "PC5",
+        "pal_line_hex": "0x40020805",
+        "adc_channel": 15,
+        "dma_slot": 4
+      },
+      {
+        "mux_ic_index": 2,
+        "pin": "PA0",
+        "pal_line_hex": "0x40020000",
+        "adc_channel": 0,
+        "dma_slot": 5
+      },
+      {
+        "mux_ic_index": 3,
+        "pin": "PA1",
+        "pal_line_hex": "0x40020001",
+        "adc_channel": 1,
+        "dma_slot": 6
+      },
+      {
+        "mux_ic_index": 4,
+        "pin": "PA2",
+        "pal_line_hex": "0x40020002",
+        "adc_channel": 2,
+        "dma_slot": 7
+      },
+      {
+        "mux_ic_index": 5,
+        "pin": "PA3",
+        "pal_line_hex": "0x40020003",
+        "adc_channel": 3,
+        "dma_slot": 8
+      },
+      {
+        "mux_ic_index": 6,
+        "pin": "PA5",
+        "pal_line_hex": "0x40020005",
+        "adc_channel": 5,
+        "dma_slot": 9
+      },
+      {
+        "mux_ic_index": 7,
+        "pin": "PA6",
+        "pal_line_hex": "0x40020006",
+        "adc_channel": 6,
+        "dma_slot": 10
+      },
+      {
+        "mux_ic_index": 8,
+        "pin": "PA7",
+        "pal_line_hex": "0x40020007",
+        "adc_channel": 7,
+        "dma_slot": 11
+      }
+    ],
+    "keys": [
+      {
+        "row": 0,
+        "col": 0,
+        "label": "Esc",
+        "mux_ic_index": 0,
+        "adc_pin": "PB1",
+        "adc_channel": 9,
+        "dma_slot": 3,
+        "mux_state": 1,
+        "pb3_s0": 1,
+        "pb4_s1": 0,
+        "pb5_s2": 0,
+        "mux_sel_bits": "001",
+        "filter_struct_ram": "0x20004190"
+      },
+      {
+        "row": 0,
+        "col": 1,
+        "label": "1",
+        "mux_ic_index": 1,
+        "adc_pin": "PC5",
+        "adc_channel": 15,
+        "dma_slot": 4,
+        "mux_state": 2,
+        "pb3_s0": 0,
+        "pb4_s1": 1,
+        "pb5_s2": 0,
+        "mux_sel_bits": "010",
+        "filter_struct_ram": "0x20004528"
+      },
+      {
+        "row": 0,
+        "col": 2,
+        "label": "2",
+        "mux_ic_index": 1,
+        "adc_pin": "PC5",
+        "adc_channel": 15,
+        "dma_slot": 4,
+        "mux_state": 6,
+        "pb3_s0": 0,
+        "pb4_s1": 1,
+        "pb5_s2": 1,
+        "mux_sel_bits": "110",
+        "filter_struct_ram": "0x20005218"
+      },
+      {
+        "row": 0,
+        "col": 3,
+        "label": "3",
+        "mux_ic_index": 2,
+        "adc_pin": "PA0",
+        "adc_channel": 0,
+        "dma_slot": 5,
+        "mux_state": 2,
+        "pb3_s0": 0,
+        "pb4_s1": 1,
+        "pb5_s2": 0,
+        "mux_sel_bits": "010",
+        "filter_struct_ram": "0x20004584"
+      },
+      {
+        "row": 0,
+        "col": 4,
+        "label": "4",
+        "mux_ic_index": 2,
+        "adc_pin": "PA0",
+        "adc_channel": 0,
+        "dma_slot": 5,
+        "mux_state": 6,
+        "pb3_s0": 0,
+        "pb4_s1": 1,
+        "pb5_s2": 1,
+        "mux_sel_bits": "110",
+        "filter_struct_ram": "0x20005274"
+      },
+      {
+        "row": 0,
+        "col": 5,
+        "label": "5",
+        "mux_ic_index": 3,
+        "adc_pin": "PA1",
+        "adc_channel": 1,
+        "dma_slot": 6,
+        "mux_state": 2,
+        "pb3_s0": 0,
+        "pb4_s1": 1,
+        "pb5_s2": 0,
+        "mux_sel_bits": "010",
+        "filter_struct_ram": "0x200045E0"
+      },
+      {
+        "row": 0,
+        "col": 6,
+        "label": "6",
+        "mux_ic_index": 3,
+        "adc_pin": "PA1",
+        "adc_channel": 1,
+        "dma_slot": 6,
+        "mux_state": 6,
+        "pb3_s0": 0,
+        "pb4_s1": 1,
+        "pb5_s2": 1,
+        "mux_sel_bits": "110",
+        "filter_struct_ram": "0x200052D0"
+      },
+      {
+        "row": 0,
+        "col": 7,
+        "label": "7",
+        "mux_ic_index": 4,
+        "adc_pin": "PA2",
+        "adc_channel": 2,
+        "dma_slot": 7,
+        "mux_state": 1,
+        "pb3_s0": 1,
+        "pb4_s1": 0,
+        "pb5_s2": 0,
+        "mux_sel_bits": "001",
+        "filter_struct_ram": "0x20004300"
+      },
+      {
+        "row": 0,
+        "col": 8,
+        "label": "8",
+        "mux_ic_index": 5,
+        "adc_pin": "PA3",
+        "adc_channel": 3,
+        "dma_slot": 8,
+        "mux_state": 2,
+        "pb3_s0": 0,
+        "pb4_s1": 1,
+        "pb5_s2": 0,
+        "mux_sel_bits": "010",
+        "filter_struct_ram": "0x20004698"
+      },
+      {
+        "row": 0,
+        "col": 9,
+        "label": "9",
+        "mux_ic_index": 5,
+        "adc_pin": "PA3",
+        "adc_channel": 3,
+        "dma_slot": 8,
+        "mux_state": 6,
+        "pb3_s0": 0,
+        "pb4_s1": 1,
+        "pb5_s2": 1,
+        "mux_sel_bits": "110",
+        "filter_struct_ram": "0x20005388"
+      },
+      {
+        "row": 0,
+        "col": 10,
+        "label": "0",
+        "mux_ic_index": 6,
+        "adc_pin": "PA5",
+        "adc_channel": 5,
+        "dma_slot": 9,
+        "mux_state": 2,
+        "pb3_s0": 0,
+        "pb4_s1": 1,
+        "pb5_s2": 0,
+        "mux_sel_bits": "010",
+        "filter_struct_ram": "0x200046F4"
+      },
+      {
+        "row": 0,
+        "col": 11,
+        "label": "-",
+        "mux_ic_index": 6,
+        "adc_pin": "PA5",
+        "adc_channel": 5,
+        "dma_slot": 9,
+        "mux_state": 6,
+        "pb3_s0": 0,
+        "pb4_s1": 1,
+        "pb5_s2": 1,
+        "mux_sel_bits": "110",
+        "filter_struct_ram": "0x200053E4"
+      },
+      {
+        "row": 0,
+        "col": 12,
+        "label": "=",
+        "mux_ic_index": 7,
+        "adc_pin": "PA6",
+        "adc_channel": 6,
+        "dma_slot": 10,
+        "mux_state": 6,
+        "pb3_s0": 0,
+        "pb4_s1": 1,
+        "pb5_s2": 1,
+        "mux_sel_bits": "110",
+        "filter_struct_ram": "0x20005440"
+      },
+      {
+        "row": 0,
+        "col": 13,
+        "label": "Backspace",
+        "mux_ic_index": 8,
+        "adc_pin": "PA7",
+        "adc_channel": 7,
+        "dma_slot": 11,
+        "mux_state": 7,
+        "pb3_s0": 1,
+        "pb4_s1": 1,
+        "pb5_s2": 1,
+        "mux_sel_bits": "111",
+        "filter_struct_ram": "0x200057D8"
+      },
+      {
+        "row": 1,
+        "col": 0,
+        "label": "Tab",
+        "mux_ic_index": 0,
+        "adc_pin": "PB1",
+        "adc_channel": 9,
+        "dma_slot": 3,
+        "mux_state": 2,
+        "pb3_s0": 0,
+        "pb4_s1": 1,
+        "pb5_s2": 0,
+        "mux_sel_bits": "010",
+        "filter_struct_ram": "0x200044CC"
+      },
+      {
+        "row": 1,
+        "col": 1,
+        "label": "Q",
+        "mux_ic_index": 1,
+        "adc_pin": "PC5",
+        "adc_channel": 15,
+        "dma_slot": 4,
+        "mux_state": 1,
+        "pb3_s0": 1,
+        "pb4_s1": 0,
+        "pb5_s2": 0,
+        "mux_sel_bits": "001",
+        "filter_struct_ram": "0x200041EC"
+      },
+      {
+        "row": 1,
+        "col": 2,
+        "label": "W",
+        "mux_ic_index": 1,
+        "adc_pin": "PC5",
+        "adc_channel": 15,
+        "dma_slot": 4,
+        "mux_state": 4,
+        "pb3_s0": 0,
+        "pb4_s1": 0,
+        "pb5_s2": 1,
+        "mux_sel_bits": "100",
+        "filter_struct_ram": "0x20004BA0"
+      },
+      {
+        "row": 1,
+        "col": 3,
+        "label": "E",
+        "mux_ic_index": 2,
+        "adc_pin": "PA0",
+        "adc_channel": 0,
+        "dma_slot": 5,
+        "mux_state": 1,
+        "pb3_s0": 1,
+        "pb4_s1": 0,
+        "pb5_s2": 0,
+        "mux_sel_bits": "001",
+        "filter_struct_ram": "0x20004248"
+      },
+      {
+        "row": 1,
+        "col": 4,
+        "label": "R",
+        "mux_ic_index": 2,
+        "adc_pin": "PA0",
+        "adc_channel": 0,
+        "dma_slot": 5,
+        "mux_state": 4,
+        "pb3_s0": 0,
+        "pb4_s1": 0,
+        "pb5_s2": 1,
+        "mux_sel_bits": "100",
+        "filter_struct_ram": "0x20004BFC"
+      },
+      {
+        "row": 1,
+        "col": 5,
+        "label": "T",
+        "mux_ic_index": 3,
+        "adc_pin": "PA1",
+        "adc_channel": 1,
+        "dma_slot": 6,
+        "mux_state": 1,
+        "pb3_s0": 1,
+        "pb4_s1": 0,
+        "pb5_s2": 0,
+        "mux_sel_bits": "001",
+        "filter_struct_ram": "0x200042A4"
+      },
+      {
+        "row": 1,
+        "col": 6,
+        "label": "Y",
+        "mux_ic_index": 3,
+        "adc_pin": "PA1",
+        "adc_channel": 1,
+        "dma_slot": 6,
+        "mux_state": 4,
+        "pb3_s0": 0,
+        "pb4_s1": 0,
+        "pb5_s2": 1,
+        "mux_sel_bits": "100",
+        "filter_struct_ram": "0x20004C58"
+      },
+      {
+        "row": 1,
+        "col": 7,
+        "label": "U",
+        "mux_ic_index": 4,
+        "adc_pin": "PA2",
+        "adc_channel": 2,
+        "dma_slot": 7,
+        "mux_state": 2,
+        "pb3_s0": 0,
+        "pb4_s1": 1,
+        "pb5_s2": 0,
+        "mux_sel_bits": "010",
+        "filter_struct_ram": "0x2000463C"
+      },
+      {
+        "row": 1,
+        "col": 8,
+        "label": "I",
+        "mux_ic_index": 5,
+        "adc_pin": "PA3",
+        "adc_channel": 3,
+        "dma_slot": 8,
+        "mux_state": 1,
+        "pb3_s0": 1,
+        "pb4_s1": 0,
+        "pb5_s2": 0,
+        "mux_sel_bits": "001",
+        "filter_struct_ram": "0x2000435C"
+      },
+      {
+        "row": 1,
+        "col": 9,
+        "label": "O",
+        "mux_ic_index": 5,
+        "adc_pin": "PA3",
+        "adc_channel": 3,
+        "dma_slot": 8,
+        "mux_state": 4,
+        "pb3_s0": 0,
+        "pb4_s1": 0,
+        "pb5_s2": 1,
+        "mux_sel_bits": "100",
+        "filter_struct_ram": "0x20004D10"
+      },
+      {
+        "row": 1,
+        "col": 10,
+        "label": "P",
+        "mux_ic_index": 6,
+        "adc_pin": "PA5",
+        "adc_channel": 5,
+        "dma_slot": 9,
+        "mux_state": 1,
+        "pb3_s0": 1,
+        "pb4_s1": 0,
+        "pb5_s2": 0,
+        "mux_sel_bits": "001",
+        "filter_struct_ram": "0x200043B8"
+      },
+      {
+        "row": 1,
+        "col": 11,
+        "label": "[",
+        "mux_ic_index": 6,
+        "adc_pin": "PA5",
+        "adc_channel": 5,
+        "dma_slot": 9,
+        "mux_state": 4,
+        "pb3_s0": 0,
+        "pb4_s1": 0,
+        "pb5_s2": 1,
+        "mux_sel_bits": "100",
+        "filter_struct_ram": "0x20004D6C"
+      },
+      {
+        "row": 1,
+        "col": 12,
+        "label": "]",
+        "mux_ic_index": 7,
+        "adc_pin": "PA6",
+        "adc_channel": 6,
+        "dma_slot": 10,
+        "mux_state": 4,
+        "pb3_s0": 0,
+        "pb4_s1": 0,
+        "pb5_s2": 1,
+        "mux_sel_bits": "100",
+        "filter_struct_ram": "0x20004DC8"
+      },
+      {
+        "row": 1,
+        "col": 13,
+        "label": "\\",
+        "mux_ic_index": 8,
+        "adc_pin": "PA7",
+        "adc_channel": 7,
+        "dma_slot": 11,
+        "mux_state": 6,
+        "pb3_s0": 0,
+        "pb4_s1": 1,
+        "pb5_s2": 1,
+        "mux_sel_bits": "110",
+        "filter_struct_ram": "0x2000549C"
+      },
+      {
+        "row": 2,
+        "col": 0,
+        "label": "Caps Lock",
+        "mux_ic_index": 0,
+        "adc_pin": "PB1",
+        "adc_channel": 9,
+        "dma_slot": 3,
+        "mux_state": 3,
+        "pb3_s0": 1,
+        "pb4_s1": 1,
+        "pb5_s2": 0,
+        "mux_sel_bits": "011",
+        "filter_struct_ram": "0x20004808"
+      },
+      {
+        "row": 2,
+        "col": 1,
+        "label": "A",
+        "mux_ic_index": 1,
+        "adc_pin": "PC5",
+        "adc_channel": 15,
+        "dma_slot": 4,
+        "mux_state": 0,
+        "pb3_s0": 0,
+        "pb4_s1": 0,
+        "pb5_s2": 0,
+        "mux_sel_bits": "000",
+        "filter_struct_ram": "0x20003EB0"
+      },
+      {
+        "row": 2,
+        "col": 2,
+        "label": "S",
+        "mux_ic_index": 1,
+        "adc_pin": "PC5",
+        "adc_channel": 15,
+        "dma_slot": 4,
+        "mux_state": 5,
+        "pb3_s0": 1,
+        "pb4_s1": 0,
+        "pb5_s2": 1,
+        "mux_sel_bits": "101",
+        "filter_struct_ram": "0x20004EDC"
+      },
+      {
+        "row": 2,
+        "col": 3,
+        "label": "D",
+        "mux_ic_index": 2,
+        "adc_pin": "PA0",
+        "adc_channel": 0,
+        "dma_slot": 5,
+        "mux_state": 0,
+        "pb3_s0": 0,
+        "pb4_s1": 0,
+        "pb5_s2": 0,
+        "mux_sel_bits": "000",
+        "filter_struct_ram": "0x20003F0C"
+      },
+      {
+        "row": 2,
+        "col": 4,
+        "label": "F",
+        "mux_ic_index": 2,
+        "adc_pin": "PA0",
+        "adc_channel": 0,
+        "dma_slot": 5,
+        "mux_state": 5,
+        "pb3_s0": 1,
+        "pb4_s1": 0,
+        "pb5_s2": 1,
+        "mux_sel_bits": "101",
+        "filter_struct_ram": "0x20004F38"
+      },
+      {
+        "row": 2,
+        "col": 5,
+        "label": "G",
+        "mux_ic_index": 3,
+        "adc_pin": "PA1",
+        "adc_channel": 1,
+        "dma_slot": 6,
+        "mux_state": 0,
+        "pb3_s0": 0,
+        "pb4_s1": 0,
+        "pb5_s2": 0,
+        "mux_sel_bits": "000",
+        "filter_struct_ram": "0x20003F68"
+      },
+      {
+        "row": 2,
+        "col": 6,
+        "label": "H",
+        "mux_ic_index": 3,
+        "adc_pin": "PA1",
+        "adc_channel": 1,
+        "dma_slot": 6,
+        "mux_state": 5,
+        "pb3_s0": 1,
+        "pb4_s1": 0,
+        "pb5_s2": 1,
+        "mux_sel_bits": "101",
+        "filter_struct_ram": "0x20004F94"
+      },
+      {
+        "row": 2,
+        "col": 7,
+        "label": "J",
+        "mux_ic_index": 4,
+        "adc_pin": "PA2",
+        "adc_channel": 2,
+        "dma_slot": 7,
+        "mux_state": 7,
+        "pb3_s0": 1,
+        "pb4_s1": 1,
+        "pb5_s2": 1,
+        "mux_sel_bits": "111",
+        "filter_struct_ram": "0x20005668"
+      },
+      {
+        "row": 2,
+        "col": 8,
+        "label": "K",
+        "mux_ic_index": 5,
+        "adc_pin": "PA3",
+        "adc_channel": 3,
+        "dma_slot": 8,
+        "mux_state": 0,
+        "pb3_s0": 0,
+        "pb4_s1": 0,
+        "pb5_s2": 0,
+        "mux_sel_bits": "000",
+        "filter_struct_ram": "0x20004020"
+      },
+      {
+        "row": 2,
+        "col": 9,
+        "label": "L",
+        "mux_ic_index": 5,
+        "adc_pin": "PA3",
+        "adc_channel": 3,
+        "dma_slot": 8,
+        "mux_state": 5,
+        "pb3_s0": 1,
+        "pb4_s1": 0,
+        "pb5_s2": 1,
+        "mux_sel_bits": "101",
+        "filter_struct_ram": "0x2000504C"
+      },
+      {
+        "row": 2,
+        "col": 10,
+        "label": ";",
+        "mux_ic_index": 6,
+        "adc_pin": "PA5",
+        "adc_channel": 5,
+        "dma_slot": 9,
+        "mux_state": 0,
+        "pb3_s0": 0,
+        "pb4_s1": 0,
+        "pb5_s2": 0,
+        "mux_sel_bits": "000",
+        "filter_struct_ram": "0x2000407C"
+      },
+      {
+        "row": 2,
+        "col": 11,
+        "label": "'",
+        "mux_ic_index": 6,
+        "adc_pin": "PA5",
+        "adc_channel": 5,
+        "dma_slot": 9,
+        "mux_state": 7,
+        "pb3_s0": 1,
+        "pb4_s1": 1,
+        "pb5_s2": 1,
+        "mux_sel_bits": "111",
+        "filter_struct_ram": "0x20005720"
+      },
+      {
+        "row": 2,
+        "col": 13,
+        "label": "Enter",
+        "mux_ic_index": 8,
+        "adc_pin": "PA7",
+        "adc_channel": 7,
+        "dma_slot": 11,
+        "mux_state": 5,
+        "pb3_s0": 1,
+        "pb4_s1": 0,
+        "pb5_s2": 1,
+        "mux_sel_bits": "101",
+        "filter_struct_ram": "0x20005160"
+      },
+      {
+        "row": 3,
+        "col": 1,
+        "label": "Left Shift",
+        "mux_ic_index": 0,
+        "adc_pin": "PB1",
+        "adc_channel": 9,
+        "dma_slot": 3,
+        "mux_state": 4,
+        "pb3_s0": 0,
+        "pb4_s1": 0,
+        "pb5_s2": 1,
+        "mux_sel_bits": "100",
+        "filter_struct_ram": "0x20004B44"
+      },
+      {
+        "row": 3,
+        "col": 3,
+        "label": "Z",
+        "mux_ic_index": 1,
+        "adc_pin": "PC5",
+        "adc_channel": 15,
+        "dma_slot": 4,
+        "mux_state": 7,
+        "pb3_s0": 1,
+        "pb4_s1": 1,
+        "pb5_s2": 1,
+        "mux_sel_bits": "111",
+        "filter_struct_ram": "0x20005554"
+      },
+      {
+        "row": 3,
+        "col": 4,
+        "label": "X",
+        "mux_ic_index": 2,
+        "adc_pin": "PA0",
+        "adc_channel": 0,
+        "dma_slot": 5,
+        "mux_state": 3,
+        "pb3_s0": 1,
+        "pb4_s1": 1,
+        "pb5_s2": 0,
+        "mux_sel_bits": "011",
+        "filter_struct_ram": "0x200048C0"
+      },
+      {
+        "row": 3,
+        "col": 5,
+        "label": "C",
+        "mux_ic_index": 2,
+        "adc_pin": "PA0",
+        "adc_channel": 0,
+        "dma_slot": 5,
+        "mux_state": 7,
+        "pb3_s0": 1,
+        "pb4_s1": 1,
+        "pb5_s2": 1,
+        "mux_sel_bits": "111",
+        "filter_struct_ram": "0x200055B0"
+      },
+      {
+        "row": 3,
+        "col": 6,
+        "label": "V",
+        "mux_ic_index": 3,
+        "adc_pin": "PA1",
+        "adc_channel": 1,
+        "dma_slot": 6,
+        "mux_state": 3,
+        "pb3_s0": 1,
+        "pb4_s1": 1,
+        "pb5_s2": 0,
+        "mux_sel_bits": "011",
+        "filter_struct_ram": "0x2000491C"
+      },
+      {
+        "row": 3,
+        "col": 7,
+        "label": "B",
+        "mux_ic_index": 3,
+        "adc_pin": "PA1",
+        "adc_channel": 1,
+        "dma_slot": 6,
+        "mux_state": 7,
+        "pb3_s0": 1,
+        "pb4_s1": 1,
+        "pb5_s2": 1,
+        "mux_sel_bits": "111",
+        "filter_struct_ram": "0x2000560C"
+      },
+      {
+        "row": 3,
+        "col": 8,
+        "label": "N",
+        "mux_ic_index": 4,
+        "adc_pin": "PA2",
+        "adc_channel": 2,
+        "dma_slot": 7,
+        "mux_state": 5,
+        "pb3_s0": 1,
+        "pb4_s1": 0,
+        "pb5_s2": 1,
+        "mux_sel_bits": "101",
+        "filter_struct_ram": "0x20004FF0"
+      },
+      {
+        "row": 3,
+        "col": 9,
+        "label": "M",
+        "mux_ic_index": 5,
+        "adc_pin": "PA3",
+        "adc_channel": 3,
+        "dma_slot": 8,
+        "mux_state": 3,
+        "pb3_s0": 1,
+        "pb4_s1": 1,
+        "pb5_s2": 0,
+        "mux_sel_bits": "011",
+        "filter_struct_ram": "0x200049D4"
+      },
+      {
+        "row": 3,
+        "col": 10,
+        "label": ",",
+        "mux_ic_index": 5,
+        "adc_pin": "PA3",
+        "adc_channel": 3,
+        "dma_slot": 8,
+        "mux_state": 7,
+        "pb3_s0": 1,
+        "pb4_s1": 1,
+        "pb5_s2": 1,
+        "mux_sel_bits": "111",
+        "filter_struct_ram": "0x200056C4"
+      },
+      {
+        "row": 3,
+        "col": 11,
+        "label": ".",
+        "mux_ic_index": 6,
+        "adc_pin": "PA5",
+        "adc_channel": 5,
+        "dma_slot": 9,
+        "mux_state": 3,
+        "pb3_s0": 1,
+        "pb4_s1": 1,
+        "pb5_s2": 0,
+        "mux_sel_bits": "011",
+        "filter_struct_ram": "0x20004A30"
+      },
+      {
+        "row": 3,
+        "col": 12,
+        "label": "/",
+        "mux_ic_index": 7,
+        "adc_pin": "PA6",
+        "adc_channel": 6,
+        "dma_slot": 10,
+        "mux_state": 0,
+        "pb3_s0": 0,
+        "pb4_s1": 0,
+        "pb5_s2": 0,
+        "mux_sel_bits": "000",
+        "filter_struct_ram": "0x200040D8"
+      },
+      {
+        "row": 3,
+        "col": 13,
+        "label": "Right Shift",
+        "mux_ic_index": 8,
+        "adc_pin": "PA7",
+        "adc_channel": 7,
+        "dma_slot": 11,
+        "mux_state": 3,
+        "pb3_s0": 1,
+        "pb4_s1": 1,
+        "pb5_s2": 0,
+        "mux_sel_bits": "011",
+        "filter_struct_ram": "0x20004AE8"
+      },
+      {
+        "row": 4,
+        "col": 0,
+        "label": "Left Ctrl",
+        "mux_ic_index": 0,
+        "adc_pin": "PB1",
+        "adc_channel": 9,
+        "dma_slot": 3,
+        "mux_state": 6,
+        "pb3_s0": 0,
+        "pb4_s1": 1,
+        "pb5_s2": 1,
+        "mux_sel_bits": "110",
+        "filter_struct_ram": "0x200051BC"
+      },
+      {
+        "row": 4,
+        "col": 1,
+        "label": "Left Win",
+        "mux_ic_index": 0,
+        "adc_pin": "PB1",
+        "adc_channel": 9,
+        "dma_slot": 3,
+        "mux_state": 7,
+        "pb3_s0": 1,
+        "pb4_s1": 1,
+        "pb5_s2": 1,
+        "mux_sel_bits": "111",
+        "filter_struct_ram": "0x200054F8"
+      },
+      {
+        "row": 4,
+        "col": 2,
+        "label": "Left Alt",
+        "mux_ic_index": 1,
+        "adc_pin": "PC5",
+        "adc_channel": 15,
+        "dma_slot": 4,
+        "mux_state": 3,
+        "pb3_s0": 1,
+        "pb4_s1": 1,
+        "pb5_s2": 0,
+        "mux_sel_bits": "011",
+        "filter_struct_ram": "0x20004864"
+      },
+      {
+        "row": 4,
+        "col": 6,
+        "label": "Space",
+        "mux_ic_index": 4,
+        "adc_pin": "PA2",
+        "adc_channel": 2,
+        "dma_slot": 7,
+        "mux_state": 3,
+        "pb3_s0": 1,
+        "pb4_s1": 1,
+        "pb5_s2": 0,
+        "mux_sel_bits": "011",
+        "filter_struct_ram": "0x20004978"
+      },
+      {
+        "row": 4,
+        "col": 9,
+        "label": "Right Alt",
+        "mux_ic_index": 6,
+        "adc_pin": "PA5",
+        "adc_channel": 5,
+        "dma_slot": 9,
+        "mux_state": 5,
+        "pb3_s0": 1,
+        "pb4_s1": 0,
+        "pb5_s2": 1,
+        "mux_sel_bits": "101",
+        "filter_struct_ram": "0x200050A8"
+      },
+      {
+        "row": 4,
+        "col": 10,
+        "label": "Menu",
+        "mux_ic_index": 7,
+        "adc_pin": "PA6",
+        "adc_channel": 6,
+        "dma_slot": 10,
+        "mux_state": 3,
+        "pb3_s0": 1,
+        "pb4_s1": 1,
+        "pb5_s2": 0,
+        "mux_sel_bits": "011",
+        "filter_struct_ram": "0x20004A8C"
+      },
+      {
+        "row": 4,
+        "col": 11,
+        "label": "Right Ctrl",
+        "mux_ic_index": 8,
+        "adc_pin": "PA7",
+        "adc_channel": 7,
+        "dma_slot": 11,
+        "mux_state": 0,
+        "pb3_s0": 0,
+        "pb4_s1": 0,
+        "pb5_s2": 0,
+        "mux_sel_bits": "000",
+        "filter_struct_ram": "0x20004134"
+      },
+      {
+        "row": 4,
+        "col": 12,
+        "label": "Fn",
+        "mux_ic_index": 8,
+        "adc_pin": "PA7",
+        "adc_channel": 7,
+        "dma_slot": 11,
+        "mux_state": 1,
+        "pb3_s0": 1,
+        "pb4_s1": 0,
+        "pb5_s2": 0,
+        "mux_sel_bits": "001",
+        "filter_struct_ram": "0x20004470"
+      }
+    ],
+    "empty_matrix_positions": [
+      {
+        "row": 2,
+        "col": 12,
+        "note": "Borrow slot (web app spare storage)"
+      },
+      {
+        "row": 3,
+        "col": 0,
+        "note": "Borrow slot (web app spare storage)"
+      },
+      {
+        "row": 3,
+        "col": 2,
+        "note": "Borrow slot (web app spare storage)"
+      },
+      {
+        "row": 4,
+        "col": 3,
+        "note": "Unpopulated matrix slot"
+      },
+      {
+        "row": 4,
+        "col": 4,
+        "note": "Unpopulated matrix slot"
+      },
+      {
+        "row": 4,
+        "col": 5,
+        "note": "Unpopulated matrix slot"
+      },
+      {
+        "row": 4,
+        "col": 7,
+        "note": "Unpopulated matrix slot"
+      },
+      {
+        "row": 4,
+        "col": 8,
+        "note": "Unpopulated matrix slot"
+      },
+      {
+        "row": 4,
+        "col": 13,
+        "note": "Unpopulated matrix slot"
+      }
+    ],
+    "unused_mux_slots": [
+      {
+        "mux_ic_index": 0,
+        "adc_pin": "PB1",
+        "adc_channel": 9,
+        "dma_slot": 3,
+        "mux_state": 0,
+        "pb3_s0": 0,
+        "pb4_s1": 0,
+        "pb5_s2": 0,
+        "raw_bytes_hex": "[FF, 00]",
+        "note": "Unused mux channel"
+      },
+      {
+        "mux_ic_index": 4,
+        "adc_pin": "PA2",
+        "adc_channel": 2,
+        "dma_slot": 7,
+        "mux_state": 0,
+        "pb3_s0": 0,
+        "pb4_s1": 0,
+        "pb5_s2": 0,
+        "raw_bytes_hex": "[FF, 00]",
+        "note": "Unused mux channel"
+      },
+      {
+        "mux_ic_index": 7,
+        "adc_pin": "PA6",
+        "adc_channel": 6,
+        "dma_slot": 10,
+        "mux_state": 1,
+        "pb3_s0": 1,
+        "pb4_s1": 0,
+        "pb5_s2": 0,
+        "raw_bytes_hex": "[FF, 00]",
+        "note": "Unused mux channel"
+      },
+      {
+        "mux_ic_index": 7,
+        "adc_pin": "PA6",
+        "adc_channel": 6,
+        "dma_slot": 10,
+        "mux_state": 2,
+        "pb3_s0": 0,
+        "pb4_s1": 1,
+        "pb5_s2": 0,
+        "raw_bytes_hex": "[FF, 00]",
+        "note": "Unused mux channel"
+      },
+      {
+        "mux_ic_index": 8,
+        "adc_pin": "PA7",
+        "adc_channel": 7,
+        "dma_slot": 11,
+        "mux_state": 2,
+        "pb3_s0": 0,
+        "pb4_s1": 1,
+        "pb5_s2": 0,
+        "raw_bytes_hex": "[FF, 00]",
+        "note": "Unused mux channel"
+      },
+      {
+        "mux_ic_index": 4,
+        "adc_pin": "PA2",
+        "adc_channel": 2,
+        "dma_slot": 7,
+        "mux_state": 4,
+        "pb3_s0": 0,
+        "pb4_s1": 0,
+        "pb5_s2": 1,
+        "raw_bytes_hex": "[FF, 00]",
+        "note": "Unused mux channel"
+      },
+      {
+        "mux_ic_index": 8,
+        "adc_pin": "PA7",
+        "adc_channel": 7,
+        "dma_slot": 11,
+        "mux_state": 4,
+        "pb3_s0": 0,
+        "pb4_s1": 0,
+        "pb5_s2": 1,
+        "raw_bytes_hex": "[FF, 00]",
+        "note": "Unused mux channel"
+      },
+      {
+        "mux_ic_index": 0,
+        "adc_pin": "PB1",
+        "adc_channel": 9,
+        "dma_slot": 3,
+        "mux_state": 5,
+        "pb3_s0": 1,
+        "pb4_s1": 0,
+        "pb5_s2": 1,
+        "raw_bytes_hex": "[FF, 02]",
+        "note": "Non-zero col placeholder 0x02 (likely ISO/split alternate footprint)"
+      },
+      {
+        "mux_ic_index": 7,
+        "adc_pin": "PA6",
+        "adc_channel": 6,
+        "dma_slot": 10,
+        "mux_state": 5,
+        "pb3_s0": 1,
+        "pb4_s1": 0,
+        "pb5_s2": 1,
+        "raw_bytes_hex": "[FF, 0C]",
+        "note": "Non-zero col placeholder 0x0C (likely ISO/split alternate footprint)"
+      },
+      {
+        "mux_ic_index": 4,
+        "adc_pin": "PA2",
+        "adc_channel": 2,
+        "dma_slot": 7,
+        "mux_state": 6,
+        "pb3_s0": 0,
+        "pb4_s1": 1,
+        "pb5_s2": 1,
+        "raw_bytes_hex": "[FF, 00]",
+        "note": "Unused mux channel"
+      },
+      {
+        "mux_ic_index": 7,
+        "adc_pin": "PA6",
+        "adc_channel": 6,
+        "dma_slot": 10,
+        "mux_state": 7,
+        "pb3_s0": 1,
+        "pb4_s1": 1,
+        "pb5_s2": 1,
+        "raw_bytes_hex": "[FF, 00]",
+        "note": "Unused mux channel"
+      }
+    ]
+  },
+  "adc_filter_and_headroom": {
+    "struct_layout": {
+      "ram_base": "0x20003E54",
+      "count": 72,
+      "dimensions": "8 mux states x 9 ADC lines (stride 828 B per mux, 92 B per sensor)",
+      "struct_size_bytes": 92,
+      "total_ram_bytes": 6624,
+      "fields": [
+        {
+          "offset": "0x00",
+          "size": 64,
+          "type": "uint16_t[32]",
+          "name": "buf",
+          "desc": "Circular buffer storage (active capacity = 9 -> holds 8 samples)"
+        },
+        {
+          "offset": "0x40",
+          "size": 1,
+          "type": "uint8_t",
+          "name": "capacity",
+          "desc": "Initialized to 9 at 0x0801286E"
+        },
+        {
+          "offset": "0x41",
+          "size": 1,
+          "type": "uint8_t",
+          "name": "head",
+          "desc": "Write index (0..8)"
+        },
+        {
+          "offset": "0x42",
+          "size": 1,
+          "type": "uint8_t",
+          "name": "tail",
+          "desc": "Oldest-element index (0..8)"
+        },
+        {
+          "offset": "0x44",
+          "size": 4,
+          "type": "float",
+          "name": "kf_x",
+          "desc": "Adaptive 1D Kalman state estimate (quantized to uint16 each push)"
+        },
+        {
+          "offset": "0x48",
+          "size": 4,
+          "type": "float",
+          "name": "kf_P",
+          "desc": "Kalman error covariance P (init 1.0f)"
+        },
+        {
+          "offset": "0x4C",
+          "size": 4,
+          "type": "float",
+          "name": "kf_Q",
+          "desc": "Process noise Q (0.1f slow / 0.2f fast)"
+        },
+        {
+          "offset": "0x50",
+          "size": 4,
+          "type": "float",
+          "name": "kf_R",
+          "desc": "Measurement noise R (0.05f slow / 0.02f fast)"
+        },
+        {
+          "offset": "0x54",
+          "size": 4,
+          "type": "float",
+          "name": "kf_K",
+          "desc": "Kalman gain K = (P + Q) / (P + Q + R)"
+        },
+        {
+          "offset": "0x58",
+          "size": 1,
+          "type": "uint8_t",
+          "name": "locked",
+          "desc": "Non-blocking lock; ISR drops sample if reader holds lock"
+        }
+      ]
+    },
+    "stage1_adaptive_kalman": {
+      "func_addr": "0x08012558",
+      "called_from": "0x08012654 (adc_dma_callback @ 4,003.27 Hz per key)",
+      "raw_valid_range": [
+        500,
+        3800
+      ],
+      "out_of_range_behavior": "raw < 500 -> reset filter & push 0; raw > 3800 -> reset filter & push 3800",
+      "adaptive_threshold_adc_counts": 60,
+      "slow_mode": {
+        "condition": "uint16(|raw - kf_x|) <= 60",
+        "Q": 0.1,
+        "Q_hex": "0x3DCCCCCD",
+        "R": 0.05,
+        "R_hex": "0x3D4CCCCD",
+        "steady_P": 0.0366,
+        "steady_K": 0.7321,
+        "group_delay_samples": 0.366,
+        "group_delay_us_at_4khz": 91.4
+      },
+      "fast_mode": {
+        "condition": "uint16(|raw - kf_x|) > 60",
+        "Q": 0.2,
+        "Q_hex": "0x3E4CCCCD",
+        "R": 0.02,
+        "R_hex": "0x3CA3D70A",
+        "steady_P": 0.01832,
+        "steady_K": 0.9161,
+        "group_delay_samples": 0.092,
+        "group_delay_us_at_4khz": 22.9
+      },
+      "quantization_note": "Result kf_x + K*(raw - kf_x) is truncated to uint16 via vcvt.u32.f32 before storing back to kf_x and buf[head]."
+    },
+    "stage2_trimmed_mean": {
+      "func_addr": "0x0801272C",
+      "called_from": "0x08012910 (hall_get_adc) <- 0x08013144 (matrix_scan)",
+      "window_length_samples": 8,
+      "trimmed_outliers": "drops 1 minimum + 1 maximum, averages remaining 6 samples (integer udiv by 6)",
+      "group_delay_samples": 3.5,
+      "group_delay_us_at_4khz": 874.3,
+      "full_step_settling_samples": 7,
+      "full_step_settling_us_at_4khz": 1748.6,
+      "firmware_bugs": [
+        {
+          "id": "BUG_DEAD_FAST_BYPASS",
+          "addr": "0x08012770..0x080127B0",
+          "severity": "HIGH (adds ~874 us unneeded latency to every rapid keypress!)",
+          "description": "At 0x08012774, filter_read checks `if (count == capacity)` (8 == 9) before entering the fast-motion bypass (`if |latest - oldest| > 65: return latest`). Because the ring buffer uses empty=(head==tail) with capacity=9, `count` peaks at `capacity - 1 = 8` and can NEVER equal 9. Thus the fast bypass is 100% dead code, and EVERY rapid keystroke incurs the full 8-sample trimmed-mean delay (~874 us)."
+        },
+        {
+          "id": "BUG_MODULO_COUNT_INSTEAD_OF_CAPACITY",
+          "addr": "0x0801274C, 0x08012788, 0x080127B6",
+          "severity": "MEDIUM (indexing glitch across slot 8)",
+          "description": "filter_read computes `(tail + i) % count` (`% 8`) instead of `% capacity` (`% 9`). Because `head` and `tail` wrap modulo 9 in filter_push, `buf[8]` is never read by filter_read (and when tail wraps, one slot is skipped/re-read)."
+        }
+      ]
+    },
+    "stage3_matrix_scan_deadband_and_drift": {
+      "adc_change_deadband_addr": "0x0801318A..0x080131C8",
+      "adc_change_deadband_normal_counts": 5,
+      "adc_change_deadband_dks_counts": 8,
+      "deadband_shallow_exception": "Bypassed whenever last_travel is in [0.01..0.49 mm] (1..49) so light touches aren't frozen.",
+      "rest_noise_floor_counts": 15,
+      "rest_noise_floor_note": "In adc_to_travel (0x08015F6C): if (adc + 15 > rest) adc = rest.",
+      "runtime_drift_tracker": {
+        "func_addr": "0x0801600C",
+        "period_ms": 200,
+        "rest_track_range": [
+          1801,
+          3799
+        ],
+        "rest_raise_hysteresis": 10,
+        "bottom_track_range": [
+          851,
+          2199
+        ],
+        "bottom_lower_hysteresis": 10,
+        "temperature_compensation": "None explicitly (no TEMP_SENSOR IN16 channel in OSQ); slow upward rest drift is passively tracked every 200 ms (+10 counts) in RAM only."
+      },
+      "post_brownout_reseed": {
+        "func_addr": "0x08015F24 (called from 0x08012F34)",
+        "band_counts": 30,
+        "behavior": "If |live - cal_rest| <= 30, keeps min(live, cal_rest); if > 30, replaces RAM rest with live."
+      }
+    },
+    "latency_summary_stock_4khz_us": {
+      "board_scan_period_us": 249.8,
+      "stage1_kalman_slow_us": 91.4,
+      "stage1_kalman_fast_us": 22.9,
+      "stage2_trimmed_mean_group_delay_us": 874.3,
+      "combined_filter_group_delay_fast_press_us": 897.2,
+      "combined_filter_group_delay_slow_press_us": 965.7,
+      "notes": "Because the >65-count fast bypass at 0x08012770 is dead code, stock firmware adds ~897-966 us of filter group delay (~1.75 ms full step settling) on top of 0..250 us scan quantization. Removing/fixing Stage 2 in Phase 7 cuts filter latency by >10x (to <90 us at 4 kHz or <45 us at 8 kHz)!"
+    },
+    "tachyon_8khz_headroom": {
+      "verdict": "FITS CLEANLY IN HARDWARE (with ADC_DIV_7 = 28.0 MHz and SPT = 13.5 or 7.5 cycles)",
+      "target_board_scan_hz": 8000,
+      "target_tmr2_trigger_hz": 64000,
+      "target_mux_period_us": 15.625,
+      "recommended_tmr2_settings": {
+        "at_196mhz_sclk": {
+          "psc": 0,
+          "arr": 3061,
+          "actual_trigger_hz": 64010.45,
+          "actual_board_hz": 8001.31,
+          "error_pct": 0.0163
+        },
+        "at_192mhz_sclk_exact": {
+          "pll_ns": 192,
+          "psc": 0,
+          "arr": 2999,
+          "actual_trigger_hz": 64000.0,
+          "actual_board_hz": 8000.0,
+          "error_pct": 0.0
+        }
+      },
+      "nmux1308pw_settling_analysis": {
+        "r_on_typ_ohm": 60,
+        "assumed_hall_rout_ohm": 500,
+        "adc_internal_rain_ohm": 1000,
+        "adc_c_sample_pf": 8.0,
+        "rc_tau_ns": 12.5,
+        "settling_12bit_9tau_ns": 112.5,
+        "mux_switch_transition_ns": 50.0,
+        "spt_13p5_at_28mhz_ns": 482.1,
+        "spt_7p5_at_28mhz_ns": 267.9,
+        "key_design_tip": "Switch PB3/PB4/PB5 with a single atomic GPIOB->SCR write at the VERY START of the ADC DMA Transfer-Complete ISR (right after copying the 9 uint16 samples) so the NMUX1308PW settles during the entire remaining window (4.48 us for 12ch or 7.27 us for 9ch at SPT=13.5) in parallel with CPU filtering."
+      },
+      "scenarios": [
+        {
+          "name": "Stock 4 kHz (CURRENT, OVERCLOCKED)",
+          "adcclk_mhz": 49.0,
+          "adcdiv": "ADC_DIV_4 (0x02)",
+          "in_adcclk_spec": false,
+          "num_channels": 12,
+          "spt_cycles": 55.5,
+          "sample_window_ns": 1132.7,
+          "total_adc_cycles": 816.0,
+          "adc_conversion_us": 16.653,
+          "mux_period_us": 31.2245,
+          "remaining_window_us": 14.571,
+          "estimated_isr_us": 4.3,
+          "fits_with_parallel_mux_switch": false,
+          "fits_with_serial_mux_switch": false
+        },
+        {
+          "name": "Spec-compliant 4 kHz (28 MHz, 12ch, 55.5 cyc)",
+          "adcclk_mhz": 28.0,
+          "adcdiv": "ADC_DIV_7 (0x05)",
+          "in_adcclk_spec": true,
+          "num_channels": 12,
+          "spt_cycles": 55.5,
+          "sample_window_ns": 1982.1,
+          "total_adc_cycles": 816.0,
+          "adc_conversion_us": 29.143,
+          "mux_period_us": 31.25,
+          "remaining_window_us": 2.107,
+          "estimated_isr_us": 4.3,
+          "fits_with_parallel_mux_switch": false,
+          "fits_with_serial_mux_switch": false
+        },
+        {
+          "name": "8 kHz Tachyon (28 MHz, 12ch, 28.5 cyc)",
+          "adcclk_mhz": 28.0,
+          "adcdiv": "ADC_DIV_7 (0x05)",
+          "in_adcclk_spec": true,
+          "num_channels": 12,
+          "spt_cycles": 28.5,
+          "sample_window_ns": 1017.9,
+          "total_adc_cycles": 492.0,
+          "adc_conversion_us": 17.571,
+          "mux_period_us": 15.625,
+          "remaining_window_us": -1.946,
+          "estimated_isr_us": 1.2,
+          "fits_with_parallel_mux_switch": false,
+          "fits_with_serial_mux_switch": false
+        },
+        {
+          "name": "8 kHz Tachyon (28 MHz, 12ch, 13.5 cyc) [RECOMMENDED 12ch]",
+          "adcclk_mhz": 28.0,
+          "adcdiv": "ADC_DIV_7 (0x05)",
+          "in_adcclk_spec": true,
+          "num_channels": 12,
+          "spt_cycles": 13.5,
+          "sample_window_ns": 482.1,
+          "total_adc_cycles": 312.0,
+          "adc_conversion_us": 11.143,
+          "mux_period_us": 15.625,
+          "remaining_window_us": 4.482,
+          "estimated_isr_us": 1.2,
+          "fits_with_parallel_mux_switch": true,
+          "fits_with_serial_mux_switch": true
+        },
+        {
+          "name": "8 kHz Tachyon (28 MHz, 12ch, 7.5 cyc)",
+          "adcclk_mhz": 28.0,
+          "adcdiv": "ADC_DIV_7 (0x05)",
+          "in_adcclk_spec": true,
+          "num_channels": 12,
+          "spt_cycles": 7.5,
+          "sample_window_ns": 267.9,
+          "total_adc_cycles": 240.0,
+          "adc_conversion_us": 8.571,
+          "mux_period_us": 15.625,
+          "remaining_window_us": 7.054,
+          "estimated_isr_us": 1.2,
+          "fits_with_parallel_mux_switch": true,
+          "fits_with_serial_mux_switch": true
+        },
+        {
+          "name": "8 kHz Tachyon (28 MHz, 9ch Hall + decimated rails, 28.5 cyc)",
+          "adcclk_mhz": 28.0,
+          "adcdiv": "ADC_DIV_7 (0x05)",
+          "in_adcclk_spec": true,
+          "num_channels": 9,
+          "spt_cycles": 28.5,
+          "sample_window_ns": 1017.9,
+          "total_adc_cycles": 369.0,
+          "adc_conversion_us": 13.179,
+          "mux_period_us": 15.625,
+          "remaining_window_us": 2.446,
+          "estimated_isr_us": 1.2,
+          "fits_with_parallel_mux_switch": true,
+          "fits_with_serial_mux_switch": false
+        },
+        {
+          "name": "8 kHz Tachyon (28 MHz, 9ch Hall + decimated rails, 13.5 cyc) [OPTIMAL]",
+          "adcclk_mhz": 28.0,
+          "adcdiv": "ADC_DIV_7 (0x05)",
+          "in_adcclk_spec": true,
+          "num_channels": 9,
+          "spt_cycles": 13.5,
+          "sample_window_ns": 482.1,
+          "total_adc_cycles": 234.0,
+          "adc_conversion_us": 8.357,
+          "mux_period_us": 15.625,
+          "remaining_window_us": 7.268,
+          "estimated_isr_us": 1.2,
+          "fits_with_parallel_mux_switch": true,
+          "fits_with_serial_mux_switch": true
+        },
+        {
+          "name": "8 kHz Tachyon (28 MHz, 9ch Hall + decimated rails, 7.5 cyc)",
+          "adcclk_mhz": 28.0,
+          "adcdiv": "ADC_DIV_7 (0x05)",
+          "in_adcclk_spec": true,
+          "num_channels": 9,
+          "spt_cycles": 7.5,
+          "sample_window_ns": 267.9,
+          "total_adc_cycles": 180.0,
+          "adc_conversion_us": 6.429,
+          "mux_period_us": 15.625,
+          "remaining_window_us": 9.196,
+          "estimated_isr_us": 1.2,
+          "fits_with_parallel_mux_switch": true,
+          "fits_with_serial_mux_switch": true
+        }
+      ]
+    }
+  },
+  "unified_61_keys": [
+    {
+      "row": 0,
+      "col": 0,
+      "label": "Esc",
+      "width_u": 1.0,
+      "led": {
+        "led_index": 0,
+        "sw": 7,
+        "reg_r": 119,
+        "reg_g": 118,
+        "reg_b": 117,
+        "cs_r": 12,
+        "cs_g": 11,
+        "cs_b": 10,
+        "x": 0,
+        "y": 0,
+        "flags": 4,
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 0,
+        "adc_pin": "PB1",
+        "adc_channel": 9,
+        "dma_slot": 3,
+        "mux_state": 1,
+        "pb3_s0": 1,
+        "pb4_s1": 0,
+        "pb5_s2": 0
+      }
+    },
+    {
+      "row": 0,
+      "col": 1,
+      "label": "1",
+      "width_u": 1.0,
+      "led": {
+        "led_index": 1,
+        "sw": 5,
+        "reg_r": 83,
+        "reg_g": 82,
+        "reg_b": 81,
+        "cs_r": 12,
+        "cs_g": 11,
+        "cs_b": 10,
+        "x": 17,
+        "y": 0,
+        "flags": 4,
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 1,
+        "adc_pin": "PC5",
+        "adc_channel": 15,
+        "dma_slot": 4,
+        "mux_state": 2,
+        "pb3_s0": 0,
+        "pb4_s1": 1,
+        "pb5_s2": 0
+      }
+    },
+    {
+      "row": 0,
+      "col": 2,
+      "label": "2",
+      "width_u": 1.0,
+      "led": {
+        "led_index": 2,
+        "sw": 3,
+        "reg_r": 47,
+        "reg_g": 46,
+        "reg_b": 45,
+        "cs_r": 12,
+        "cs_g": 11,
+        "cs_b": 10,
+        "x": 34,
+        "y": 0,
+        "flags": 4,
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 1,
+        "adc_pin": "PC5",
+        "adc_channel": 15,
+        "dma_slot": 4,
+        "mux_state": 6,
+        "pb3_s0": 0,
+        "pb4_s1": 1,
+        "pb5_s2": 1
+      }
+    },
+    {
+      "row": 0,
+      "col": 3,
+      "label": "3",
+      "width_u": 1.0,
+      "led": {
+        "led_index": 3,
+        "sw": 1,
+        "reg_r": 11,
+        "reg_g": 10,
+        "reg_b": 9,
+        "cs_r": 12,
+        "cs_g": 11,
+        "cs_b": 10,
+        "x": 52,
+        "y": 0,
+        "flags": 4,
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 2,
+        "adc_pin": "PA0",
+        "adc_channel": 0,
+        "dma_slot": 5,
+        "mux_state": 2,
+        "pb3_s0": 0,
+        "pb4_s1": 1,
+        "pb5_s2": 0
+      }
+    },
+    {
+      "row": 0,
+      "col": 4,
+      "label": "4",
+      "width_u": 1.0,
+      "led": {
+        "led_index": 4,
+        "sw": 2,
+        "reg_r": 29,
+        "reg_g": 28,
+        "reg_b": 27,
+        "cs_r": 12,
+        "cs_g": 11,
+        "cs_b": 10,
+        "x": 69,
+        "y": 0,
+        "flags": 4,
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 2,
+        "adc_pin": "PA0",
+        "adc_channel": 0,
+        "dma_slot": 5,
+        "mux_state": 6,
+        "pb3_s0": 0,
+        "pb4_s1": 1,
+        "pb5_s2": 1
+      }
+    },
+    {
+      "row": 0,
+      "col": 5,
+      "label": "5",
+      "width_u": 1.0,
+      "led": {
+        "led_index": 5,
+        "sw": 4,
+        "reg_r": 65,
+        "reg_g": 64,
+        "reg_b": 63,
+        "cs_r": 12,
+        "cs_g": 11,
+        "cs_b": 10,
+        "x": 86,
+        "y": 0,
+        "flags": 4,
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 3,
+        "adc_pin": "PA1",
+        "adc_channel": 1,
+        "dma_slot": 6,
+        "mux_state": 2,
+        "pb3_s0": 0,
+        "pb4_s1": 1,
+        "pb5_s2": 0
+      }
+    },
+    {
+      "row": 0,
+      "col": 6,
+      "label": "6",
+      "width_u": 1.0,
+      "led": {
+        "led_index": 6,
+        "sw": 6,
+        "reg_r": 101,
+        "reg_g": 100,
+        "reg_b": 99,
+        "cs_r": 12,
+        "cs_g": 11,
+        "cs_b": 10,
+        "x": 103,
+        "y": 0,
+        "flags": 4,
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 3,
+        "adc_pin": "PA1",
+        "adc_channel": 1,
+        "dma_slot": 6,
+        "mux_state": 6,
+        "pb3_s0": 0,
+        "pb4_s1": 1,
+        "pb5_s2": 1
+      }
+    },
+    {
+      "row": 0,
+      "col": 7,
+      "label": "7",
+      "width_u": 1.0,
+      "led": {
+        "led_index": 7,
+        "sw": 8,
+        "reg_r": 137,
+        "reg_g": 136,
+        "reg_b": 135,
+        "cs_r": 12,
+        "cs_g": 11,
+        "cs_b": 10,
+        "x": 121,
+        "y": 0,
+        "flags": 4,
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 4,
+        "adc_pin": "PA2",
+        "adc_channel": 2,
+        "dma_slot": 7,
+        "mux_state": 1,
+        "pb3_s0": 1,
+        "pb4_s1": 0,
+        "pb5_s2": 0
+      }
+    },
+    {
+      "row": 0,
+      "col": 8,
+      "label": "8",
+      "width_u": 1.0,
+      "led": {
+        "led_index": 8,
+        "sw": 10,
+        "reg_r": 173,
+        "reg_g": 172,
+        "reg_b": 171,
+        "cs_r": 12,
+        "cs_g": 11,
+        "cs_b": 10,
+        "x": 138,
+        "y": 0,
+        "flags": 4,
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 5,
+        "adc_pin": "PA3",
+        "adc_channel": 3,
+        "dma_slot": 8,
+        "mux_state": 2,
+        "pb3_s0": 0,
+        "pb4_s1": 1,
+        "pb5_s2": 0
+      }
+    },
+    {
+      "row": 0,
+      "col": 9,
+      "label": "9",
+      "width_u": 1.0,
+      "led": {
+        "led_index": 9,
+        "sw": 12,
+        "reg_r": 209,
+        "reg_g": 208,
+        "reg_b": 207,
+        "cs_r": 12,
+        "cs_g": 11,
+        "cs_b": 10,
+        "x": 155,
+        "y": 0,
+        "flags": 4,
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 5,
+        "adc_pin": "PA3",
+        "adc_channel": 3,
+        "dma_slot": 8,
+        "mux_state": 6,
+        "pb3_s0": 0,
+        "pb4_s1": 1,
+        "pb5_s2": 1
+      }
+    },
+    {
+      "row": 0,
+      "col": 10,
+      "label": "0",
+      "width_u": 1.0,
+      "led": {
+        "led_index": 10,
+        "sw": 11,
+        "reg_r": 191,
+        "reg_g": 190,
+        "reg_b": 189,
+        "cs_r": 12,
+        "cs_g": 11,
+        "cs_b": 10,
+        "x": 172,
+        "y": 0,
+        "flags": 4,
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 6,
+        "adc_pin": "PA5",
+        "adc_channel": 5,
+        "dma_slot": 9,
+        "mux_state": 2,
+        "pb3_s0": 0,
+        "pb4_s1": 1,
+        "pb5_s2": 0
+      }
+    },
+    {
+      "row": 0,
+      "col": 11,
+      "label": "-",
+      "width_u": 1.0,
+      "led": {
+        "led_index": 11,
+        "sw": 9,
+        "reg_r": 155,
+        "reg_g": 154,
+        "reg_b": 153,
+        "cs_r": 12,
+        "cs_g": 11,
+        "cs_b": 10,
+        "x": 190,
+        "y": 0,
+        "flags": 4,
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 6,
+        "adc_pin": "PA5",
+        "adc_channel": 5,
+        "dma_slot": 9,
+        "mux_state": 6,
+        "pb3_s0": 0,
+        "pb4_s1": 1,
+        "pb5_s2": 1
+      }
+    },
+    {
+      "row": 0,
+      "col": 12,
+      "label": "=",
+      "width_u": 1.0,
+      "led": {
+        "led_index": 12,
+        "sw": 7,
+        "reg_r": 113,
+        "reg_g": 111,
+        "reg_b": 112,
+        "cs_r": 6,
+        "cs_g": 4,
+        "cs_b": 5,
+        "x": 207,
+        "y": 0,
+        "flags": 4,
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 7,
+        "adc_pin": "PA6",
+        "adc_channel": 6,
+        "dma_slot": 10,
+        "mux_state": 6,
+        "pb3_s0": 0,
+        "pb4_s1": 1,
+        "pb5_s2": 1
+      }
+    },
+    {
+      "row": 0,
+      "col": 13,
+      "label": "Backspace",
+      "width_u": 2.0,
+      "led": {
+        "led_index": 13,
+        "sw": 2,
+        "reg_r": 23,
+        "reg_g": 21,
+        "reg_b": 22,
+        "cs_r": 6,
+        "cs_g": 4,
+        "cs_b": 5,
+        "x": 224,
+        "y": 0,
+        "flags": 5,
+        "flag_names": [
+          "MODIFIER",
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 8,
+        "adc_pin": "PA7",
+        "adc_channel": 7,
+        "dma_slot": 11,
+        "mux_state": 7,
+        "pb3_s0": 1,
+        "pb4_s1": 1,
+        "pb5_s2": 1
+      }
+    },
+    {
+      "row": 1,
+      "col": 0,
+      "label": "Tab",
+      "width_u": 1.5,
+      "led": {
+        "led_index": 14,
+        "sw": 7,
+        "reg_r": 122,
+        "reg_g": 120,
+        "reg_b": 121,
+        "cs_r": 15,
+        "cs_g": 13,
+        "cs_b": 14,
+        "x": 0,
+        "y": 16,
+        "flags": 5,
+        "flag_names": [
+          "MODIFIER",
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 0,
+        "adc_pin": "PB1",
+        "adc_channel": 9,
+        "dma_slot": 3,
+        "mux_state": 2,
+        "pb3_s0": 0,
+        "pb4_s1": 1,
+        "pb5_s2": 0
+      }
+    },
+    {
+      "row": 1,
+      "col": 1,
+      "label": "Q",
+      "width_u": 1.0,
+      "led": {
+        "led_index": 15,
+        "sw": 5,
+        "reg_r": 86,
+        "reg_g": 84,
+        "reg_b": 85,
+        "cs_r": 15,
+        "cs_g": 13,
+        "cs_b": 14,
+        "x": 17,
+        "y": 16,
+        "flags": 4,
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 1,
+        "adc_pin": "PC5",
+        "adc_channel": 15,
+        "dma_slot": 4,
+        "mux_state": 1,
+        "pb3_s0": 1,
+        "pb4_s1": 0,
+        "pb5_s2": 0
+      }
+    },
+    {
+      "row": 1,
+      "col": 2,
+      "label": "W",
+      "width_u": 1.0,
+      "led": {
+        "led_index": 16,
+        "sw": 3,
+        "reg_r": 50,
+        "reg_g": 48,
+        "reg_b": 49,
+        "cs_r": 15,
+        "cs_g": 13,
+        "cs_b": 14,
+        "x": 34,
+        "y": 16,
+        "flags": 4,
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 1,
+        "adc_pin": "PC5",
+        "adc_channel": 15,
+        "dma_slot": 4,
+        "mux_state": 4,
+        "pb3_s0": 0,
+        "pb4_s1": 0,
+        "pb5_s2": 1
+      }
+    },
+    {
+      "row": 1,
+      "col": 3,
+      "label": "E",
+      "width_u": 1.0,
+      "led": {
+        "led_index": 17,
+        "sw": 1,
+        "reg_r": 14,
+        "reg_g": 12,
+        "reg_b": 13,
+        "cs_r": 15,
+        "cs_g": 13,
+        "cs_b": 14,
+        "x": 52,
+        "y": 16,
+        "flags": 4,
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 2,
+        "adc_pin": "PA0",
+        "adc_channel": 0,
+        "dma_slot": 5,
+        "mux_state": 1,
+        "pb3_s0": 1,
+        "pb4_s1": 0,
+        "pb5_s2": 0
+      }
+    },
+    {
+      "row": 1,
+      "col": 4,
+      "label": "R",
+      "width_u": 1.0,
+      "led": {
+        "led_index": 18,
+        "sw": 2,
+        "reg_r": 32,
+        "reg_g": 30,
+        "reg_b": 31,
+        "cs_r": 15,
+        "cs_g": 13,
+        "cs_b": 14,
+        "x": 69,
+        "y": 16,
+        "flags": 4,
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 2,
+        "adc_pin": "PA0",
+        "adc_channel": 0,
+        "dma_slot": 5,
+        "mux_state": 4,
+        "pb3_s0": 0,
+        "pb4_s1": 0,
+        "pb5_s2": 1
+      }
+    },
+    {
+      "row": 1,
+      "col": 5,
+      "label": "T",
+      "width_u": 1.0,
+      "led": {
+        "led_index": 19,
+        "sw": 4,
+        "reg_r": 68,
+        "reg_g": 66,
+        "reg_b": 67,
+        "cs_r": 15,
+        "cs_g": 13,
+        "cs_b": 14,
+        "x": 86,
+        "y": 16,
+        "flags": 4,
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 3,
+        "adc_pin": "PA1",
+        "adc_channel": 1,
+        "dma_slot": 6,
+        "mux_state": 1,
+        "pb3_s0": 1,
+        "pb4_s1": 0,
+        "pb5_s2": 0
+      }
+    },
+    {
+      "row": 1,
+      "col": 6,
+      "label": "Y",
+      "width_u": 1.0,
+      "led": {
+        "led_index": 20,
+        "sw": 6,
+        "reg_r": 104,
+        "reg_g": 102,
+        "reg_b": 103,
+        "cs_r": 15,
+        "cs_g": 13,
+        "cs_b": 14,
+        "x": 103,
+        "y": 16,
+        "flags": 4,
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 3,
+        "adc_pin": "PA1",
+        "adc_channel": 1,
+        "dma_slot": 6,
+        "mux_state": 4,
+        "pb3_s0": 0,
+        "pb4_s1": 0,
+        "pb5_s2": 1
+      }
+    },
+    {
+      "row": 1,
+      "col": 7,
+      "label": "U",
+      "width_u": 1.0,
+      "led": {
+        "led_index": 21,
+        "sw": 8,
+        "reg_r": 140,
+        "reg_g": 138,
+        "reg_b": 139,
+        "cs_r": 15,
+        "cs_g": 13,
+        "cs_b": 14,
+        "x": 121,
+        "y": 16,
+        "flags": 4,
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 4,
+        "adc_pin": "PA2",
+        "adc_channel": 2,
+        "dma_slot": 7,
+        "mux_state": 2,
+        "pb3_s0": 0,
+        "pb4_s1": 1,
+        "pb5_s2": 0
+      }
+    },
+    {
+      "row": 1,
+      "col": 8,
+      "label": "I",
+      "width_u": 1.0,
+      "led": {
+        "led_index": 22,
+        "sw": 10,
+        "reg_r": 176,
+        "reg_g": 174,
+        "reg_b": 175,
+        "cs_r": 15,
+        "cs_g": 13,
+        "cs_b": 14,
+        "x": 138,
+        "y": 16,
+        "flags": 4,
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 5,
+        "adc_pin": "PA3",
+        "adc_channel": 3,
+        "dma_slot": 8,
+        "mux_state": 1,
+        "pb3_s0": 1,
+        "pb4_s1": 0,
+        "pb5_s2": 0
+      }
+    },
+    {
+      "row": 1,
+      "col": 9,
+      "label": "O",
+      "width_u": 1.0,
+      "led": {
+        "led_index": 23,
+        "sw": 12,
+        "reg_r": 212,
+        "reg_g": 210,
+        "reg_b": 211,
+        "cs_r": 15,
+        "cs_g": 13,
+        "cs_b": 14,
+        "x": 155,
+        "y": 16,
+        "flags": 4,
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 5,
+        "adc_pin": "PA3",
+        "adc_channel": 3,
+        "dma_slot": 8,
+        "mux_state": 4,
+        "pb3_s0": 0,
+        "pb4_s1": 0,
+        "pb5_s2": 1
+      }
+    },
+    {
+      "row": 1,
+      "col": 10,
+      "label": "P",
+      "width_u": 1.0,
+      "led": {
+        "led_index": 24,
+        "sw": 11,
+        "reg_r": 194,
+        "reg_g": 192,
+        "reg_b": 193,
+        "cs_r": 15,
+        "cs_g": 13,
+        "cs_b": 14,
+        "x": 172,
+        "y": 16,
+        "flags": 4,
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 6,
+        "adc_pin": "PA5",
+        "adc_channel": 5,
+        "dma_slot": 9,
+        "mux_state": 1,
+        "pb3_s0": 1,
+        "pb4_s1": 0,
+        "pb5_s2": 0
+      }
+    },
+    {
+      "row": 1,
+      "col": 11,
+      "label": "[",
+      "width_u": 1.0,
+      "led": {
+        "led_index": 25,
+        "sw": 9,
+        "reg_r": 158,
+        "reg_g": 156,
+        "reg_b": 157,
+        "cs_r": 15,
+        "cs_g": 13,
+        "cs_b": 14,
+        "x": 190,
+        "y": 16,
+        "flags": 4,
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 6,
+        "adc_pin": "PA5",
+        "adc_channel": 5,
+        "dma_slot": 9,
+        "mux_state": 4,
+        "pb3_s0": 0,
+        "pb4_s1": 0,
+        "pb5_s2": 1
+      }
+    },
+    {
+      "row": 1,
+      "col": 12,
+      "label": "]",
+      "width_u": 1.0,
+      "led": {
+        "led_index": 26,
+        "sw": 5,
+        "reg_r": 77,
+        "reg_g": 75,
+        "reg_b": 76,
+        "cs_r": 6,
+        "cs_g": 4,
+        "cs_b": 5,
+        "x": 207,
+        "y": 16,
+        "flags": 4,
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 7,
+        "adc_pin": "PA6",
+        "adc_channel": 6,
+        "dma_slot": 10,
+        "mux_state": 4,
+        "pb3_s0": 0,
+        "pb4_s1": 0,
+        "pb5_s2": 1
+      }
+    },
+    {
+      "row": 1,
+      "col": 13,
+      "label": "\\",
+      "width_u": 1.5,
+      "led": {
+        "led_index": 27,
+        "sw": 3,
+        "reg_r": 41,
+        "reg_g": 39,
+        "reg_b": 40,
+        "cs_r": 6,
+        "cs_g": 4,
+        "cs_b": 5,
+        "x": 224,
+        "y": 16,
+        "flags": 4,
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 8,
+        "adc_pin": "PA7",
+        "adc_channel": 7,
+        "dma_slot": 11,
+        "mux_state": 6,
+        "pb3_s0": 0,
+        "pb4_s1": 1,
+        "pb5_s2": 1
+      }
+    },
+    {
+      "row": 2,
+      "col": 0,
+      "label": "Caps Lock",
+      "width_u": 1.75,
+      "led": {
+        "led_index": 28,
+        "sw": 7,
+        "reg_r": 116,
+        "reg_g": 114,
+        "reg_b": 115,
+        "cs_r": 9,
+        "cs_g": 7,
+        "cs_b": 8,
+        "x": 0,
+        "y": 32,
+        "flags": 5,
+        "flag_names": [
+          "MODIFIER",
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 0,
+        "adc_pin": "PB1",
+        "adc_channel": 9,
+        "dma_slot": 3,
+        "mux_state": 3,
+        "pb3_s0": 1,
+        "pb4_s1": 1,
+        "pb5_s2": 0
+      }
+    },
+    {
+      "row": 2,
+      "col": 1,
+      "label": "A",
+      "width_u": 1.0,
+      "led": {
+        "led_index": 29,
+        "sw": 5,
+        "reg_r": 80,
+        "reg_g": 78,
+        "reg_b": 79,
+        "cs_r": 9,
+        "cs_g": 7,
+        "cs_b": 8,
+        "x": 17,
+        "y": 32,
+        "flags": 4,
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 1,
+        "adc_pin": "PC5",
+        "adc_channel": 15,
+        "dma_slot": 4,
+        "mux_state": 0,
+        "pb3_s0": 0,
+        "pb4_s1": 0,
+        "pb5_s2": 0
+      }
+    },
+    {
+      "row": 2,
+      "col": 2,
+      "label": "S",
+      "width_u": 1.0,
+      "led": {
+        "led_index": 30,
+        "sw": 3,
+        "reg_r": 44,
+        "reg_g": 42,
+        "reg_b": 43,
+        "cs_r": 9,
+        "cs_g": 7,
+        "cs_b": 8,
+        "x": 34,
+        "y": 32,
+        "flags": 4,
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 1,
+        "adc_pin": "PC5",
+        "adc_channel": 15,
+        "dma_slot": 4,
+        "mux_state": 5,
+        "pb3_s0": 1,
+        "pb4_s1": 0,
+        "pb5_s2": 1
+      }
+    },
+    {
+      "row": 2,
+      "col": 3,
+      "label": "D",
+      "width_u": 1.0,
+      "led": {
+        "led_index": 31,
+        "sw": 1,
+        "reg_r": 8,
+        "reg_g": 6,
+        "reg_b": 7,
+        "cs_r": 9,
+        "cs_g": 7,
+        "cs_b": 8,
+        "x": 52,
+        "y": 32,
+        "flags": 4,
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 2,
+        "adc_pin": "PA0",
+        "adc_channel": 0,
+        "dma_slot": 5,
+        "mux_state": 0,
+        "pb3_s0": 0,
+        "pb4_s1": 0,
+        "pb5_s2": 0
+      }
+    },
+    {
+      "row": 2,
+      "col": 4,
+      "label": "F",
+      "width_u": 1.0,
+      "led": {
+        "led_index": 32,
+        "sw": 2,
+        "reg_r": 26,
+        "reg_g": 24,
+        "reg_b": 25,
+        "cs_r": 9,
+        "cs_g": 7,
+        "cs_b": 8,
+        "x": 69,
+        "y": 32,
+        "flags": 4,
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 2,
+        "adc_pin": "PA0",
+        "adc_channel": 0,
+        "dma_slot": 5,
+        "mux_state": 5,
+        "pb3_s0": 1,
+        "pb4_s1": 0,
+        "pb5_s2": 1
+      }
+    },
+    {
+      "row": 2,
+      "col": 5,
+      "label": "G",
+      "width_u": 1.0,
+      "led": {
+        "led_index": 33,
+        "sw": 4,
+        "reg_r": 62,
+        "reg_g": 60,
+        "reg_b": 61,
+        "cs_r": 9,
+        "cs_g": 7,
+        "cs_b": 8,
+        "x": 86,
+        "y": 32,
+        "flags": 4,
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 3,
+        "adc_pin": "PA1",
+        "adc_channel": 1,
+        "dma_slot": 6,
+        "mux_state": 0,
+        "pb3_s0": 0,
+        "pb4_s1": 0,
+        "pb5_s2": 0
+      }
+    },
+    {
+      "row": 2,
+      "col": 6,
+      "label": "H",
+      "width_u": 1.0,
+      "led": {
+        "led_index": 34,
+        "sw": 6,
+        "reg_r": 98,
+        "reg_g": 96,
+        "reg_b": 97,
+        "cs_r": 9,
+        "cs_g": 7,
+        "cs_b": 8,
+        "x": 103,
+        "y": 32,
+        "flags": 4,
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 3,
+        "adc_pin": "PA1",
+        "adc_channel": 1,
+        "dma_slot": 6,
+        "mux_state": 5,
+        "pb3_s0": 1,
+        "pb4_s1": 0,
+        "pb5_s2": 1
+      }
+    },
+    {
+      "row": 2,
+      "col": 7,
+      "label": "J",
+      "width_u": 1.0,
+      "led": {
+        "led_index": 35,
+        "sw": 8,
+        "reg_r": 134,
+        "reg_g": 132,
+        "reg_b": 133,
+        "cs_r": 9,
+        "cs_g": 7,
+        "cs_b": 8,
+        "x": 121,
+        "y": 32,
+        "flags": 4,
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 4,
+        "adc_pin": "PA2",
+        "adc_channel": 2,
+        "dma_slot": 7,
+        "mux_state": 7,
+        "pb3_s0": 1,
+        "pb4_s1": 1,
+        "pb5_s2": 1
+      }
+    },
+    {
+      "row": 2,
+      "col": 8,
+      "label": "K",
+      "width_u": 1.0,
+      "led": {
+        "led_index": 36,
+        "sw": 10,
+        "reg_r": 170,
+        "reg_g": 168,
+        "reg_b": 169,
+        "cs_r": 9,
+        "cs_g": 7,
+        "cs_b": 8,
+        "x": 138,
+        "y": 32,
+        "flags": 4,
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 5,
+        "adc_pin": "PA3",
+        "adc_channel": 3,
+        "dma_slot": 8,
+        "mux_state": 0,
+        "pb3_s0": 0,
+        "pb4_s1": 0,
+        "pb5_s2": 0
+      }
+    },
+    {
+      "row": 2,
+      "col": 9,
+      "label": "L",
+      "width_u": 1.0,
+      "led": {
+        "led_index": 37,
+        "sw": 12,
+        "reg_r": 206,
+        "reg_g": 204,
+        "reg_b": 205,
+        "cs_r": 9,
+        "cs_g": 7,
+        "cs_b": 8,
+        "x": 155,
+        "y": 32,
+        "flags": 4,
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 5,
+        "adc_pin": "PA3",
+        "adc_channel": 3,
+        "dma_slot": 8,
+        "mux_state": 5,
+        "pb3_s0": 1,
+        "pb4_s1": 0,
+        "pb5_s2": 1
+      }
+    },
+    {
+      "row": 2,
+      "col": 10,
+      "label": ";",
+      "width_u": 1.0,
+      "led": {
+        "led_index": 38,
+        "sw": 11,
+        "reg_r": 188,
+        "reg_g": 186,
+        "reg_b": 187,
+        "cs_r": 9,
+        "cs_g": 7,
+        "cs_b": 8,
+        "x": 172,
+        "y": 32,
+        "flags": 4,
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 6,
+        "adc_pin": "PA5",
+        "adc_channel": 5,
+        "dma_slot": 9,
+        "mux_state": 0,
+        "pb3_s0": 0,
+        "pb4_s1": 0,
+        "pb5_s2": 0
+      }
+    },
+    {
+      "row": 2,
+      "col": 11,
+      "label": "'",
+      "width_u": 1.0,
+      "led": {
+        "led_index": 39,
+        "sw": 9,
+        "reg_r": 152,
+        "reg_g": 150,
+        "reg_b": 151,
+        "cs_r": 9,
+        "cs_g": 7,
+        "cs_b": 8,
+        "x": 190,
+        "y": 32,
+        "flags": 4,
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 6,
+        "adc_pin": "PA5",
+        "adc_channel": 5,
+        "dma_slot": 9,
+        "mux_state": 7,
+        "pb3_s0": 1,
+        "pb4_s1": 1,
+        "pb5_s2": 1
+      }
+    },
+    {
+      "row": 2,
+      "col": 13,
+      "label": "Enter",
+      "width_u": 2.25,
+      "led": {
+        "led_index": 40,
+        "sw": 1,
+        "reg_r": 5,
+        "reg_g": 3,
+        "reg_b": 4,
+        "cs_r": 6,
+        "cs_g": 4,
+        "cs_b": 5,
+        "x": 224,
+        "y": 32,
+        "flags": 5,
+        "flag_names": [
+          "MODIFIER",
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 8,
+        "adc_pin": "PA7",
+        "adc_channel": 7,
+        "dma_slot": 11,
+        "mux_state": 5,
+        "pb3_s0": 1,
+        "pb4_s1": 0,
+        "pb5_s2": 1
+      }
+    },
+    {
+      "row": 3,
+      "col": 1,
+      "label": "Left Shift",
+      "width_u": 2.25,
+      "led": {
+        "led_index": 41,
+        "sw": 7,
+        "reg_r": 110,
+        "reg_g": 109,
+        "reg_b": 108,
+        "cs_r": 3,
+        "cs_g": 2,
+        "cs_b": 1,
+        "x": 17,
+        "y": 48,
+        "flags": 5,
+        "flag_names": [
+          "MODIFIER",
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 0,
+        "adc_pin": "PB1",
+        "adc_channel": 9,
+        "dma_slot": 3,
+        "mux_state": 4,
+        "pb3_s0": 0,
+        "pb4_s1": 0,
+        "pb5_s2": 1
+      }
+    },
+    {
+      "row": 3,
+      "col": 3,
+      "label": "Z",
+      "width_u": 1.0,
+      "led": {
+        "led_index": 42,
+        "sw": 3,
+        "reg_r": 38,
+        "reg_g": 37,
+        "reg_b": 36,
+        "cs_r": 3,
+        "cs_g": 2,
+        "cs_b": 1,
+        "x": 52,
+        "y": 48,
+        "flags": 4,
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 1,
+        "adc_pin": "PC5",
+        "adc_channel": 15,
+        "dma_slot": 4,
+        "mux_state": 7,
+        "pb3_s0": 1,
+        "pb4_s1": 1,
+        "pb5_s2": 1
+      }
+    },
+    {
+      "row": 3,
+      "col": 4,
+      "label": "X",
+      "width_u": 1.0,
+      "led": {
+        "led_index": 43,
+        "sw": 1,
+        "reg_r": 2,
+        "reg_g": 1,
+        "reg_b": 0,
+        "cs_r": 3,
+        "cs_g": 2,
+        "cs_b": 1,
+        "x": 69,
+        "y": 48,
+        "flags": 4,
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 2,
+        "adc_pin": "PA0",
+        "adc_channel": 0,
+        "dma_slot": 5,
+        "mux_state": 3,
+        "pb3_s0": 1,
+        "pb4_s1": 1,
+        "pb5_s2": 0
+      }
+    },
+    {
+      "row": 3,
+      "col": 5,
+      "label": "C",
+      "width_u": 1.0,
+      "led": {
+        "led_index": 44,
+        "sw": 2,
+        "reg_r": 20,
+        "reg_g": 19,
+        "reg_b": 18,
+        "cs_r": 3,
+        "cs_g": 2,
+        "cs_b": 1,
+        "x": 86,
+        "y": 48,
+        "flags": 4,
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 2,
+        "adc_pin": "PA0",
+        "adc_channel": 0,
+        "dma_slot": 5,
+        "mux_state": 7,
+        "pb3_s0": 1,
+        "pb4_s1": 1,
+        "pb5_s2": 1
+      }
+    },
+    {
+      "row": 3,
+      "col": 6,
+      "label": "V",
+      "width_u": 1.0,
+      "led": {
+        "led_index": 45,
+        "sw": 4,
+        "reg_r": 56,
+        "reg_g": 55,
+        "reg_b": 54,
+        "cs_r": 3,
+        "cs_g": 2,
+        "cs_b": 1,
+        "x": 103,
+        "y": 48,
+        "flags": 4,
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 3,
+        "adc_pin": "PA1",
+        "adc_channel": 1,
+        "dma_slot": 6,
+        "mux_state": 3,
+        "pb3_s0": 1,
+        "pb4_s1": 1,
+        "pb5_s2": 0
+      }
+    },
+    {
+      "row": 3,
+      "col": 7,
+      "label": "B",
+      "width_u": 1.0,
+      "led": {
+        "led_index": 46,
+        "sw": 6,
+        "reg_r": 92,
+        "reg_g": 91,
+        "reg_b": 90,
+        "cs_r": 3,
+        "cs_g": 2,
+        "cs_b": 1,
+        "x": 121,
+        "y": 48,
+        "flags": 4,
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 3,
+        "adc_pin": "PA1",
+        "adc_channel": 1,
+        "dma_slot": 6,
+        "mux_state": 7,
+        "pb3_s0": 1,
+        "pb4_s1": 1,
+        "pb5_s2": 1
+      }
+    },
+    {
+      "row": 3,
+      "col": 8,
+      "label": "N",
+      "width_u": 1.0,
+      "led": {
+        "led_index": 47,
+        "sw": 8,
+        "reg_r": 128,
+        "reg_g": 127,
+        "reg_b": 126,
+        "cs_r": 3,
+        "cs_g": 2,
+        "cs_b": 1,
+        "x": 138,
+        "y": 48,
+        "flags": 4,
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 4,
+        "adc_pin": "PA2",
+        "adc_channel": 2,
+        "dma_slot": 7,
+        "mux_state": 5,
+        "pb3_s0": 1,
+        "pb4_s1": 0,
+        "pb5_s2": 1
+      }
+    },
+    {
+      "row": 3,
+      "col": 9,
+      "label": "M",
+      "width_u": 1.0,
+      "led": {
+        "led_index": 48,
+        "sw": 10,
+        "reg_r": 164,
+        "reg_g": 163,
+        "reg_b": 162,
+        "cs_r": 3,
+        "cs_g": 2,
+        "cs_b": 1,
+        "x": 155,
+        "y": 48,
+        "flags": 4,
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 5,
+        "adc_pin": "PA3",
+        "adc_channel": 3,
+        "dma_slot": 8,
+        "mux_state": 3,
+        "pb3_s0": 1,
+        "pb4_s1": 1,
+        "pb5_s2": 0
+      }
+    },
+    {
+      "row": 3,
+      "col": 10,
+      "label": ",",
+      "width_u": 1.0,
+      "led": {
+        "led_index": 49,
+        "sw": 12,
+        "reg_r": 200,
+        "reg_g": 199,
+        "reg_b": 198,
+        "cs_r": 3,
+        "cs_g": 2,
+        "cs_b": 1,
+        "x": 172,
+        "y": 48,
+        "flags": 4,
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 5,
+        "adc_pin": "PA3",
+        "adc_channel": 3,
+        "dma_slot": 8,
+        "mux_state": 7,
+        "pb3_s0": 1,
+        "pb4_s1": 1,
+        "pb5_s2": 1
+      }
+    },
+    {
+      "row": 3,
+      "col": 11,
+      "label": ".",
+      "width_u": 1.0,
+      "led": {
+        "led_index": 50,
+        "sw": 11,
+        "reg_r": 182,
+        "reg_g": 181,
+        "reg_b": 180,
+        "cs_r": 3,
+        "cs_g": 2,
+        "cs_b": 1,
+        "x": 190,
+        "y": 48,
+        "flags": 4,
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 6,
+        "adc_pin": "PA5",
+        "adc_channel": 5,
+        "dma_slot": 9,
+        "mux_state": 3,
+        "pb3_s0": 1,
+        "pb4_s1": 1,
+        "pb5_s2": 0
+      }
+    },
+    {
+      "row": 3,
+      "col": 12,
+      "label": "/",
+      "width_u": 1.0,
+      "led": {
+        "led_index": 51,
+        "sw": 9,
+        "reg_r": 146,
+        "reg_g": 145,
+        "reg_b": 144,
+        "cs_r": 3,
+        "cs_g": 2,
+        "cs_b": 1,
+        "x": 207,
+        "y": 48,
+        "flags": 4,
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 7,
+        "adc_pin": "PA6",
+        "adc_channel": 6,
+        "dma_slot": 10,
+        "mux_state": 0,
+        "pb3_s0": 0,
+        "pb4_s1": 0,
+        "pb5_s2": 0
+      }
+    },
+    {
+      "row": 3,
+      "col": 13,
+      "label": "Right Shift",
+      "width_u": 2.75,
+      "led": {
+        "led_index": 52,
+        "sw": 4,
+        "reg_r": 59,
+        "reg_g": 57,
+        "reg_b": 58,
+        "cs_r": 6,
+        "cs_g": 4,
+        "cs_b": 5,
+        "x": 224,
+        "y": 48,
+        "flags": 5,
+        "flag_names": [
+          "MODIFIER",
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 8,
+        "adc_pin": "PA7",
+        "adc_channel": 7,
+        "dma_slot": 11,
+        "mux_state": 3,
+        "pb3_s0": 1,
+        "pb4_s1": 1,
+        "pb5_s2": 0
+      }
+    },
+    {
+      "row": 4,
+      "col": 0,
+      "label": "Left Ctrl",
+      "width_u": 1.25,
+      "led": {
+        "led_index": 53,
+        "sw": 7,
+        "reg_r": 125,
+        "reg_g": 124,
+        "reg_b": 123,
+        "cs_r": 18,
+        "cs_g": 17,
+        "cs_b": 16,
+        "x": 0,
+        "y": 64,
+        "flags": 5,
+        "flag_names": [
+          "MODIFIER",
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 0,
+        "adc_pin": "PB1",
+        "adc_channel": 9,
+        "dma_slot": 3,
+        "mux_state": 6,
+        "pb3_s0": 0,
+        "pb4_s1": 1,
+        "pb5_s2": 1
+      }
+    },
+    {
+      "row": 4,
+      "col": 1,
+      "label": "Left Win",
+      "width_u": 1.25,
+      "led": {
+        "led_index": 54,
+        "sw": 5,
+        "reg_r": 89,
+        "reg_g": 88,
+        "reg_b": 87,
+        "cs_r": 18,
+        "cs_g": 17,
+        "cs_b": 16,
+        "x": 17,
+        "y": 64,
+        "flags": 5,
+        "flag_names": [
+          "MODIFIER",
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 0,
+        "adc_pin": "PB1",
+        "adc_channel": 9,
+        "dma_slot": 3,
+        "mux_state": 7,
+        "pb3_s0": 1,
+        "pb4_s1": 1,
+        "pb5_s2": 1
+      }
+    },
+    {
+      "row": 4,
+      "col": 2,
+      "label": "Left Alt",
+      "width_u": 1.25,
+      "led": {
+        "led_index": 55,
+        "sw": 3,
+        "reg_r": 53,
+        "reg_g": 52,
+        "reg_b": 51,
+        "cs_r": 18,
+        "cs_g": 17,
+        "cs_b": 16,
+        "x": 34,
+        "y": 64,
+        "flags": 5,
+        "flag_names": [
+          "MODIFIER",
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 1,
+        "adc_pin": "PC5",
+        "adc_channel": 15,
+        "dma_slot": 4,
+        "mux_state": 3,
+        "pb3_s0": 1,
+        "pb4_s1": 1,
+        "pb5_s2": 0
+      }
+    },
+    {
+      "row": 4,
+      "col": 6,
+      "label": "Space",
+      "width_u": 6.25,
+      "led": {
+        "led_index": 57,
+        "sw": 6,
+        "reg_r": 107,
+        "reg_g": 106,
+        "reg_b": 105,
+        "cs_r": 18,
+        "cs_g": 17,
+        "cs_b": 16,
+        "x": 103,
+        "y": 64,
+        "flags": 4,
+        "flag_names": [
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 4,
+        "adc_pin": "PA2",
+        "adc_channel": 2,
+        "dma_slot": 7,
+        "mux_state": 3,
+        "pb3_s0": 1,
+        "pb4_s1": 1,
+        "pb5_s2": 0
+      }
+    },
+    {
+      "row": 4,
+      "col": 9,
+      "label": "Right Alt",
+      "width_u": 1.25,
+      "led": {
+        "led_index": 59,
+        "sw": 12,
+        "reg_r": 215,
+        "reg_g": 214,
+        "reg_b": 213,
+        "cs_r": 18,
+        "cs_g": 17,
+        "cs_b": 16,
+        "x": 155,
+        "y": 64,
+        "flags": 5,
+        "flag_names": [
+          "MODIFIER",
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 6,
+        "adc_pin": "PA5",
+        "adc_channel": 5,
+        "dma_slot": 9,
+        "mux_state": 5,
+        "pb3_s0": 1,
+        "pb4_s1": 0,
+        "pb5_s2": 1
+      }
+    },
+    {
+      "row": 4,
+      "col": 10,
+      "label": "Menu",
+      "width_u": 1.25,
+      "led": {
+        "led_index": 60,
+        "sw": 11,
+        "reg_r": 197,
+        "reg_g": 196,
+        "reg_b": 195,
+        "cs_r": 18,
+        "cs_g": 17,
+        "cs_b": 16,
+        "x": 172,
+        "y": 64,
+        "flags": 5,
+        "flag_names": [
+          "MODIFIER",
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 7,
+        "adc_pin": "PA6",
+        "adc_channel": 6,
+        "dma_slot": 10,
+        "mux_state": 3,
+        "pb3_s0": 1,
+        "pb4_s1": 1,
+        "pb5_s2": 0
+      }
+    },
+    {
+      "row": 4,
+      "col": 11,
+      "label": "Right Ctrl",
+      "width_u": 1.25,
+      "led": {
+        "led_index": 61,
+        "sw": 9,
+        "reg_r": 161,
+        "reg_g": 160,
+        "reg_b": 159,
+        "cs_r": 18,
+        "cs_g": 17,
+        "cs_b": 16,
+        "x": 190,
+        "y": 64,
+        "flags": 5,
+        "flag_names": [
+          "MODIFIER",
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 8,
+        "adc_pin": "PA7",
+        "adc_channel": 7,
+        "dma_slot": 11,
+        "mux_state": 0,
+        "pb3_s0": 0,
+        "pb4_s1": 0,
+        "pb5_s2": 0
+      }
+    },
+    {
+      "row": 4,
+      "col": 12,
+      "label": "Fn",
+      "width_u": 1.25,
+      "led": {
+        "led_index": 62,
+        "sw": 4,
+        "reg_r": 71,
+        "reg_g": 70,
+        "reg_b": 69,
+        "cs_r": 18,
+        "cs_g": 17,
+        "cs_b": 16,
+        "x": 207,
+        "y": 64,
+        "flags": 5,
+        "flag_names": [
+          "MODIFIER",
+          "KEYLIGHT"
+        ]
+      },
+      "hall": {
+        "mux_ic_index": 8,
+        "adc_pin": "PA7",
+        "adc_channel": 7,
+        "dma_slot": 11,
+        "mux_state": 1,
+        "pb3_s0": 1,
+        "pb4_s1": 0,
+        "pb5_s2": 0
+      }
+    }
+  ]
+}
