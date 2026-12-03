@@ -5,8 +5,8 @@ A clean, free configurator and custom firmware for the **MADLIONS MAD60 HE V2** 
 Use it straight in your browser with no install, or download the offline Windows app. No account required, no background bloat, and no tracking.
 
 <p align="center">
-  <a href="https://github.com/Leiifa/Leiifa60-HE/releases/latest/download/leiifa60-he.exe">
-    <img src="https://img.shields.io/badge/Download%20Desktop%20App-Windows%20(.exe)-F3D660?style=for-the-badge&logo=windows&logoColor=1A1A1A" alt="Download Desktop App for Windows" />
+  <a href="https://github.com/Leiifa/Leiifa60-HE/releases/latest/download/Leiifa60-HE-v2.10-Windows-x64.zip">
+    <img src="https://img.shields.io/badge/Download%20Desktop%20App-Windows%20(.zip)-F3D660?style=for-the-badge&logo=windows&logoColor=1A1A1A" alt="Download Desktop App for Windows (ZIP)" />
   </a>
   <a href="https://leiifa.pages.dev">
     <img src="https://img.shields.io/badge/Open%20Web%20App-leiifa.pages.dev-1D222D?style=for-the-badge&logo=googlechrome&logoColor=F2F4F8" alt="Open Web App at leiifa.pages.dev" />
@@ -30,8 +30,10 @@ Use it straight in your browser with no install, or download the offline Windows
 
 ## Pick how you want to use it
 
-- **Web App ([leiifa.pages.dev](https://leiifa.pages.dev))**: Open it in Chrome, Edge, Brave, or Opera and plug in your keyboard. Nothing to install, and you can try the interactive Demo Mode even without plugging the board in.
-- **Windows Desktop App ([Download `leiifa60-he.exe`](https://github.com/Leiifa/Leiifa60-HE/releases/latest/download/leiifa60-he.exe))**: A single standalone `.exe` that runs 100% offline. No installer, no cloud login, and no browser tabs needed.
+- **Web App ([leiifa.pages.dev](https://leiifa.pages.dev))** *(Windows, Linux, and macOS)*: Open it in Chrome, Edge, Brave, or Opera and plug in your keyboard. Nothing to install, full feature parity with the desktop app, and you can try Demo Mode even without plugging the board in.
+- **Windows Desktop App ([Download `Leiifa60-HE-v2.10-Windows-x64.zip`](https://github.com/Leiifa/Leiifa60-HE/releases/latest/download/Leiifa60-HE-v2.10-Windows-x64.zip))** *(Windows 10/11 64-bit)*: A portable `.zip` bundle that runs 100% offline with the desktop app, pre-verified `v2.10` firmware, and built-in help guides all in one folder. No installer, no account, and no browser tabs needed.
+
+*(Using Linux or macOS? The native desktop app is Windows-only right now, so use the **[Web App](https://leiifa.pages.dev)** in any Chromium browser instead.)*
 
 Both the desktop app and the web app work with the **v2.10** custom firmware and stay in sync automatically because your profiles, lighting, and switch types live right on the keyboard.
 
@@ -123,19 +125,43 @@ All MAD60 HE V2 numbers below were measured on real hardware. Wooting 60HE specs
 
 ---
 
-## Getting Started
+## Step-by-Step Getting Started Guide
 
-### Option 1: Web App (Fastest)
-1. Open **[https://leiifa.pages.dev](https://leiifa.pages.dev)** in Chrome, Edge, Brave, or Opera.
-2. Click **Connect Keyboard** and pick your MAD60 HE V2 in the browser popup.
-3. If you are still on Stock `HE 1.01`, follow the guided **Firmware Hub** steps to back up your settings and upgrade to **Custom `v2.10`**.
+New to this? Follow the steps below for whichever version you want to use.
 
-*(Linux users: click the Linux USB permissions link in the app to copy the one-line `udev` rule for vendor ID `373b`.)*
+### Option 1: Web App (Windows, Linux, and macOS)
+
+1. **Close other keyboard apps** (such as `hub.f.gg` or `leiifa60-he.exe`) so only one app talks to your keyboard at a time.
+2. **Linux users only (one-time USB permission setup)**: Open [https://leiifa.pages.dev](https://leiifa.pages.dev), click the Linux USB help link on the landing screen, and run the one-line `udev` command it shows so your browser can access vendor ID `373b`. Unplug and replug your keyboard once after running it.
+3. **Open the Web App**: Go to **[https://leiifa.pages.dev](https://leiifa.pages.dev)** in a Chromium browser (**Chrome**, **Edge**, **Brave**, or **Opera**). *(Firefox and Safari do not support WebHID.)*
+4. **Connect your keyboard**: Plug in your MAD60 HE V2, click **Connect Keyboard**, pick your keyboard from the browser popup, and click **Connect**.
 
 ### Option 2: Windows Desktop App (100% Offline)
-1. Download **`leiifa60-he.exe`** from the **[Latest Release](https://github.com/Leiifa/Leiifa60-HE/releases/latest)**.
-2. Double-click `leiifa60-he.exe` (no installation needed).
-3. Plug in your MAD60 HE V2. Close any browser tab using the keyboard so the two apps do not fight over USB.
+
+1. **Download the ZIP**: Click the yellow **Download Desktop App** button at the top of this page (or grab **`Leiifa60-HE-v2.10-Windows-x64.zip`** from the **[Latest Release](https://github.com/Leiifa/Leiifa60-HE/releases/latest)**; you can ignore GitHub's `Source code` files).
+2. **Extract the ZIP**: Right-click the downloaded `.zip` file, click **Extract All...**, and extract it to a normal folder (like your Desktop or Documents).
+   *Important: Do not run the app directly from inside the ZIP preview window, or it will not be able to find the bundled `v2.10` firmware and help guides.*
+3. **Close browser tabs using the keyboard**: Close `hub.f.gg` or `leiifa.pages.dev` so the desktop app has clean USB access.
+4. **Plug in your MAD60 HE V2** with a USB cable.
+5. **Launch the app**: Open the extracted `Leiifa60-HE-v2.10` folder and double-click **`leiifa60-he.exe`**.
+   - If Windows shows a blue **"Windows protected your PC"** popup, click **More info**, then click **Run anyway**. This happens only because the app is free and indie-built without a paid signing certificate.
+6. **Check your connection**: Your keyboard status will appear under **MAD60 HE V2** in the left sidebar.
+
+### Upgrading from Stock Firmware (`HE 1.01`) to Custom `v2.10`
+
+If your keyboard is still on the factory MADLIONS firmware (`HE 1.01`), you can upgrade in about 10 seconds inside either app:
+
+1. Open **Setup** in the left sidebar, then click **Firmware**.
+2. **Save a backup of your Stock settings**: Click the backup button to save `stock-default.json`.
+   *(If you think you might ever want to revert to factory Stock firmware later, also keep a copy of the official MAD60 HE V2 Stock `.bin` from MADLIONS/ATK.)*
+3. **Click Upgrade to Custom v2.10**: You do not need to download a separate `.bin` file. Both the Web App and the Desktop ZIP already include the verified `v2.10` firmware and check it automatically before flashing.
+4. **Wait about 10 seconds without unplugging**:
+   - **On the Web App**: Your keyboard briefly switches USB modes (`Stock` -> `Bootloader` -> `Custom v2.10`), so Chrome will ask you to pick the keyboard in the popup when it enters Bootloader mode and once more after it restarts. Just pick it and click **Connect** each time.
+   - **On the Windows Desktop App**: It reconnects on its own.
+5. **Customize and Save**: Set your actuation point, Rapid Trigger, lighting, or mixed switch types (3.4 mm / 3.5 mm / 4.0 mm), then click **Save** in the top-right corner to write your changes to the keyboard.
+
+**What if I unplug the cable by accident mid-flash?**
+Your keyboard is still safe. The original 32 KB factory recovery bootloader is never touched. If an update gets interrupted, the board simply stays in recovery mode (`373B:210D`) where you can reconnect in either app and flash `v2.10` again.
 
 ---
 
