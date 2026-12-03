@@ -55,73 +55,9 @@ Your $30 keyboard is sitting on a genuinely great chipset (a fast 196 MHz Cortex
 
 Flashing the custom **v2.10** firmware wakes up the hardware you already paid for and turns a $30 budget board into something that punches right alongside flagship Hall-effect keyboards.
 
-<table>
-  <tr>
-    <td align="center" width="25%">
-      <h3>~8,237 Hz</h3>
-      <strong>True Hall Scan Rate</strong><br />
-      <sub>2x faster than stock 4,000 Hz</sub>
-    </td>
-    <td align="center" width="25%">
-      <h3>10x+</h3>
-      <strong>Steadier USB Timing</strong><br />
-      <sub>10.9 - 18.8 us vs 190.6 us stock</sub>
-    </td>
-    <td align="center" width="25%">
-      <h3>4.0 mm</h3>
-      <strong>Full Travel Unlocked</strong><br />
-      <sub>0.10 - 4.00 mm per-key range</sub>
-    </td>
-    <td align="center" width="25%">
-      <h3>4 Profiles</h3>
-      <strong>Stored Onboard</strong><br />
-      <sub>128 Advanced Key slots total</sub>
-    </td>
-  </tr>
-</table>
-
-<table>
-  <tr>
-    <td width="50%" valign="top">
-      <strong>True ~8,237 Hz Scanning &amp; Native 8,000 Hz USB</strong><br />
-      Double the stock 4,000 Hz scan rate with 1:1 native 8 kHz USB polling, zero deadband, no 1 ms filter lag, and over 10x lower USB jitter (<code>10.9 - 18.8 us</code>).
-    </td>
-    <td width="50%" valign="top">
-      <strong>4.0 mm Travel Unlock &amp; Custom Actuation Range</strong><br />
-      Break past the official app's <code>3.5 mm</code> cap. Dial in every key's actuation point across <code>0.10 mm - 4.00 mm</code> in <code>0.01 mm</code> steps, and mix <code>3.4 mm</code> (Raptor HE V2 / Magnetic Jade), <code>3.5 mm</code>, and <code>4.0 mm</code> switches on the same board. In <strong>v2.10</strong>, your switch layout is saved directly on the keyboard so Desktop and Web always agree.
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <strong>Continuous Rapid Trigger</strong><br />
-      Keys react and reset the instant your finger moves (down to <code>0.01 mm</code> sensitivity), with optional separate press and release sensitivity per key.
-    </td>
-    <td width="50%" valign="top">
-      <strong>Real Tachyon Mode</strong><br />
-      Actually pauses animated RGB traffic so the chip puts all of its focus on input speed, while still keeping static lighting and Caps Lock / Fn indicators working.
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <strong>4 Onboard Profiles (P1 - P4)</strong><br />
-      Store four completely different setups directly on the keyboard (for FPS, rhythm games, typing, or work) and switch between them anytime with no app running.
-    </td>
-    <td width="50%" valign="top">
-      <strong>32 Advanced Key Slots per Profile (128 Total)</strong><br />
-      Full support for Rappy Snappy, SOCD (Null Bind), Dynamic Keystroke (DKS), Mod Tap, Toggle Key, and 128-node onboard macros.
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <strong>Layered RGB Studio &amp; Smart Indicators</strong><br />
-      Combine a base color or per-key paint with up to <strong>4 live effect layers</strong> (including Live RT Depth Glow), plus custom Caps Lock and Fn layer highlights.
-    </td>
-    <td width="50%" valign="top">
-      <strong>Analog Xbox Gamepad &amp; Draft-First Safety</strong><br />
-      Map magnetic keys to smooth analog joysticks and triggers with custom response curves. Edit freely with full Undo/Redo (<code>Ctrl+Z</code> / <code>Ctrl+Y</code>), review your diff, and only write when you click <strong>Save</strong>.
-    </td>
-  </tr>
-</table>
+<p align="center">
+  <img src="docs/screenshots/v210-unlocks.png" alt="What Custom v2.10 Unlocks on Your MAD60 HE V2: ~8,237 Hz true scan rate, 10.9 us USB jitter, 0.10 - 4.00 mm actuation unlock, Continuous Rapid Trigger, Real Tachyon Mode, 4 onboard profiles, 128 Advanced Key slots, 4-Layer RGB, and Analog Xbox Gamepad" width="100%" />
+</p>
 
 ---
 
