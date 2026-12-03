@@ -39,9 +39,21 @@ Both the desktop app and the web app work with the **v2.10** custom firmware and
 
 ---
 
+## Why replace the factory firmware?
+
+The MAD60 HE V2 actually has solid hardware inside (a fast 196 MHz Cortex-M4F chip with native High-Speed USB), which makes the factory `HE 1.01` firmware even more frustrating. After testing and inspecting the stock firmware directly on the board, here is what it is actually doing out of the box:
+
+- **Half-speed scanning dressed up as 8 kHz**: It sends USB reports at 8,000 Hz, but the board only scans your switches at **4,000 Hz** (so half the USB polls just repeat stale data) and puts a **1 ms filter and deadband** on top of every key.
+- **Noisy, inconsistent USB timing**: Measured USB jitter on stock firmware sits at **190.6 us**, over 10x rougher than what the hardware is actually capable of.
+- **"Competitive Mode" is a placebo**: Turning Competitive Mode on in the official driver does not change how the keyboard scans or triggers keys at all. It only flips a flag so the website unlocks `0.01 mm` sliders, while the firmware quietly clamps Rapid Trigger back up to `0.02 mm` across most of the keystroke anyway.
+- **Locked down and buggy switch support**: The official web app locks the whole keyboard to `3.5 mm` switches even if you swap in `3.4 mm` or `4.0 mm` switches, and two of the stock firmware's own switch slots (types 10 and 11) were left uninitialized and turn any key assigned to them completely dead (`0 mm`).
+- **Barebones features and no updates**: You only get 1 onboard profile, basic Rapid Trigger (no Continuous Rapid Trigger), basic single-effect lighting, no analog gamepad mode, and MADLIONS never released a single update past `HE 1.01`.
+
+---
+
 ## What this unlocks on your MAD60 HE V2
 
-The MAD60 HE V2 already has great hardware inside, but the factory firmware (`HE 1.01`) leaves a lot of performance on the table. Upgrading to the custom **v2.10** firmware gives you:
+Upgrading that same MAD60 HE V2 hardware to the custom **v2.10** firmware fixes all of the above and gives you:
 
 - **Faster, cleaner key response**: True **~8,237 Hz** Hall-effect scanning (double the stock 4,000 Hz scan rate), native 8,000 Hz USB polling, and zero deadband or 1 ms filter lag.
 - **Continuous Rapid Trigger**: Keys react and reset the instant your finger moves, with optional separate press and release sensitivity.
