@@ -82,19 +82,21 @@ export function ActuationView() {
     });
   }, [draft, getTravelMm]);
 
-  // Focus key for the vertical live depth meter (unconditional hook before early return)
-  const activeDepthKeyIdx = useMemo(() => {
-    let best = sampleIdx;
-    let bestD = depthsMm[sampleIdx] ?? 0;
+  // Focus key for the vertical live depth meter: deepest actively pressed key,
+  // falling back to the selected key only when user has an explicit selection.
+  const activeDepthKeyIdx = useMemo<number | null>(() => {
+    let best: number | null = null;
+    let bestD = 0.05;
     for (let i = 0; i < KEYS_61.length; i++) {
       const d = depthsMm[i] ?? 0;
-      if (d > bestD + 0.02) {
+      if (d > bestD) {
         bestD = d;
         best = i;
       }
     }
-    return best;
-  }, [depthsMm, sampleIdx]);
+    if (best !== null) return best;
+    return targets.length > 0 ? targets[0] : null;
+  }, [depthsMm, targets]);
 
   if (!draft) {
     return (
@@ -251,14 +253,13 @@ export function ActuationView() {
     );
   };
 
-  const meterKey = KEYS_61[activeDepthKeyIdx] ?? KEYS_61[16];
-  const meterTravel = getTravelMm(meterKey.index);
-  const meterDepth = depthsMm[meterKey.index] ?? 0;
-  const meterAct = displayMmFor(
-    draft.actuation[meterKey.index].actuationPoint,
-    meterTravel,
-  );
-  const meterActuated = meterDepth >= meterAct && meterDepth > 0.04;
+  const meterKey = activeDepthKeyIdx !== null ? KEYS_61[activeDepthKeyIdx] ?? null : null;
+  const meterTravel = meterKey ? getTravelMm(meterKey.index) : 3.5;
+  const meterDepth = meterKey ? (depthsMm[meterKey.index] ?? 0) : 0;
+  const meterAct = meterKey
+    ? displayMmFor(draft.actuation[meterKey.index].actuationPoint, meterTravel)
+    : null;
+  const meterActuated = meterAct !== null && meterDepth >= meterAct && meterDepth > 0.04;
 
   return (
     <div className="flex flex-col gap-4 w-full">
@@ -579,26 +580,37 @@ export function ActuationView() {
                     backgroundColor: meterActuated ? accentHex : '#64748B',
                   }}
                 />
-                <div
-                  className="absolute left-0 right-0 h-[2.5px] bg-ink"
-                  style={{
-                    top: `${Math.min(98, (meterAct / meterTravel) * 100)}%`,
-                  }}
-                  title={`Actuation: ${meterAct.toFixed(2)} mm`}
-                />
+                {meterAct !== null && (
+                  <div
+                    className="absolute left-0 right-0 h-[2.5px] bg-ink"
+                    style={{
+                      top: `${Math.min(98, (meterAct / meterTravel) * 100)}%`,
+                    }}
+                    title={`Actuation: ${meterAct.toFixed(2)} mm`}
+                  />
+                )}
               </div>
             </div>
 
             <div className="flex flex-col gap-1 min-w-[116px]">
-              <CapsLabel>Key {meterKey.label}</CapsLabel>
+              <CapsLabel>{meterKey ? `Key ${meterKey.label}` : 'Press any key'}</CapsLabel>
               <div className="font-mono text-[22px] font-bold text-ink tabular-nums leading-tight">
                 {meterDepth.toFixed(2)}
                 <span className="ml-1 text-[11.5px] font-normal text-muted">
                   mm
                 </span>
               </div>
-              <SpecRow label="Threshold" value={`${meterAct.toFixed(2)} mm`} mono />
-              <SpecRow label="Travel" value={`${meterTravel.toFixed(1)} mm`} mono last />
+              <SpecRow
+                label="Threshold"
+                value={meterAct !== null ? `${meterAct.toFixed(2)} mm` : '–'}
+                mono
+              />
+              <SpecRow
+                label="Travel"
+                value={meterKey ? `${meterTravel.toFixed(1)} mm` : '–'}
+                mono
+                last
+              />
             </div>
           </div>
         </Card>

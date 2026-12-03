@@ -453,11 +453,11 @@ export function StudioProvider({ children }: { children: ReactNode }) {
 
   const [activeTab, setActiveTabState] = useState<StudioTab>('quick');
   const [selectedKeys, setSelectedKeysState] = useState<Set<number>>(
-    () => new Set([16]), // W key
+    () => new Set<number>(),
   );
-  const [selectedKeyIndex, setSelectedKeyIndexState] = useState<number>(16);
-  const selectionAnchorRef = useRef<number>(16);
-  const selectedKeyIndexRef = useRef<number>(16);
+  const [selectedKeyIndex, setSelectedKeyIndexState] = useState<number>(0);
+  const selectionAnchorRef = useRef<number>(0);
+  const selectedKeyIndexRef = useRef<number>(0);
   const selectedKeysRef = useRef<Set<number>>(selectedKeys);
 
   const [calibration, setCalibration] = useState<CalibrationSession | null>(null);
