@@ -41,7 +41,7 @@ Both the desktop app and the web app work with the **LeiifaMLv2 v2.10** firmware
 
 ## Why replace the factory firmware?
 
-Your $30 keyboard is sitting on a genuinely great chipset (a fast 196 MHz Cortex-M4F with native High-Speed USB), and the factory `HE 1.01` firmware is completely wasting it. After testing and inspecting the stock firmware directly on the board, here is what it is actually doing out of the box:
+Your $50 keyboard is sitting on a genuinely great chipset (a fast 196 MHz Cortex-M4F with native High-Speed USB), and the factory `HE 1.01` firmware is completely wasting it. After testing and inspecting the stock firmware directly on the board, here is what it is actually doing out of the box:
 
 - **Half-speed scanning dressed up as 8 kHz**: It sends USB reports at 8,000 Hz, but the board only scans your switches at **4,000 Hz** (so half the USB polls just repeat stale data) and puts a **1 ms filter and deadband** on top of every key.
 - **Noisy, inconsistent USB timing**: Measured USB jitter on stock firmware sits at **190.6 us**, over 10x rougher than what this chip is actually capable of.
