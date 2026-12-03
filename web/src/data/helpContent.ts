@@ -130,7 +130,7 @@ export const HELP_POPOVERS: Readonly<Record<HelpTopicId, HelpPopover>> = {
   },
   lightingIndicators: {
     id: 'lightingIndicators',
-    title: 'Caps Lock & Fn Indicators (v2.09)',
+    title: 'Caps Lock & Fn Indicators (LeiifaMLv2)',
     paragraphs: [
       'Lights Caps Lock whenever host Caps Lock is active, and highlights mapped keys while holding Fn 1, Fn 2, or Fn 3.',
       'Choose a single layer color or automatic Smart Groups (Nav, F-Keys, Media, Profiles/Sys) with optional Active Profile highlight and Tachyon-safe event updates.',
@@ -141,7 +141,7 @@ export const HELP_POPOVERS: Readonly<Record<HelpTopicId, HelpPopover>> = {
     title: 'Real Tachyon Mode',
     paragraphs: [
       'Freezes RGB animations and stops periodic SPI LED frame traffic for minimum scan-loop jitter during competitive play.',
-      'Static key lighting stays lit, and with v2.09 "Show in Tachyon" enabled, Caps/Fn indicators still update cleanly on key events.',
+      'Static key lighting stays lit, and with "Show in Tachyon" enabled, LeiifaMLv2 Caps/Fn indicators still update cleanly on key events.',
     ],
   },
   brightnessCap: {
@@ -220,7 +220,7 @@ export const HELP_POPOVERS: Readonly<Record<HelpTopicId, HelpPopover>> = {
     id: 'firmwareUpdater',
     title: 'Verified Firmware Updater',
     paragraphs: [
-      'Upgrade from Stock HE 1.01 to Custom v2.09, update Custom builds, or revert to your verified official Stock HE 1.01 image directly in the browser.',
+      'Upgrade from Stock (HE 1.01) to LeiifaMLv2 v2.10, update LeiifaMLv2 builds, or revert to your verified official Stock HE 1.01 image directly in the browser.',
       'Every image is cryptographically verified offline before flashing, and the 32 KB factory DuckBread bootloader at 0x08000000 is never touched.',
     ],
   },
@@ -278,14 +278,14 @@ export const HELP_SECTIONS: readonly HelpGuideSection[] = [
   },
   {
     id: 'lighting-tachyon',
-    title: 'Lighting Studio, v2.09 Indicators & Tachyon Mode',
+    title: 'Lighting Studio, Smart Indicators & Tachyon Mode',
     category: 'Lighting',
     icon: 'lighting',
     summary: 'Stack Base + 4 FX layers, configure Caps Lock & Fn Smart Group indicators, or enable Real Tachyon.',
     bullets: [
       'Combine a Base Layer (Off, Solid, Gradient, or Per-Key Paint) with up to 4 stackable Effect Layers, including Live RT Depth Glow, Rainbow Wave, Breathing, Reactive Fade, and Shockwave Ripple.',
-      'v2.09 Smart Indicators light Caps Lock when active and highlight mapped keys while holding Fn 1–3, either in one layer color or automatic Smart Groups (Nav, F-Keys, Media, Profiles/Sys) with Active Profile highlight.',
-      'Real Tachyon Mode freezes animated effects to eliminate continuous SPI LED frame traffic for lowest scan jitter. With "Show in Tachyon" enabled, v2.09 indicators still update cleanly on key events.',
+      'LeiifaMLv2 Smart Indicators light Caps Lock when active and highlight mapped keys while holding Fn 1–3, either in one layer color or automatic Smart Groups (Nav, F-Keys, Media, Profiles/Sys) with Active Profile highlight.',
+      'Real Tachyon Mode freezes animated effects to eliminate continuous SPI LED frame traffic for lowest scan jitter. With "Show in Tachyon" enabled, LeiifaMLv2 indicators still update cleanly on key events.',
       'Global brightness is capped at 70% by default for rock-solid USB power; unlock 100% only on a direct, high-power USB-C port.',
     ],
     tags: ['rgb', 'lighting', 'indicators', 'caps lock', 'fn', 'tachyon', 'brightness', '70%', '100%'],
@@ -326,12 +326,12 @@ export const HELP_SECTIONS: readonly HelpGuideSection[] = [
     summary: 'Zero-install USB communication via Chromium WebHID, plus one-line Linux udev setup.',
     bullets: [
       'WebHID requires a Chromium-based desktop browser (Google Chrome 89+, Microsoft Edge 89+, Opera, or Brave) served over HTTPS (or localhost). Firefox and Safari do not support WebHID.',
-      'Each USB mode (Stock 373B:1122, Custom 373B:1123, Bootloader 373B:210D) has its own USB Product ID, so the browser asks you to click your keyboard once when switching modes during firmware flashing.',
+      'Each USB mode (Stock 373B:1122, LeiifaMLv2 373B:1123, Bootloader 373B:210D) has its own USB Product ID, so the browser asks you to click your keyboard once when switching modes during firmware flashing.',
       'Close the desktop Leiifa60 HE app or any other keyboard configurator before connecting in the browser so the Raw HID interface is not exclusively locked.',
       'On Linux, add the udev rule below and replug your keyboard so Chromium can open hidraw devices for Vendor ID 373B without root:',
     ],
     codeBlock: {
-      label: 'Linux udev rule (VID 373B · Stock, Custom & Bootloader)',
+      label: 'Linux udev rule (VID 373B · Stock, LeiifaMLv2 & Bootloader)',
       code: HELP_LINUX_UDEV_INSTALL_CMD,
     },
     tags: ['webhid', 'chrome', 'edge', 'firefox', 'safari', 'linux', 'udev', '373b', 'permissions', 'hidraw'],
@@ -343,12 +343,12 @@ export const HELP_SECTIONS: readonly HelpGuideSection[] = [
     icon: 'warning',
     summary: 'How verified DuckBread IAP flashing protects your keyboard, plus last-resort BOOT0 recovery.',
     bullets: [
-      'Every firmware image is verified locally before a single byte is erased: VID:PID header, payload checksum, 0x08010000 load base, Cortex-M4 vector table, non-looping Page-0 fault handlers, and Page-0 MD60 self-CRC32 for Custom builds.',
+      'Every firmware image is verified locally before a single byte is erased: VID:PID header, payload checksum, 0x08010000 load base, Cortex-M4 vector table, non-looping Page-0 fault handlers, and Page-0 MD60 self-CRC32 for LeiifaMLv2 builds.',
       'The factory 32 KB DuckBread IAP bootloader (0x08000000–0x08007FFF) is never erased or overwritten. If a cable is bumped mid-flash, the board stays in Bootloader Mode (373B:210D) so you can simply reconnect and flash again.',
       'Before upgrading from Stock HE 1.01, download your stock-default.json configuration backup and optionally save the official Stock HE 1.01 .bin from ATK’s CDN so you can revert anytime.',
       'Last-resort hardware recovery (AT32 ROM USB DFU 2E3C:DF11): if your board ever fails to enumerate as 373B:1122/1123/210D, unplug USB-C, hold the physical BOOT0 pad/switch on the PCB while reconnecting USB-C, and restore using Artery ISP/DFU tools or the native desktop madctl CLI.',
     ],
-    tags: ['firmware', 'flash', 'iap', '210d', 'boot0', 'dfu', '2e3c', 'df11', 'recovery', 'brick', 'stock', 'v2.09'],
+    tags: ['firmware', 'flash', 'iap', '210d', 'boot0', 'dfu', '2e3c', 'df11', 'recovery', 'brick', 'stock', 'v2.10', 'leiifamlv2'],
   },
   {
     id: 'native-desktop-app',
@@ -357,9 +357,9 @@ export const HELP_SECTIONS: readonly HelpGuideSection[] = [
     icon: 'doc',
     summary: 'Need offline flashing, full Stock HE 1.01 tuning, or non-Chromium access? Use the native app.',
     bullets: [
-      'Leiifa60 HE Web provides the complete Custom v2.09 studio plus Lean Stock upgrade, backup/restore, and verified IAP flashing straight in your browser.',
+      'Leiifa60 HE Web provides the complete LeiifaMLv2 v2.10 studio plus Lean Stock upgrade, backup/restore, and verified IAP flashing straight in your browser.',
       'The native Rust desktop app (leiifa60-he.exe) and CLI (madctl) share the exact same protocol, backup JSON format, and Obsidian-Slate design, and also support full offline operation and Windows Sleep/Power APIs.',
-      'JSON backups exported from Leiifa60 HE Web (4-profile Custom backups and Stock stock-default.json backups) are 100% compatible with the desktop app.',
+      'JSON backups exported from Leiifa60 HE Web (4-profile LeiifaMLv2 backups and Stock stock-default.json backups) are 100% compatible with the desktop app.',
     ],
     tags: ['desktop', 'native', 'exe', 'madctl', 'offline', 'rust', 'backup', 'compatible'],
   },
@@ -386,7 +386,7 @@ export const HELP_FAQ: readonly HelpFaqItem[] = [
     id: 'faq-browser-picker-twice',
     question: 'Why does Chrome ask me to select the keyboard again during a firmware flash?',
     answer:
-      'WebHID scopes permissions per USB Product ID. When your keyboard reboots from Stock (373B:1122) or Custom (373B:1123) into DuckBread IAP Bootloader (373B:210D), it enumerates as a different USB PID, so the browser requires a single click to authorize the bootloader interface.',
+      'WebHID scopes permissions per USB Product ID. When your keyboard reboots from Stock (373B:1122) or LeiifaMLv2 (373B:1123) into DuckBread IAP Bootloader (373B:210D), it enumerates as a different USB PID, so the browser requires a single click to authorize the bootloader interface.',
     category: 'Browser & USB',
     tags: ['webhid', 'picker', 'bootloader', '210d', 'permission'],
   },
@@ -402,7 +402,7 @@ export const HELP_FAQ: readonly HelpFaqItem[] = [
     id: 'faq-chip-vs-local',
     question: 'Which settings are stored on the keyboard vs. in my browser?',
     answer:
-      'All 4 profiles (actuation, Rapid Trigger, 4-layer keymaps, 32 Advanced Keys, 128-node macros, Analog Gamepad, RGB layers, v2.09 indicators, Tachyon, 1/8 kHz polling) live directly in the keyboard’s onboard flash. Profile nicknames/icons, per-key switch travel labels (3.4/3.5/4.0 mm), accent color, and White/Black finish are stored in browser localStorage and exported inside your JSON backups.',
+      'All 4 profiles (actuation, Rapid Trigger, 4-layer keymaps, 32 Advanced Keys, 128-node macros, Analog Gamepad, RGB layers, LeiifaMLv2 indicators, switch types, Tachyon, 1/8 kHz polling) live directly in the keyboard’s onboard flash. Profile nicknames/icons, accent color, and White/Black finish are stored in browser localStorage and exported inside your JSON backups.',
     category: 'Performance',
     tags: ['storage', 'localstorage', 'flash', 'eeprom', 'nicknames', 'backup'],
   },
@@ -410,7 +410,7 @@ export const HELP_FAQ: readonly HelpFaqItem[] = [
     id: 'faq-unplugged-mid-flash',
     question: 'What happens if USB disconnects or my tab closes while flashing?',
     answer:
-      'The 32 KB factory bootloader at 0x08000000 is never erased, and Custom v2.09 includes a Page-0 MD60 self-CRC32 check. If flashing is interrupted, the keyboard stays safely in Bootloader Mode (373B:210D); just reconnect in the Firmware tab and flash again.',
+      'The 32 KB factory bootloader at 0x08000000 is never erased, and LeiifaMLv2 v2.10 includes a Page-0 MD60 self-CRC32 check. If flashing is interrupted, the keyboard stays safely in Bootloader Mode (373B:210D); just reconnect in the Firmware tab and flash again.',
     category: 'Firmware & Recovery',
     tags: ['unplug', 'brick', 'interrupt', 'recovery', '210d', 'crc32'],
   },
@@ -483,7 +483,7 @@ export const HELP_GLOSSARY: readonly GlossaryTerm[] = [
   {
     term: 'Real Tachyon Mode',
     short: 'Tachyon',
-    definition: 'Halts continuous SPI RGB animation frames to minimize scan-loop jitter while keeping static LEDs and v2.09 event indicators crisp.',
+    definition: 'Halts continuous SPI RGB animation frames to minimize scan-loop jitter while keeping static LEDs and LeiifaMLv2 event indicators crisp.',
     category: 'Lighting',
   },
   {

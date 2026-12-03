@@ -150,7 +150,7 @@ export const FALLBACK_MANIFEST: FirmwareManifest = {
     pages: 24,
     sha256: '0BF66018EA0B3F68DA3585DA4B23833F233CE54D3CC00C734CF8392307002F2E',
     releaseNotes:
-      'Stage 4 8.2 kHz libhmk firmware with onboard per-key switch type persistence (0xEC/0xED SWT1), Caps Lock & Fn Layer RGB indicators, Tachyon-safe updates, 4-layer RGB engine, 4 profiles, SOCD/Rappy Snappy/DKS/Tap-Hold/Toggle/Macros, and Page-0 MD60 power-outage self-CRC32.',
+      'LeiifaMLv2 v2.10 (8.2 kHz Hall-effect firmware) with onboard per-key switch type persistence (0xEC/0xED SWT1), Caps Lock & Fn Layer RGB indicators, Tachyon-safe updates, 4-layer RGB engine, 4 profiles, SOCD/Rappy Snappy/DKS/Tap-Hold/Toggle/Macros, and Page-0 MD60 power-outage self-CRC32.',
   },
   stock: {
     version: 'HE 1.01',
@@ -730,7 +730,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     const target =
       sourceRef.current === 'demo' ? demoRef.current : libhmkRef.current;
     if (!target) {
-      addToast('bad', 'Save failed', 'No Custom libhmk device is connected.');
+      addToast('bad', 'Save failed', 'No LeiifaMLv2 device is connected.');
       return null;
     }
 
@@ -1085,7 +1085,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         addToast(
           'ok',
           'Connected in Stock HE 1.01 mode',
-          'Opened Firmware Hub for backup, verification, and Custom v2.10 upgrade.',
+          'Opened Firmware Hub for backup, verification, and LeiifaMLv2 v2.10 upgrade.',
         );
       } else if (detectedMode === 'bootloader') {
         setDraftState(null);
@@ -1093,7 +1093,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         addToast(
           'warn',
           'Bootloader Recovery Mode (373B:210D)',
-          'Ready to flash verified Custom v2.10 or user-supplied Stock HE 1.01.',
+          'Ready to flash verified LeiifaMLv2 v2.10 or user-supplied Stock HE 1.01.',
         );
       }
     },
@@ -1321,7 +1321,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       const target =
         sourceRef.current === 'demo' ? demoRef.current : libhmkRef.current;
       if (!target) {
-        addToast('bad', 'Calibration unavailable', 'Connect in Custom libhmk mode first.');
+        addToast('bad', 'Calibration unavailable', 'Connect in LeiifaMLv2 mode first.');
         return;
       }
 
@@ -1404,7 +1404,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
             onProgress: (msg) => onProgress?.(msg),
           });
         } else {
-          throw new Error('Connect in Custom libhmk mode to export a 4-profile backup.');
+          throw new Error('Connect in LeiifaMLv2 mode to export a 4-profile backup.');
         }
 
         const dateTag = new Date().toISOString().slice(0, 10);
@@ -1428,7 +1428,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     (backup: LibhmkBackup, applyPrefs = true) => {
       const currentDraft = draftStateRef.current;
       if (!currentDraft) {
-        addToast('warn', 'No active Custom session', 'Connect in Custom mode first.');
+        addToast('warn', 'No active LeiifaMLv2 session', 'Connect in LeiifaMLv2 mode first.');
         return;
       }
 
@@ -1658,7 +1658,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     }
 
     if (modeRef.current === 'custom') {
-      if (!libhmkRef.current) throw new Error('Custom libhmk client not connected.');
+      if (!libhmkRef.current) throw new Error('LeiifaMLv2 device not connected.');
       libhmkRef.current.stopDepthPolling();
       setIsPolling(false);
       await libhmkRef.current.rebootToBootloader();

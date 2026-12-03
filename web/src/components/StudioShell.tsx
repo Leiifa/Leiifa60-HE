@@ -148,11 +148,11 @@ export function StudioShell() {
   } else if (mode === 'custom') {
     const ver = draft?.versionString ?? manifest.custom.version;
     const rate = draft?.options.highPollingRateEnabled ? '8 kHz' : '1 kHz';
-    fwPillText = isCustomLatest ? `Custom ${ver}` : `Custom ${ver} · Update`;
+    fwPillText = isCustomLatest ? `LeiifaMLv2 ${ver}` : `LeiifaMLv2 ${ver} · Update`;
     fwPillCompactText = ver;
     fwPillTone = isCustomLatest ? 'ok' : 'warn';
     fwNeedsAttention = !isCustomLatest;
-    sidebarStatusText = `Custom · ${rate}`;
+    sidebarStatusText = `LeiifaMLv2 · ${rate}`;
     sidebarStatusTone = 'ok';
   }
 
@@ -188,17 +188,17 @@ export function StudioShell() {
 
   const lockedTitle =
     mode === 'stock'
-      ? 'Custom Firmware Required'
+      ? 'LeiifaMLv2 Firmware Required'
       : mode === 'bootloader'
       ? 'Keyboard in Bootloader Mode'
-      : 'Custom Firmware Required';
+      : 'LeiifaMLv2 Firmware Required';
 
   const lockedDescription =
     mode === 'stock'
-      ? `Your keyboard is currently running Stock ${manifest.stock.version}. Upgrade to Leiifa60 HE Custom ${manifest.custom.version} to configure ${currentTabTitle} and unlock per-key Hall tuning.`
+      ? `Your keyboard is currently running Stock (${manifest.stock.version}). Upgrade to LeiifaMLv2 ${manifest.custom.version} to configure ${currentTabTitle} and unlock per-key Hall tuning.`
       : mode === 'bootloader'
-      ? `Your keyboard is in recovery bootloader mode. Flash Leiifa60 HE Custom ${manifest.custom.version} in the Firmware Hub to unlock ${currentTabTitle}.`
-      : `Connect a keyboard running Leiifa60 HE Custom ${manifest.custom.version} to configure ${currentTabTitle}.`;
+      ? `Your keyboard is in recovery bootloader mode. Flash LeiifaMLv2 ${manifest.custom.version} in the Firmware Hub to unlock ${currentTabTitle}.`
+      : `Connect a keyboard running LeiifaMLv2 ${manifest.custom.version} to configure ${currentTabTitle}.`;
 
   const closeMobileNav = useCallback(() => setMobileNavOpen(false), []);
 
@@ -282,7 +282,7 @@ export function StudioShell() {
                 onChange={handleNarrowDemoChange}
                 size="xs"
                 options={[
-                  { value: 'custom', label: 'Custom' },
+                  { value: 'custom', label: 'LeiifaMLv2' },
                   { value: 'stock', label: 'Stock' },
                   { value: 'bootloader', label: 'Bootloader' },
                 ]}
@@ -305,7 +305,7 @@ export function StudioShell() {
                 <div className="flex flex-col gap-4">
                   <CardTitle
                     icon="backup"
-                    subtitle={`${currentTabTitle} requires Leiifa60 HE Custom firmware (${manifest.custom.version}).`}
+                    subtitle={`${currentTabTitle} requires LeiifaMLv2 firmware (${manifest.custom.version}).`}
                   >
                     {lockedTitle}
                   </CardTitle>

@@ -194,6 +194,7 @@ npm run build    # production bundle in web/dist/
 
 ```powershell
 cd firmware/libhmk
+python setup.py -k mad60he-v2   # generates platformio.ini (gitignored)
 pio run -e mad60he-v2
 ```
 

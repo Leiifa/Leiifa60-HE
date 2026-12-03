@@ -263,9 +263,9 @@ export function QuickSettingsView() {
 
   if (!draft) {
     return (
-      <InfoBox tone="neutral" icon="info" title="Custom libhmk Mode Required">
-        Connect your MAD60 HE V2 in Custom <code className="font-mono">libhmk</code> mode (
-        <code className="font-mono">373B:1123</code>) or switch Demo Mode to Custom v2.09.
+      <InfoBox tone="neutral" icon="info" title="LeiifaMLv2 Mode Required">
+        Connect your MAD60 HE V2 in LeiifaMLv2 mode (
+        <code className="font-mono">373B:1123</code>) or switch Demo Mode to LeiifaMLv2.
       </InfoBox>
     );
   }

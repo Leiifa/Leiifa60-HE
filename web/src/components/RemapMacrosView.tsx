@@ -421,7 +421,7 @@ export function RemapMacrosView() {
       <div className="rounded-xl border border-[#1E2430] bg-[#12161E] p-5">
         <div className="text-[15px] font-semibold text-ink">Remap & Macros</div>
         <p className="mt-2 text-[13px] text-muted">
-          Connect a keyboard running Custom v2.09 firmware (or enter Demo Mode) to remap keys and edit 128-node macros.
+          Connect a keyboard running LeiifaMLv2 firmware (or enter Demo Mode) to remap keys and edit 128-node macros.
         </p>
       </div>
     );

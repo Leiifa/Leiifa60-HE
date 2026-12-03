@@ -99,7 +99,7 @@ export function HelpView() {
                 {source === 'demo' && <StatusPill tone="accent">Demo Mode</StatusPill>}
               </div>
               <p className="mt-0.5 text-[12.5px] text-muted">
-                Plain-English guide to Hall-Effect tuning, 32-Slot Advanced Keys, v2.09 Lighting,
+                Plain-English guide to Hall-Effect tuning, 32-Slot Advanced Keys, LeiifaMLv2 Lighting,
                 WebHID permissions, and brick-proof IAP recovery.
               </p>
             </div>
@@ -316,7 +316,7 @@ export function HelpView() {
 
           <div className="border-t border-[#1E2430] pt-1">
             <SpecRow label="Supported Hardware" value="MADLIONS MAD60 HE V2 Ultra (AT32F405RCT7)" />
-            <SpecRow label="Custom v2.09 USB ID" value="373B:1123 (0xFFAB / 0x00AB)" mono />
+            <SpecRow label="LeiifaMLv2 USB ID" value="373B:1123 (0xFFAB / 0x00AB)" mono />
             <SpecRow label="Stock HE 1.01 USB ID" value="373B:1122 (0xFF60 / 0x0061)" mono />
             <SpecRow label="DuckBread IAP Bootloader" value="373B:210D (0x00FF / 0x0001)" mono />
             <SpecRow label="Last-Resort ROM DFU" value="2E3C:DF11 (BOOT0 PCB pad)" mono last />
@@ -373,7 +373,7 @@ export function HelpView() {
                 >
                   Firmware Hub
                 </button>{' '}
-                to reflash Custom v2.09 or your verified Stock HE 1.01 image.
+                to reflash LeiifaMLv2 v2.10 or your verified Stock HE 1.01 image.
               </p>
               <p>
                 <strong className="text-ink">Tier 2: Hardware BOOT0 DFU (2E3C:DF11)</strong> ·{' '}

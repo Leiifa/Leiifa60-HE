@@ -887,7 +887,7 @@ function describeOp(op: DraftWriteOp): string {
     case 'set_rgb_state':
       return 'Writing global RGB state…';
     case 'set_rgb_indicators':
-      return 'Writing v2.09 Caps/Fn RGB indicators…';
+      return 'Writing LeiifaMLv2 Caps/Fn RGB indicators…';
   }
 }
 

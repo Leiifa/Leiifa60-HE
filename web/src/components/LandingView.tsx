@@ -314,7 +314,7 @@ export function LandingView({
 
         <div className="flex items-center gap-4 sm:gap-5 text-[12.5px]">
           <span className="font-mono text-[12px] text-faint">
-            v2.09 · WebHID
+            LeiifaMLv2 v2.10 · WebHID
           </span>
           <button
             type="button"
@@ -538,7 +538,7 @@ export function LandingView({
               <span>Supported USB IDs & technical details</span>
             </summary>
             <div className="mt-1.5 flex flex-wrap gap-x-5 gap-y-1 font-mono text-[11px] text-muted">
-              <span>373B:1123 Custom · 373B:1122 Stock · 373B:210D IAP · V1 1053–105D blocked</span>
+              <span>373B:1123 LeiifaMLv2 · 373B:1122 Stock · 373B:210D IAP · V1 1053–105D blocked</span>
               <span>Load base 0x08010000 (32 KB recovery untouched)</span>
               <span>Close leiifa60-he.exe, madctl, and hub.f.gg before connecting</span>
             </div>

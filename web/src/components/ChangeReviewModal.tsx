@@ -28,7 +28,7 @@ const AREA_META: Record<DraftChangeArea, { label: string; icon: IconName }> = {
   macros: { label: 'Macros (128-Node Pool)', icon: 'doc' },
   gamepad: { label: 'Analog Gamepad', icon: 'mouse' },
   lighting: { label: 'Layered RGB Lighting', icon: 'lighting' },
-  indicators: { label: 'v2.09 Smart Indicators', icon: 'fx-reactive' },
+  indicators: { label: 'Smart Indicators', icon: 'fx-reactive' },
 };
 
 export function ChangeReviewModal({

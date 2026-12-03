@@ -453,7 +453,7 @@ export function SettingsBackupView() {
 
           {!isCustom ? (
             <InfoBox tone="neutral" icon="keyboard">
-              Connect a MAD60 HE V2 in Custom v2.09 mode (or enter Demo Mode) to adjust USB polling
+              Connect a MAD60 HE V2 in LeiifaMLv2 mode (or enter Demo Mode) to adjust USB polling
               rate, Tachyon Mode, LED rail cap, and onboard profiles.
             </InfoBox>
           ) : (
@@ -463,7 +463,7 @@ export function SettingsBackupView() {
                 <SpecRow label="Device" value={deviceName} />
                 <SpecRow
                   label="Firmware"
-                  value={`Custom ${draft.versionString}${source === 'demo' ? ' (Demo)' : ''}`}
+                  value={`LeiifaMLv2 ${draft.versionString}${source === 'demo' ? ' (Demo)' : ''}`}
                   mono
                 />
                 <SpecRow
@@ -564,7 +564,7 @@ export function SettingsBackupView() {
                       </div>
                       <div className="text-[11.5px] text-muted">
                         Freezes animated RGB frames for minimum scan jitter while keeping static LEDs
-                        & v2.09 indicators crisp.
+                        & LeiifaMLv2 indicators crisp.
                       </div>
                     </div>
                     <Switch
@@ -926,13 +926,13 @@ export function SettingsBackupView() {
           </CardTitle>
 
           <div className="border-t border-[#1E2430] pt-1">
-            <SpecRow label="Bundled Custom" value="v2.09 (8.2 kHz · MD60 CRC32)" mono />
+            <SpecRow label="Bundled Firmware" value="LeiifaMLv2 v2.10 (8.2 kHz · MD60 CRC32)" mono />
             <SpecRow label="Factory Bootloader" value="373B:210D (Never erased)" mono />
             <SpecRow label="Stock Revert" value="Official CDN + Local Verify" last />
           </div>
 
           <p className="text-[12px] leading-relaxed text-muted">
-            Switch between Custom v2.09 and verified Stock HE 1.01, save your Stock backup, or
+            Switch between LeiifaMLv2 v2.10 and verified Stock HE 1.01, save your Stock backup, or
             recover from Bootloader Mode cleanly.
           </p>
 

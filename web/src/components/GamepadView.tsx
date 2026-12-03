@@ -184,7 +184,7 @@ export function GamepadView() {
       <Card>
         <CardTitle icon="keyboard">Analog Gamepad</CardTitle>
         <p className="mt-2 text-[13px] text-muted">
-          Connect in Custom v2.09 mode (or Demo Mode) to configure Xbox XInput analog sticks,
+          Connect in LeiifaMLv2 mode (or Demo Mode) to configure Xbox XInput analog sticks,
           triggers, and the 4-point response curve.
         </p>
       </Card>

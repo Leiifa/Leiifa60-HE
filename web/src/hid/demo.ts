@@ -550,7 +550,7 @@ export class DemoController implements LibhmkWriteTarget {
   getState(): DemoModeState {
     const productName =
       this.mode === 'custom'
-        ? 'MAD60 HE V2 · Custom v2.10 (Demo)'
+        ? 'MAD60 HE V2 · LeiifaMLv2 v2.10 (Demo)'
         : this.mode === 'stock'
           ? 'MAD60 HE V2 · Stock HE 1.01 (Demo)'
           : 'DuckBread IAP Bootloader 373B:210D (Demo)';

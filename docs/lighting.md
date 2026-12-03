@@ -182,9 +182,9 @@ key colours, then the save command, with 50 ms between steps.
 
 ---
 
-## Custom Firmware (`libhmk`) — Layered RGB Engine & v2.09 Indicators
+## LeiifaMLv2 Firmware: Layered RGB Engine & Smart Indicators
 
-When running the custom `libhmk` firmware (`373B:1123`) instead of Stock HE 1.01,
+When running **LeiifaMLv2** (`373B:1123`) instead of Stock (HE 1.01),
 the single-effect QMK RGB matrix is replaced by a hardware-accelerated **Layered
 RGB Engine** driving the `AW20216S` over `SPI3` DMA (`DMA1_CHANNEL2`, low
 priority so Hall-effect scanning always wins):
@@ -199,9 +199,9 @@ priority so Hall-effect scanning always wins):
 - **Wear-Leveled Persistence:** Debounced flash writes to `"RGB2"`
   (`252 B` at `RGB_WL_ADDR = WL_VIRTUAL_SIZE - 512`).
 
-### Firmware v2.09 — Caps Lock & Fn Layer RGB Indicators
+### LeiifaMLv2 v2.09+: Caps Lock & Fn Layer RGB Indicators
 
-Custom firmware **v2.09** adds configurable, event-driven indicator overlays
+**LeiifaMLv2** (`v2.09+`, including `v2.10`) adds configurable, event-driven indicator overlays
 rendered in `render_frame()` after Base + Effect layers and before master
 brightness + gamma (so `Lights Out` / brightness `0` is always respected):
 
@@ -216,7 +216,7 @@ brightness + gamma (so `Lights Out` / brightness `0` is always respected):
 
 #### v2.09 Raw HID & Flash Contract
 
-- **Commands:** `0xEA` (`COMMAND_RGB_GET_INDICATORS`) and `0xEB` (`COMMAND_RGB_SET_INDICATORS`) on the `libhmk` Raw HID interface (`373B:1123`). Older custom firmware (`< v2.09`) returns `CMD_UNKNOWN`, which `Leiifa60 HE` handles gracefully without errors.
+- **Commands:** `0xEA` (`COMMAND_RGB_GET_INDICATORS`) and `0xEB` (`COMMAND_RGB_SET_INDICATORS`) on the `LeiifaMLv2` Raw HID interface (`373B:1123`). Older LeiifaMLv2 builds (`< v2.09`) return `CMD_UNKNOWN`, which `Leiifa60 HE` handles gracefully without errors.
 - **Payload (`rgb_indicators_t`, 26 bytes packed):** `flags (1 B)` · `reserved (1 B, 0)` · `caps_color (3 B)` · `fn_layer_color[3] (9 B)` · `group_nav_color (3 B)` · `group_fkey_color (3 B)` · `group_media_color (3 B)` · `group_sys_color (3 B)`. Default `flags = 0x3F` (all 6 bits enabled).
 - **Flash Record (`"IND1"`):** Stored separately from `"RGB2"` in a 36-byte, 4-byte-aligned wear-leveled record (`magic 0x494E4431` + `crc32` + `rgb_indicators_t` + `pad[2]`) at `RGB_IND_WL_ADDR = RGB_WL_ADDR + 256`, preserving 100 % backwards compatibility with existing `"RGB2"` settings.
 - **Desktop Studio & Backups:** Configured under **Lighting → Indicators** in `Leiifa60 HE` with live 60 % keyboard preview (click `Caps Lock`, `Fn 1–3`, or any Smart Group chip to preview against your real keymap), full Undo/Redo + Save Review diffing, and optional `rgb_indicators` serialization in `LibhmkBackup` JSON files.

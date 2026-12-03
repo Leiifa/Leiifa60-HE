@@ -678,7 +678,7 @@ pub fn scan_backups() -> Vec<BackupEntry> {
                 if let Ok(custom) = serde_json::from_str::<LibhmkBackup>(&raw) {
                     match custom.validate() {
                         Ok(()) => BackupKind::Custom(Box::new(custom)),
-                        Err(e) => BackupKind::Invalid(format!("Invalid Custom backup: {e:#}")),
+                        Err(e) => BackupKind::Invalid(format!("Invalid LeiifaMLv2 backup: {e:#}")),
                     }
                 } else if let Ok(stock) = serde_json::from_str::<madctl::backup::Backup>(&raw) {
                     BackupKind::Stock(Box::new(stock))
@@ -1032,7 +1032,7 @@ impl Leiifa {
             self.libhmk_confirm_action = None;
             self.sync_live();
             if prev_mode == UsbMode::CustomLibhmk && self.fw_task.is_none() && self.conn.usb_mode == UsbMode::Disconnected {
-                self.toast(true, "Keyboard disconnected", vec!["Custom libhmk keyboard was unplugged.".into()], cx);
+                self.toast(true, "Keyboard disconnected", vec!["LeiifaMLv2 keyboard was unplugged.".into()], cx);
             }
         }
         if self.conn.connected && self.conn.session != self.seen_session {
@@ -1330,7 +1330,7 @@ impl Leiifa {
         match entry.kind {
             BackupKind::Custom(backup) => {
                 if self.conn.usb_mode != UsbMode::CustomLibhmk {
-                    self.toast(true, "Firmware mode mismatch", vec!["Switch to Custom firmware in General Settings to restore a Custom backup.".into()], cx);
+                    self.toast(true, "Firmware mode mismatch", vec!["Switch to LeiifaMLv2 in General Settings to restore a LeiifaMLv2 backup.".into()], cx);
                     return;
                 }
                 let reboot_note = self.libhmk_stored.as_ref().map(|s| s.options).is_some_and(|o| {
@@ -2582,7 +2582,8 @@ impl Leiifa {
             }
             set_prog("Waiting for keyboard to come back online…");
             std::thread::sleep(Duration::from_secs(3));
-            let mut note = format!("Flashed {} ({} pages) cleanly.", slot.title(), parsed.page_count());
+            let slot_title = if slot == FirmwareSlot::CustomLibhmk { "LeiifaMLv2 (8 kHz + Layered RGB)" } else { slot.title() };
+            let mut note = format!("Flashed {slot_title} ({} pages) cleanly.", parsed.page_count());
             if let Some(warn) = backup_warning { note.push(' '); note.push_str(&warn); }
             let restore_path = if backup_path.is_file() { Some(backup_path) } else if legacy_path.is_file() { Some(legacy_path) } else { None };
             if slot == FirmwareSlot::StockHe101 && let Some(rp) = restore_path {

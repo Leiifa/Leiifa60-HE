@@ -100,8 +100,8 @@ export function ActuationView() {
 
   if (!draft) {
     return (
-      <InfoBox tone="neutral" icon="info" title="Custom libhmk Mode Required">
-        Connect in Custom <code className="font-mono">libhmk</code> mode (
+      <InfoBox tone="neutral" icon="info" title="LeiifaMLv2 Mode Required">
+        Connect in LeiifaMLv2 mode (
         <code className="font-mono">373B:1123</code>) to edit per-key actuation and Rapid
         Trigger settings.
       </InfoBox>
@@ -418,7 +418,7 @@ export function ActuationView() {
           </div>
 
           <p className="mt-auto border-t border-line-subtle pt-3 text-[11.5px] text-muted">
-            Custom <code className="font-mono text-body">libhmk</code> runs zero-deadband
+            LeiifaMLv2 runs zero-deadband
             8.2 kHz Hall scanning across full switch travel.
           </p>
         </Card>

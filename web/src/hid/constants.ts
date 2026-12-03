@@ -76,7 +76,7 @@ export const HID_ENDPOINTS: Record<ConnectableMode, HidEndpointSpec> = {
   },
   custom: {
     mode: 'custom',
-    label: 'Custom libhmk 8 kHz (373B:1123)',
+    label: 'LeiifaMLv2 8 kHz (373B:1123)',
     vendorId: VID,
     productId: LIBHMK_PID,
     usagePage: LIBHMK_USAGE_PAGE,

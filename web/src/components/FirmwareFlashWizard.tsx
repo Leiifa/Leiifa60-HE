@@ -128,13 +128,13 @@ export function FirmwareFlashWizard({
   const isFlashingNow = step === 'flashing';
   const targetMode: ConnectableMode = job.targetKind === 'custom' ? 'custom' : 'stock';
   const targetDisplayName =
-    job.targetKind === 'custom' ? 'Custom Firmware' : 'Stock HE 1.01';
+    job.targetKind === 'custom' ? 'LeiifaMLv2' : 'Stock HE 1.01';
   const targetUsbId =
     job.targetKind === 'custom' ? '373B:1123' : '373B:1122';
   const rebootCommandLabel =
     initialMode === 'stock'
       ? '96 96 96 98 (Stock → Bootloader)'
-      : '0x02 (Custom → Bootloader)';
+      : '0x02 (LeiifaMLv2 → Bootloader)';
 
   const handleStep1Reboot = async () => {
     setBusyAction(true);
@@ -223,7 +223,7 @@ export function FirmwareFlashWizard({
             { num: 2, title: 'Install Firmware', desc: 'Verify & write' },
             {
               num: 3,
-              title: `Connect ${job.targetKind === 'custom' ? 'Custom' : 'Stock'}`,
+              title: `Connect ${job.targetKind === 'custom' ? 'LeiifaMLv2' : 'Stock'}`,
               desc: targetDisplayName,
             },
           ].map((s) => {

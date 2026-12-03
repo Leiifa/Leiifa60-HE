@@ -165,7 +165,7 @@ impl Topic {
                 "Calibrate just your swapped or flagged keys—or the full board—while normal typing is safely paused.",
             ]),
             Self::FirmwareUpdater => ("Firmware Updater", &[
-                "Update Custom firmware or return to Factory Stock over USB-C with automatic verification and settings backup.",
+                "Update LeiifaMLv2 firmware or return to Factory Stock over USB-C with automatic verification and settings backup.",
                 "Built-in factory recovery stays untouched—keep the cable connected for the few seconds while flashing completes.",
             ]),
         };
@@ -206,7 +206,7 @@ pub const GUIDES: &[GuideSummary] = &[
         summary: "Stack per-key colors and reactive layers, configure Caps/Fn indicators, or freeze animations for competitive focus.",
         bullets: &[
             "Start from a preset or combine a Base Layer with up to 4 Effect Layers, including Live RT Glow.",
-            "Use Indicators (v2.09+) to light Caps Lock and highlight mapped Fn keys by layer color or Smart Groups (Nav, F-Keys, Media, Profiles).",
+            "Use LeiifaMLv2 Indicators to light Caps Lock and highlight mapped Fn keys by layer color or Smart Groups (Nav, F-Keys, Media, Profiles).",
             "Brightness defaults to a 70% cap for rock-solid USB power; unlock 100% on a direct, high-power USB-C port.",
             "Enable Tachyon Mode to freeze animated effects and eliminate LED update overhead while playing.",
         ],

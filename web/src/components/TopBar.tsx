@@ -37,7 +37,7 @@ export interface TopBarProps {
 }
 
 const DEMO_MODES: readonly { value: ConnectableMode; label: string }[] = [
-  { value: 'custom', label: 'Custom' },
+  { value: 'custom', label: 'LeiifaMLv2' },
   { value: 'stock', label: 'Stock' },
   { value: 'bootloader', label: 'Bootloader' },
 ];

@@ -16,7 +16,7 @@
     "size": 47302,
     "pages": 24,
     "sha256": "0BF66018EA0B3F68DA3585DA4B23833F233CE54D3CC00C734CF8392307002F2E",
-    "releaseNotes": "Stage 4 8.2 kHz libhmk firmware with onboard per-key switch type persistence (0xEC/0xED SWT1), Caps Lock & Fn Layer RGB indicators, Tachyon-safe updates, 4-layer RGB engine, 4 profiles, SOCD/Rappy Snappy/DKS/Tap-Hold/Toggle/Macros, and Page-0 MD60 power-outage self-CRC32."
+    "releaseNotes": "LeiifaMLv2 v2.10 (8.2 kHz Hall-effect firmware) with onboard per-key switch type persistence (0xEC/0xED SWT1), Caps Lock & Fn Layer RGB indicators, Tachyon-safe updates, 4-layer RGB engine, 4 profiles, SOCD/Rappy Snappy/DKS/Tap-Hold/Toggle/Macros, and Page-0 MD60 power-outage self-CRC32."
   },
   "stock": {
     "version": "HE 1.01",

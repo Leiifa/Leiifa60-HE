@@ -390,7 +390,7 @@ export function FirmwareHub() {
                 </h2>
                 <p className="mt-0.5 text-[13px] text-muted">
                   Save your live Stock keyboard settings and verify your official Stock HE 1.01
-                  recovery image before flashing Custom firmware.
+                  recovery image before flashing LeiifaMLv2.
                 </p>
               </div>
               {stockBackupSaved ? (
@@ -458,12 +458,12 @@ export function FirmwareHub() {
             </div>
           </section>
 
-          {/* Section 2: Mount Custom Firmware (v2.09) */}
+          {/* Section 2: Upgrade to LeiifaMLv2 */}
           <section className="flex flex-col gap-4 border-t border-[#1E232E] pt-8">
             <div className="flex flex-wrap items-baseline justify-between gap-3">
               <div>
                 <h2 className="font-display text-[16px] font-semibold text-ink">
-                  Mount Custom Firmware ({manifest.custom.version})
+                  Upgrade to LeiifaMLv2 {manifest.custom.version}
                 </h2>
                 <p className="mt-0.5 max-w-[70ch] text-[13px] text-muted">
                   {manifest.custom.releaseNotes}
@@ -480,7 +480,7 @@ export function FirmwareHub() {
                 <div>
                   <div className="text-[11px] text-muted">Pinned Release</div>
                   <div className="mt-0.5 font-mono font-semibold text-ink">
-                    Custom {manifest.custom.version} ({manifest.custom.size.toLocaleString()} B)
+                    LeiifaMLv2 {manifest.custom.version} ({manifest.custom.size.toLocaleString()} B)
                   </div>
                 </div>
                 <div>
@@ -503,7 +503,7 @@ export function FirmwareHub() {
                 icon="warning"
                 title="Overwrite Stock Firmware Warning"
               >
-                Flashing Custom <code className="font-mono text-ink">{manifest.custom.version}</code>{' '}
+                Flashing LeiifaMLv2 <code className="font-mono text-ink">{manifest.custom.version}</code>{' '}
                 replaces the Stock HE 1.01 firmware and clears Stock settings. Your factory recovery
                 bootloader stays protected so you can flash back to your verified Stock HE 1.01{' '}
                 <code className="font-mono">.bin</code> and restore{' '}
@@ -518,7 +518,7 @@ export function FirmwareHub() {
                 <div className="mt-2 flex flex-col border-t border-line-subtle pt-1">
                   <SpecRow label="Pinned SHA-256" value={manifest.custom.sha256} mono />
                   <SpecRow label="App Load Base" value="0x08010000 (Bootloader 0x08000000–0x08007FFF protected)" mono />
-                  <SpecRow label="USB Flow" value="Stock 373B:1122 (96 96 96 98) → Boot 373B:210D → Custom 373B:1123" mono />
+                  <SpecRow label="USB Flow" value="Stock 373B:1122 (96 96 96 98) → Boot 373B:210D → LeiifaMLv2 373B:1123" mono />
                   <SpecRow label="Image Checks" value="SHA-256 · 0x55555555 header checksum · Cortex-M4 vectors · Page-0 MD60 CRC32" mono last />
                 </div>
               </details>
@@ -532,7 +532,7 @@ export function FirmwareHub() {
                   className="mt-0.5 h-4 w-4 accent-[var(--accent)] cursor-pointer shrink-0"
                 />
                 <span className="text-[13px] font-medium text-ink leading-snug">
-                  I understand flashing Custom {manifest.custom.version} overwrites Stock HE 1.01,
+                  I understand flashing LeiifaMLv2 {manifest.custom.version} overwrites Stock HE 1.01,
                   erases Stock settings, and I have saved my{' '}
                   <code className="font-mono text-accent">stock-default.json</code> backup.
                 </span>
@@ -548,14 +548,14 @@ export function FirmwareHub() {
                   disabled={!overwriteAck || loadingCustomBin}
                   onClick={() =>
                     handleOpenCustomFlashWizard(
-                      `Mount Custom Firmware (${manifest.custom.version})`,
-                      'Guided 3-step verified WebHID upgrade from Stock HE 1.01 to Custom libhmk.',
+                      `Upgrade to LeiifaMLv2 ${manifest.custom.version}`,
+                      'Guided 3-step verified WebHID upgrade from Stock (HE 1.01) to LeiifaMLv2.',
                     )
                   }
                 >
                   {loadingCustomBin
                     ? 'Verifying Bundled Image…'
-                    : `Flash Custom ${manifest.custom.version} (Guided 3-Step)`}
+                    : `Upgrade to LeiifaMLv2 ${manifest.custom.version} (Guided 3-Step)`}
                 </Button>
               </div>
             </div>
@@ -601,26 +601,26 @@ export function FirmwareHub() {
             title="Recovery Bootloader Mode"
           >
             Factory recovery bootloader stays protected. Your keyboard is waiting safely for a
-            verified firmware image—flash the bundled Custom{' '}
+            verified firmware image: flash the bundled LeiifaMLv2{' '}
             <code className="font-mono">{manifest.custom.version}</code> build below or drop your
             own verified Stock HE 1.01 <code className="font-mono">.bin</code>.
           </InfoBox>
 
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-            {/* Option A: 1-Click Verified Custom v2.09 */}
+            {/* Option A: 1-Click Verified LeiifaMLv2 */}
             <div className="flex flex-col gap-4 rounded-xl border border-accent/45 bg-[#141821] p-5">
               <div>
                 <h2 className="font-display text-[16px] font-semibold text-ink">
-                  Flash Verified Custom {manifest.custom.version}
+                  Flash Verified LeiifaMLv2 {manifest.custom.version}
                 </h2>
                 <p className="mt-1 text-[12.5px] text-muted">
-                  Fetches the bundled Custom firmware and verifies integrity and hardware
+                  Fetches the bundled LeiifaMLv2 firmware and verifies integrity and hardware
                   compatibility locally before flashing.
                 </p>
               </div>
 
               <div className="border-t border-[#1E2430] pt-2">
-                <SpecRow label="Version" value={`Custom ${manifest.custom.version}`} mono />
+                <SpecRow label="Version" value={`LeiifaMLv2 ${manifest.custom.version}`} mono />
                 <SpecRow
                   label="Size / Pages"
                   value={`${manifest.custom.size.toLocaleString()} B · ${manifest.custom.pages} pages`}
@@ -636,7 +636,7 @@ export function FirmwareHub() {
                 <div className="mt-2 flex flex-col border-t border-line-subtle pt-1">
                   <SpecRow label="Pinned SHA-256" value={manifest.custom.sha256} mono />
                   <SpecRow label="Load Base" value="0x08010000 (Bootloader 0x08000000–0x08007FFF protected)" mono />
-                  <SpecRow label="USB VID:PID" value="Boot 373B:210D → Custom 373B:1123" mono />
+                  <SpecRow label="USB VID:PID" value="Boot 373B:210D → LeiifaMLv2 373B:1123" mono />
                   <SpecRow label="Checks" value="SHA-256 · Header checksum · Cortex-M4 vectors · Page-0 MD60 CRC32" mono last />
                 </div>
               </details>
@@ -649,14 +649,14 @@ export function FirmwareHub() {
                   disabled={loadingCustomBin}
                   onClick={() =>
                     handleOpenCustomFlashWizard(
-                      `Recover with Custom ${manifest.custom.version}`,
+                      `Recover with LeiifaMLv2 ${manifest.custom.version}`,
                       'Direct verified flash onto your keyboard while in recovery bootloader mode.',
                     )
                   }
                 >
                   {loadingCustomBin
                     ? 'Verifying Bundled Image…'
-                    : `1-Click Flash Verified Custom ${manifest.custom.version}`}
+                    : `1-Click Flash Verified LeiifaMLv2 ${manifest.custom.version}`}
                 </Button>
               </div>
             </div>
@@ -727,16 +727,16 @@ export function FirmwareHub() {
       )}
 
       {/* ==================================================================== */}
-      {/* MODE 3: CUSTOM LIBHMK MODE                                           */}
+      {/* MODE 3: LEIIFAMLv2 MODE                                              */}
       {/* ==================================================================== */}
       {mode === 'custom' && (
         <div className="flex flex-col gap-9">
-          {/* Installed Custom vs Pinned Manifest */}
+          {/* Installed LeiifaMLv2 vs Pinned Manifest */}
           <section className="flex flex-col gap-4">
             <div className="flex flex-wrap items-baseline justify-between gap-3">
               <div>
                 <h2 className="font-display text-[16px] font-semibold text-ink">
-                  Custom libhmk Firmware ({customStatus?.versionString ?? manifest.custom.version})
+                  LeiifaMLv2 ({customStatus?.versionString ?? manifest.custom.version})
                 </h2>
                 <p className="mt-0.5 max-w-[70ch] text-[13px] text-muted">
                   {manifest.custom.releaseNotes}
@@ -755,15 +755,15 @@ export function FirmwareHub() {
                   </div>
                   <SpecRow
                     label="Firmware"
-                    value={`Custom ${customStatus?.versionString ?? 'Reading…'}`}
+                    value={`LeiifaMLv2 ${customStatus?.versionString ?? 'Reading…'}`}
                     mono
                   />
                   <SpecRow
                     label="Protocol"
-                    value={`libhmk ${customStatus?.protocolVersion ?? customRelease?.protocolVersion ?? 'v1.08'}`}
+                    value={`LeiifaMLv2 HID (${customStatus?.protocolVersion ?? customRelease?.protocolVersion ?? 'v1.08'})`}
                     mono
                   />
-                  <SpecRow label="Connection Mode" value="Custom WebHID" />
+                  <SpecRow label="Connection Mode" value="LeiifaMLv2 WebHID" />
                   <SpecRow
                     label="Polling / Scan"
                     value={
@@ -780,7 +780,7 @@ export function FirmwareHub() {
                   <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.07em] text-muted">
                     Pinned Release
                   </div>
-                  <SpecRow label="Target Version" value={manifest.custom.version} mono />
+                  <SpecRow label="Target Version" value={`LeiifaMLv2 ${manifest.custom.version}`} mono />
                   <SpecRow
                     label="Image Size"
                     value={`${manifest.custom.size.toLocaleString()} B (${manifest.custom.pages} pages)`}
@@ -799,7 +799,7 @@ export function FirmwareHub() {
                   Technical verification details
                 </summary>
                 <div className="mt-2 flex flex-col border-t border-line-subtle pt-1">
-                  <SpecRow label="USB VID:PID" value="Custom 373B:1123 (0xFFAB / 0x00AB) · Boot 373B:210D · Stock 373B:1122" mono />
+                  <SpecRow label="USB VID:PID" value="LeiifaMLv2 373B:1123 (0xFFAB / 0x00AB) · Boot 373B:210D · Stock 373B:1122" mono />
                   <SpecRow label="Pinned SHA-256" value={manifest.custom.sha256} mono />
                   <SpecRow label="App Load Base" value="0x08010000 (Bootloader 0x08000000–0x08007FFF protected)" mono />
                   <SpecRow label="Flash Sequence" value="Reboot 0x02 → Bootloader 373B:210D → Verified IAP · Calibration safe below 0x0802E000" mono last />
@@ -818,17 +818,17 @@ export function FirmwareHub() {
                   onClick={() =>
                     handleOpenCustomFlashWizard(
                       isCustomLatest
-                        ? `Reflash Custom ${manifest.custom.version}`
-                        : `Update Custom Firmware to ${manifest.custom.version}`,
-                      'Reboots into recovery bootloader, flashes verified Custom firmware, and reconnects.',
+                        ? `Reflash LeiifaMLv2 ${manifest.custom.version}`
+                        : `Upgrade to LeiifaMLv2 ${manifest.custom.version}`,
+                      'Reboots into recovery bootloader, flashes verified LeiifaMLv2 firmware, and reconnects.',
                     )
                   }
                 >
                   {loadingCustomBin
                     ? 'Verifying Image…'
                     : isCustomLatest
-                    ? `Reflash Custom ${manifest.custom.version}`
-                    : `Update to Custom ${manifest.custom.version}`}
+                    ? `Reflash LeiifaMLv2 ${manifest.custom.version}`
+                    : `Upgrade to LeiifaMLv2 ${manifest.custom.version}`}
                 </Button>
               </div>
             </div>

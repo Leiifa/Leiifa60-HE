@@ -124,8 +124,8 @@ export function SwitchesCalibrationView() {
   if (!draft) {
     return (
       <Card>
-        <InfoBox tone="neutral" icon="info" title="Custom libhmk Mode Required">
-          Connect in Custom <code className="font-mono">libhmk</code> mode (
+        <InfoBox tone="neutral" icon="info" title="LeiifaMLv2 Mode Required">
+          Connect in LeiifaMLv2 mode (
           <code className="font-mono">373B:1123</code>) to configure per-key switch travel and run
           guided Hall calibration.
         </InfoBox>
@@ -400,7 +400,7 @@ export function SwitchesCalibrationView() {
                 <StatusPill tone="accent" dot={false}>
                   Writes to Flash
                 </StatusPill>
-                <HelpDot title="Uses custom libhmk commands 0xE8 (reset calibration) and 0xE9 (read calibration status) to write Hall sensor spans to MCU flash." />
+                <HelpDot title="Uses LeiifaMLv2 commands 0xE8 (reset calibration) and 0xE9 (read calibration status) to write Hall sensor spans to MCU flash." />
               </div>
             }
           >

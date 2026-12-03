@@ -686,7 +686,7 @@ export async function readFullBackup(
     const activeProfile = await client.getProfile();
     const usbOpts = await client.getOptions();
 
-    options.onProgress?.('Reading RGB lighting & v2.09 indicators…');
+    options.onProgress?.('Reading RGB lighting & LeiifaMLv2 indicators…');
     const rgb = await client.getRgbState();
     const rgbLayers: LibhmkRgbLayer[] = [];
     let rgbPerKey: RgbColor[] = [];

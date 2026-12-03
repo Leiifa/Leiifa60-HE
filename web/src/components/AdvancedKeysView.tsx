@@ -505,7 +505,7 @@ export function AdvancedKeysView() {
       <Card>
         <CardTitle icon="advanced">32-Slot Advanced Keys</CardTitle>
         <p className="mt-2 text-[13px] text-muted">
-          Connect in Custom v2.09 mode (or Demo Mode) to configure Rappy Snappy, SOCD, DKS,
+          Connect in LeiifaMLv2 mode (or Demo Mode) to configure Rappy Snappy, SOCD, DKS,
           Mod-Tap, and Toggle keys.
         </p>
       </Card>

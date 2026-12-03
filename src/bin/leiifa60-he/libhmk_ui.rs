@@ -1008,9 +1008,9 @@ fn studio_indicators_columns(app: &Leiifa, ind_opt: Option<RgbIndicators>, tachy
             .child(div().flex().items_center().gap_1().child(caps_label("CAPS LOCK & FN INDICATORS")).child(help(app, cx, Topic::LightingIndicators, 0)))
             .child(
                 div().flex().flex_col().items_center().justify_center().gap_3().w_full().flex_1().p_5().rounded_xl().bg(rgb(FIELD)).border_1().border_color(rgb(LINE_SUBTLE))
-                    .child(status_pill("Firmware v2.09+ Required", WARN, WARN_BG, WARN_BORDER).font_family(MONO_FONT))
-                    .child(div().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child("Update to Custom Firmware v2.09+ to enable Caps Lock & Fn Indicators"))
-                    .child(small_text("Open General Settings → Firmware Switcher to update to v2.09+. Your existing lighting layers and profiles stay intact.")),
+                    .child(status_pill("LeiifaMLv2 v2.09+ Required", WARN, WARN_BG, WARN_BORDER).font_family(MONO_FONT))
+                    .child(div().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child("Upgrade to LeiifaMLv2 v2.10 to enable Caps Lock & Fn Indicators"))
+                    .child(small_text("Open General Settings → Firmware Switcher to update to LeiifaMLv2 v2.10. Your existing lighting layers and profiles stay intact.")),
             );
         return (upgrade_col, None);
     };

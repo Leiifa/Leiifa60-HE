@@ -286,9 +286,9 @@ pub fn sidebar(app: &Leiifa, cx: &mut Cx, compact: bool, forced: bool, overlay: 
     let c = &app.conn;
     let (dot_col, pill_bg, pill_border, sub) = if c.usb_mode == UsbMode::CustomLibhmk {
         match hmk_rate_label(app) {
-            Some(rate) => (OK, OK_BG, OK_BORDER, format!("● Custom · {rate}")),
-            None if app.libhmk_fetch_failed => (WARN, WARN_BG, WARN_BORDER, "● Custom · Read failed".into()),
-            None => (OK, OK_BG, OK_BORDER, "● Custom · Reading…".into()),
+            Some(rate) => (OK, OK_BG, OK_BORDER, format!("● LeiifaMLv2 · {rate}")),
+            None if app.libhmk_fetch_failed => (WARN, WARN_BG, WARN_BORDER, "● LeiifaMLv2 · Read failed".into()),
+            None => (OK, OK_BG, OK_BORDER, "● LeiifaMLv2 · Reading…".into()),
         }
     } else if c.usb_mode == UsbMode::DuckBreadIap {
         (WARN, WARN_BG, WARN_BORDER, "● Bootloader mode".into())
@@ -675,7 +675,7 @@ fn banners(app: &Leiifa, cx: &mut Cx) -> Vec<AnyElement> {
     if c.usb_mode == UsbMode::DuckBreadIap {
         out.push(nav_banner(
             "b-iap", WARN_BG, WARN_BORDER, WARN,
-            "Keyboard is in Bootloader mode. Open General Settings to flash Stock HE 1.01 or Custom libhmk safely.".into(),
+            "Keyboard is in Bootloader mode. Open General Settings to flash Stock (HE 1.01) or LeiifaMLv2 safely.".into(),
             "go-iap-fw", "Firmware Switcher", Page::General, cx,
         ));
     } else if c.usb_mode != UsbMode::CustomLibhmk && !c.connected {
@@ -821,7 +821,7 @@ fn backups_page(app: &Leiifa, cx: &mut Cx) -> Div {
             let del_key = format!("bak-del-{}", entry.filename);
             let del_armed = app.backup_confirm.as_deref() == Some(del_key.as_str());
             let (kind_lbl, kind_fg, kind_bg, kind_border, summary_txt) = match &entry.kind {
-                BackupKind::Custom(b) => ("Custom 4-Profile", OK, OK_BG, OK_BORDER, b.summary()),
+                BackupKind::Custom(b) => ("LeiifaMLv2 4-Profile", OK, OK_BG, OK_BORDER, b.summary()),
                 BackupKind::Stock(b) => ("Stock HE 1.01", 0x60a5fa, PANEL_HI, LINE, stock_backup_summary(b)),
                 BackupKind::Invalid(err) => ("Unrecognized", BAD, BAD_BG, BAD_BORDER, err.clone()),
             };
@@ -887,14 +887,14 @@ fn backups_page(app: &Leiifa, cx: &mut Cx) -> Div {
                         .child(txt(format!("{rt_n} RT · {adv_n} Adv · {gp_n} Gamepad"), 12.0, FontWeight::NORMAL, BODY))
                 }));
                 let mismatch_hint = (!is_custom).then_some(if mode == UsbMode::StockHe101 {
-                    "This backup is for Custom firmware. Switch to Custom firmware in General Settings to restore it."
+                    "This backup is for LeiifaMLv2 firmware. Switch to LeiifaMLv2 in General Settings to restore it."
                 } else {
-                    "Connect your keyboard running Custom firmware to restore this backup."
+                    "Connect your keyboard running LeiifaMLv2 firmware to restore this backup."
                 });
                 right_card = right_card
                     .child(
                         inset_box().gap_2().border_color(rgb(LINE))
-                            .child(spec_row("Type", "Custom 4-Profile"))
+                            .child(spec_row("Type", "LeiifaMLv2 4-Profile"))
                             .child(spec_row("Saved", if b.created_at.is_empty() { entry.modified_label.clone() } else { b.created_at.clone() }))
                             .child(spec_row("Firmware", format!("v{}.{:02}", b.firmware_version >> 8, b.firmware_version & 0xFF)))
                             .child(spec_row("USB Polling Rate", if b.options.high_polling_rate_enabled { "8000 Hz" } else { "1000 Hz" }))
@@ -1940,9 +1940,11 @@ fn general(app: &Leiifa, cx: &mut Cx) -> impl IntoElement {
     let fw_val = if c.usb_mode == UsbMode::CustomLibhmk {
         let ver = app.libhmk.as_ref().and_then(|s| s.detected_release_version()).map(str::to_string)
             .or_else(|| app.custom_fw_version.as_ref().map(|v| format!("v{v}")))
-            .or_else(|| app.libhmk.as_ref().map(|s| format!("v{}.{:02}", s.version >> 8, s.version & 0xFF)))
-            .unwrap_or_else(|| "Custom".into());
-        format!("Custom {ver}")
+            .or_else(|| app.libhmk.as_ref().map(|s| format!("v{}.{:02}", s.version >> 8, s.version & 0xFF)));
+        match ver {
+            Some(v) => format!("LeiifaMLv2 {v}"),
+            None => "LeiifaMLv2".into(),
+        }
     } else if c.usb_mode == UsbMode::DuckBreadIap { "Bootloader (IAP)".into() }
     else if c.connected { format!("Stock HE {}", c.he_version) }
     else { "—".into() };
@@ -1957,7 +1959,7 @@ fn general(app: &Leiifa, cx: &mut Cx) -> impl IntoElement {
     else if c.connected { "USB-C · Connected".into() }
     else { "Disconnected".into() };
 
-    let proto_val = if c.usb_mode == UsbMode::CustomLibhmk { "libhmk HID" }
+    let proto_val = if c.usb_mode == UsbMode::CustomLibhmk { "LeiifaMLv2 HID" }
     else if c.usb_mode == UsbMode::DuckBreadIap { "Factory IAP Recovery" }
     else if verified { "Stock HE 1.01" }
     else if c.connected { "Stock HE (Read-only)" }
@@ -2110,7 +2112,7 @@ fn about(app: &Leiifa, cx: &mut Cx) -> impl IntoElement {
     let is_1k = is_custom && app.libhmk.as_ref().is_some_and(|s| !s.options.high_polling_rate_enabled);
 
     let (mode_txt, mode_fg, mode_bg, mode_border) = if is_custom {
-        (if is_1k { "● Custom 1 kHz" } else { "● Custom 8 kHz" }, OK, OK_BG, OK_BORDER)
+        (if is_1k { "● LeiifaMLv2 1 kHz" } else { "● LeiifaMLv2 8 kHz" }, OK, OK_BG, OK_BORDER)
     } else if is_iap { ("● Bootloader", WARN, WARN_BG, WARN_BORDER) }
     else if c.connected { ("● Factory Stock", OK, OK_BG, OK_BORDER) }
     else { ("● Offline", MUTED, FIELD, LINE) };
@@ -2120,10 +2122,10 @@ fn about(app: &Leiifa, cx: &mut Cx) -> impl IntoElement {
     } else if c.connected { "4 kHz Hall · 8 kHz USB" } else { "Up to 8,237 Hz Hall · 8 kHz USB" };
 
     let fw_version = if is_custom {
-        app.libhmk.as_ref().and_then(|s| s.detected_release_version()).map(|v| format!("Custom {v}"))
-            .or_else(|| app.custom_fw_version.as_ref().map(|v| format!("Custom v{v}")))
-            .or_else(|| app.libhmk.as_ref().map(|s| format!("Custom v{}.{:02}", s.version >> 8, s.version & 0xFF)))
-            .unwrap_or_else(|| "Custom (libhmk)".into())
+        app.libhmk.as_ref().and_then(|s| s.detected_release_version()).map(|v| format!("LeiifaMLv2 {v}"))
+            .or_else(|| app.custom_fw_version.as_ref().map(|v| format!("LeiifaMLv2 v{v}")))
+            .or_else(|| app.libhmk.as_ref().map(|s| format!("LeiifaMLv2 v{}.{:02}", s.version >> 8, s.version & 0xFF)))
+            .unwrap_or_else(|| "LeiifaMLv2".into())
     } else if is_iap { "Bootloader (IAP)".into() }
     else if c.connected { format!("Stock HE {}", c.he_version) }
     else { "Not connected".into() };
@@ -2332,9 +2334,9 @@ fn custom_review_dialog(app: &Leiifa, cx: &mut Cx) -> Stateful<Div> {
     let (bg, body) = dialog_shell(cx, 580.0);
     bg.child(
         body.child(card_title("Save changes to keyboard?", false, true))
-            .child(body_text("Only the modified sections of your active Custom profile are written to the keyboard and read back to confirm.", false))
+            .child(body_text("Only the modified sections of your active LeiifaMLv2 profile are written to the keyboard and read back to confirm.", false))
             .child(col().id("custom-review-list").gap_2().py_2().max_h(px(300.)).overflow_y_scroll().children(lines))
-            .when(!connected, |d| d.child(info_box("The keyboard is not connected in Custom mode, so changes cannot be saved right now.")))
+            .when(!connected, |d| d.child(info_box("The keyboard is not connected in LeiifaMLv2 mode, so changes cannot be saved right now.")))
             .child(
                 row().gap_3().pt_2()
                     .child(button("cd-revert", "Revert all", !locked).on_click(cx.listener(|this, _, _, cx| {
@@ -2389,7 +2391,7 @@ fn firmware_switcher_card(app: &Leiifa, cx: &mut Cx) -> Div {
         });
 
     let custom_actions = row().gap_2().child(
-        primary("fw-custom", if on_custom { "Update / Reflash Custom" } else { "Switch to Custom" }, can_switch_custom).on_click(cx.listener(move |this, _, _, cx| {
+        primary("fw-custom", if on_custom { "Update / Reflash LeiifaMLv2" } else { "Upgrade to LeiifaMLv2" }, can_switch_custom).on_click(cx.listener(move |this, _, _, cx| {
             if can_switch_custom { this.ask_flash_firmware(FirmwareSlot::CustomLibhmk, cx); }
         })),
     );
@@ -2402,7 +2404,7 @@ fn firmware_switcher_card(app: &Leiifa, cx: &mut Cx) -> Div {
         stock_actions,
     );
     let custom_card = fw_slot_card(
-        on_custom, "Custom libhmk (8 kHz)",
+        on_custom, "LeiifaMLv2 (8 kHz)",
         if on_custom { status_pill("ACTIVE", OK, OK_BG, OK_BORDER) } else { status_pill("OPEN-SOURCE", MUTED, PANEL, LINE) },
         "True ~8.2 kHz Hall scan, zero deadband, 4 onboard profiles, Continuous RT, Layered RGB + Live RT Glow, Real Tachyon Mode, and Analog Gamepad.",
         ("Hall Scan Rate", "~8,237 Hz · Zero deadband"),
@@ -2410,8 +2412,9 @@ fn firmware_switcher_card(app: &Leiifa, cx: &mut Cx) -> Div {
         custom_actions,
     );
 
+    let usb_mode_display = if mode == UsbMode::CustomLibhmk { "LeiifaMLv2 (373B:1123)" } else { mode.label() };
     panel_box()
-        .child(row().justify_between().gap_2().child(card_title("Firmware", false, true).child(help(app, cx, Topic::FirmwareUpdater, 0))).child(small_text(format!("USB mode: {}", mode.label()))))
+        .child(row().justify_between().gap_2().child(card_title("Firmware", false, true).child(help(app, cx, Topic::FirmwareUpdater, 0))).child(small_text(format!("USB mode: {usb_mode_display}"))))
         .child(body_text("Switch safely over USB-C without touching the 32 KB factory recovery bootloader. Your default Stock settings are saved locally in the app before flashing.", true))
         .when_some(app.fw_progress_text(), |d, msg| d.child(info_box(&msg)))
         .child(div().flex().flex_wrap().gap_3().w_full().child(stock_card).child(custom_card))
@@ -2460,9 +2463,9 @@ fn flash_firmware_dialog(app: &Leiifa, cx: &mut Cx) -> Stateful<Div> {
     let is_stock = *slot == FirmwareSlot::StockHe101;
     let is_custom_update = !is_stock && app.conn.usb_mode == UsbMode::CustomLibhmk;
     let heading = if is_stock { format!("Switch back to Factory Stock (v{ver})?") }
-    else if is_custom_update { format!("Update keyboard firmware to v{ver}?") }
-    else { format!("Switch to Custom firmware (v{ver})?") };
-    let fw_summary = if is_stock { format!("Factory Stock v{ver} ({kb_size} KB)") } else { format!("Custom Firmware v{ver} ({kb_size} KB)") };
+    else if is_custom_update { format!("Update LeiifaMLv2 to v{ver}?") }
+    else { format!("Upgrade to LeiifaMLv2 v{ver}?") };
+    let fw_summary = if is_stock { format!("Factory Stock v{ver} ({kb_size} KB)") } else { format!("LeiifaMLv2 v{ver} ({kb_size} KB)") };
 
     let check_row = |lbl: &'static str, detail: String| {
         div().flex().items_start().gap_2()

@@ -335,6 +335,173 @@ fn run_crosstalk(dev: &LibhmkDevice, secs: u64) -> Result<()> {
     Ok(())
 }
 
+fn run_bench(dev: &LibhmkDevice, rtt_n: usize, sweeps: usize) -> Result<()> {
+    let st = dev.read_status()?;
+    let rel = st.detected_release_version().unwrap_or("v2.10");
+    println!(
+        "=== READ-ONLY LEIIFAMLv2 {rel} LIVE BENCHMARK (hands off keyboard!) ==="
+    );
+    println!(
+        "Product: {} | Detected: LeiifaMLv2 {rel} (proto 0x{:04X}) | 8kHz: {} | Tachyon: {:?} | SwitchTypes0xEC: {}",
+        dev.product,
+        st.version,
+        st.options.high_polling_rate_enabled,
+        st.rgb.map(|r| r.tachyon_mode),
+        st.switch_types.is_some()
+    );
+
+    // 1. 500x single-packet USB HS RTT (strictly read-only firmware_version)
+    let mut rtt_us = Vec::with_capacity(rtt_n);
+    for _ in 0..rtt_n {
+        let t0 = Instant::now();
+        let _ = dev.firmware_version()?;
+        rtt_us.push(t0.elapsed().as_secs_f64() * 1_000_000.0);
+    }
+    rtt_us.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let pct = |xs: &[f64], p: f64| -> f64 {
+        let idx = ((xs.len() as f64 - 1.0) * p).round() as usize;
+        xs[idx.min(xs.len() - 1)]
+    };
+    let rtt_mean = rtt_us.iter().sum::<f64>() / rtt_us.len() as f64;
+    let rtt_sd = (rtt_us.iter().map(|x| (x - rtt_mean).powi(2)).sum::<f64>() / rtt_us.len() as f64).sqrt();
+    let rtt_min = rtt_us[0];
+    let rtt_p50 = pct(&rtt_us, 0.50);
+    let rtt_p95 = pct(&rtt_us, 0.95);
+    let rtt_p99 = pct(&rtt_us, 0.99);
+    let rtt_max = *rtt_us.last().unwrap();
+    println!(
+        "USB RTT ({rtt_n} pkts): mean={rtt_mean:.2} us | sd={rtt_sd:.2} us | min={rtt_min:.1} | p50={rtt_p50:.1} | p95={rtt_p95:.1} | p99={rtt_p99:.1} | max={rtt_max:.1} us"
+    );
+
+    // 2. 400x full 61-key sweeps + rest sensor noise (strictly read-only analog_info)
+    let mut sweep_us = Vec::with_capacity(sweeps);
+    let mut adcs: Vec<Vec<u16>> = (0..NUM_KEYS).map(|_| Vec::with_capacity(sweeps)).collect();
+    let mut nonzero_dist: Vec<String> = Vec::new();
+    let mut has_nz = [false; NUM_KEYS];
+    for _ in 0..sweeps {
+        let t0 = Instant::now();
+        let snap = dev.analog_info()?;
+        sweep_us.push(t0.elapsed().as_secs_f64() * 1_000_000.0);
+        for i in 0..NUM_KEYS {
+            let (a, d) = snap[i];
+            adcs[i].push(a);
+            if d > 0 {
+                has_nz[i] = true;
+            }
+        }
+    }
+    for i in 0..NUM_KEYS {
+        if has_nz[i] {
+            nonzero_dist.push(format!("{} ({i})", key_name(i)));
+        }
+    }
+    sweep_us.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let sw_mean = sweep_us.iter().sum::<f64>() / sweep_us.len() as f64;
+    let sw_p50 = pct(&sweep_us, 0.50);
+    let sw_p95 = pct(&sweep_us, 0.95);
+    let sw_p99 = pct(&sweep_us, 0.99);
+    let sw_rate_p50 = 1_000_000.0 / sw_p50;
+
+    // Saved calibration spans from 0xE9
+    let spans: Vec<u16> = st
+        .key_cal
+        .as_ref()
+        .map(|kc| kc.iter().filter(|c| c.saved_span > 0).map(|c| c.saved_span).collect())
+        .unwrap_or_default();
+    let span_mean = if spans.is_empty() {
+        1225.0
+    } else {
+        spans.iter().map(|&s| s as f64).sum::<f64>() / spans.len() as f64
+    };
+    let span_min = spans.iter().copied().min().unwrap_or(0);
+    let span_max = spans.iter().copied().max().unwrap_or(0);
+
+    let mut sd_sum = 0.0;
+    let mut max_sd = 0.0;
+    let mut max_sd_key = String::new();
+    let mut spread_sum = 0.0;
+    let mut max_spread = 0u16;
+    let mut max_spread_key = String::new();
+    let mut rest_min = f64::INFINITY;
+    let mut rest_max = 0.0f64;
+
+    for i in 0..NUM_KEYS {
+        let vals = &adcs[i];
+        let mn = *vals.iter().min().unwrap();
+        let mx = *vals.iter().max().unwrap();
+        let sp = mx.saturating_sub(mn);
+        let mean = vals.iter().map(|&v| v as f64).sum::<f64>() / vals.len() as f64;
+        let sd = (vals.iter().map(|&v| (v as f64 - mean).powi(2)).sum::<f64>() / vals.len() as f64).sqrt();
+        if mean < rest_min { rest_min = mean; }
+        if mean > rest_max { rest_max = mean; }
+        sd_sum += sd;
+        spread_sum += sp as f64;
+        if sd > max_sd {
+            max_sd = sd;
+            max_sd_key = format!("{} ({i})", key_name(i));
+        }
+        if sp > max_spread {
+            max_spread = sp;
+            max_spread_key = format!("{} ({i})", key_name(i));
+        }
+    }
+    let mean_sd_cnt = sd_sum / NUM_KEYS as f64;
+    let mean_sd_um = mean_sd_cnt * (3500.0 / span_mean);
+    let mean_spread_cnt = spread_sum / NUM_KEYS as f64;
+
+    println!(
+        "61-Key Sweep ({sweeps}x): mean={sw_mean:.2} us | p50={sw_p50:.1} us ({sw_rate_p50:.1} sweeps/s) | p95={sw_p95:.1} | p99={sw_p99:.1} us"
+    );
+    println!(
+        "Rest Noise ({sweeps}x): mean_sd={mean_sd_cnt:.3} cnt ({mean_sd_um:.2} um) | max_sd={max_sd:.3} ({max_sd_key}) | mean_spread={mean_spread_cnt:.2} | max_spread={max_spread} ({max_spread_key}) | ghost_keys={}/61",
+        nonzero_dist.len()
+    );
+
+    let report = serde_json::json!({
+        "firmware": format!("LeiifaMLv2 {rel}"),
+        "proto_version": format!("0x{:04X}", st.version),
+        "high_polling_8khz": st.options.high_polling_rate_enabled,
+        "rgb_brightness": st.rgb.map(|r| r.brightness).unwrap_or(0),
+        "tachyon_mode": st.rgb.map(|r| r.tachyon_mode).unwrap_or(false),
+        "switch_types_onboard_0xec": st.switch_types.is_some(),
+        "indicators_0xea": st.indicators.is_some(),
+        "usb_rtt_500": {
+            "mean_us": (rtt_mean * 100.0).round() / 100.0,
+            "sd_us": (rtt_sd * 100.0).round() / 100.0,
+            "min_us": (rtt_min * 10.0).round() / 10.0,
+            "p50_us": (rtt_p50 * 10.0).round() / 10.0,
+            "p95_us": (rtt_p95 * 10.0).round() / 10.0,
+            "p99_us": (rtt_p99 * 10.0).round() / 10.0,
+            "max_us": (rtt_max * 10.0).round() / 10.0,
+        },
+        "full_61_sweep_400": {
+            "mean_us": (sw_mean * 100.0).round() / 100.0,
+            "p50_us": (sw_p50 * 10.0).round() / 10.0,
+            "p95_us": (sw_p95 * 10.0).round() / 10.0,
+            "p99_us": (sw_p99 * 10.0).round() / 10.0,
+            "sweeps_per_sec_p50": (sw_rate_p50 * 10.0).round() / 10.0,
+        },
+        "rest_sensor_noise_400": {
+            "mean_sd_cnt": (mean_sd_cnt * 1000.0).round() / 1000.0,
+            "mean_sd_um": (mean_sd_um * 100.0).round() / 100.0,
+            "max_sd_cnt": (max_sd * 100.0).round() / 100.0,
+            "max_sd_key": max_sd_key,
+            "mean_spread_cnt": (mean_spread_cnt * 100.0).round() / 100.0,
+            "max_spread_cnt": max_spread,
+            "max_spread_key": max_spread_key,
+            "adc_rest_range": [(rest_min * 10.0).round() / 10.0, (rest_max * 10.0).round() / 10.0],
+            "saved_span_mean": (span_mean * 10.0).round() / 10.0,
+            "saved_span_min_max": [span_min, span_max],
+            "nonzero_dist_keys": nonzero_dist,
+        }
+    });
+    let out = format!("research/benchmarks/leiifamlv2-{rel}-benchmark-2026-12-03.json");
+    std::fs::create_dir_all("research/benchmarks")?;
+    std::fs::write(&out, serde_json::to_string_pretty(&report)?)?;
+    println!("Saved -> {out}");
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let args: Vec<String> = env::args().collect();
     let dev = LibhmkDevice::open()?;
@@ -347,6 +514,11 @@ fn main() -> Result<()> {
             let secs = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(10);
             run_crosstalk(&dev, secs)
         }
-        other => anyhow::bail!("unknown mode {other:?} (use 'rest' or 'crosstalk')"),
+        "bench" => {
+            let rtt_n = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(500);
+            let sweeps = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(400);
+            run_bench(&dev, rtt_n, sweeps)
+        }
+        other => anyhow::bail!("unknown mode {other:?} (use 'rest', 'crosstalk', or 'bench')"),
     }
 }

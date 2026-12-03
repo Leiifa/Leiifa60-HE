@@ -730,7 +730,7 @@ export function LightingView() {
       <div className="rounded-xl border border-[#1E2430] bg-[#12161E] p-5">
         <div className="text-[15px] font-semibold text-ink">Lighting</div>
         <p className="mt-2 text-[13px] text-muted">
-          Connect a keyboard running Custom v2.09 firmware (or enter Demo Mode) to configure layered RGB lighting and smart indicators.
+          Connect a keyboard running LeiifaMLv2 firmware (or enter Demo Mode) to configure layered RGB lighting and smart indicators.
         </p>
       </div>
     );
@@ -791,7 +791,7 @@ export function LightingView() {
           <span className="text-[14px] font-semibold text-ink whitespace-nowrap">
             Lighting
           </span>
-          <HelpDot title="Base Layer + 4 stackable RGB Effect Layers + v2.09 Caps Lock & Fn Smart Indicators. Press or click keys above to preview live effects." />
+          <HelpDot title="Base Layer + 4 stackable RGB Effect Layers + LeiifaMLv2 Caps Lock & Fn Smart Indicators. Press or click keys above to preview live effects." />
           <span className="h-3.5 w-[1px] bg-[#242B38]" />
           <span className="text-[12.5px] text-muted truncate">
             {studioSel.kind === 'indicators' && indPreview.kind !== 'off'
@@ -973,7 +973,7 @@ export function LightingView() {
               <span className="text-[15px] font-semibold tracking-[-0.01em] text-ink">
                 Effects
               </span>
-              <HelpDot title="Stack up to 4 live RGB effect layers over your Base Layer, or configure v2.09 Caps Lock & Fn Smart Indicators." />
+              <HelpDot title="Stack up to 4 live RGB effect layers over your Base Layer, or configure LeiifaMLv2 Caps Lock & Fn Smart Indicators." />
             </div>
 
             <div className="flex items-center gap-2">
@@ -1266,7 +1266,7 @@ export function LightingView() {
                   <div className="flex flex-col gap-2">
                     <div className="flex items-center gap-1.5">
                       <CapsLabel>Indicator Options</CapsLabel>
-                      <HelpDot title="v2.09 hardware indicators highlight Caps Lock and active Fn layer bindings directly on the keyboard." />
+                      <HelpDot title="LeiifaMLv2 hardware indicators highlight Caps Lock and active Fn layer bindings directly on the keyboard." />
                     </div>
                     <div className="flex flex-col gap-2.5 flex-1 rounded-xl border border-[#1E2430] bg-[#0E1118] p-3">
                       {/* Live Board Preview Simulator */}
@@ -1510,12 +1510,12 @@ export function LightingView() {
                 </div>
               ) : (
                 <div className="md:col-span-2 lg:col-span-2 flex flex-col items-center justify-center gap-2 rounded-xl border border-[#1E2430] bg-[#0E1118] p-6 text-center">
-                  <StatusPill tone="warn">Firmware v2.09+ Required</StatusPill>
+                  <StatusPill tone="warn">LeiifaMLv2 v2.09+ Required</StatusPill>
                   <p className="text-[13.5px] font-semibold text-ink">
-                    Update to Custom Firmware v2.09+ to enable Caps Lock & Fn Indicators
+                    Upgrade to LeiifaMLv2 v2.10 to enable Caps Lock & Fn Indicators
                   </p>
                   <p className="text-[12px] text-muted max-w-md">
-                    Open the top-level Firmware tab to update to v2.09+. Your existing lighting layers and profiles stay intact.
+                    Open the top-level Firmware tab to update to LeiifaMLv2 v2.10. Your existing lighting layers and profiles stay intact.
                   </p>
                 </div>
               )
