@@ -134,7 +134,7 @@ fn loading_card(title: &str, app: &Leiifa, cx: &mut Cx) -> Div {
         ))
 }
 
-fn live_travel_row(led_idx: usize, d: f32, travel: f32, marker_frac: f32, active: bool, active_col: u32, badge: &'static str, badge_w: f32, mm_w: f32) -> Div {
+fn live_travel_row(led_idx: usize, d: f32, travel: f32, marker_frac: f32, active: bool, active_col: u32, badge: Option<(&'static str, f32)>, mm_w: f32) -> Div {
     let d_frac = (d / travel).clamp(0.0, 1.0);
     div()
         .flex().items_center().gap_3().w_full().text_size(px(12.5))
@@ -145,7 +145,9 @@ fn live_travel_row(led_idx: usize, d: f32, travel: f32, marker_frac: f32, active
                 .child(div().absolute().top(px(-3.)).left(relative(marker_frac)).w(px(2.)).h(px(14.)).bg(rgb(TEXT))),
         )
         .child(div().w(px(mm_w)).flex_none().font_family(MONO_FONT).text_color(rgb(if active || d > 0.05 { TEXT } else { BODY })).whitespace_nowrap().child(format!("{d:.2} mm")))
-        .child(div().w(px(badge_w)).flex_none().flex().justify_end().when(active, |el| el.child(status_pill(badge, OK, OK_BG, OK_BORDER))))
+        .when_some(badge, |row, (lbl, badge_w)| {
+            row.child(div().w(px(badge_w)).flex_none().flex().justify_end().when(active, |el| el.child(status_pill(lbl, OK, OK_BG, OK_BORDER))))
+        })
 }
 
 // ---------------------------------------------------------------- Shared Interactive Controls
@@ -621,9 +623,7 @@ pub fn actuation_page(app: &Leiifa, cx: &mut Cx) -> Div {
 
     let mut right = hmk_card()
         .min_w(px(300.))
-        .child(div().flex().items_center().justify_between().gap_2()
-            .child(hmk_title("Visual Feedback", true).child(help(app, cx, Topic::VisualFeedback, 0)))
-            .child(if app.live.is_some() { status_pill("Live", OK, OK_BG, OK_BORDER) } else { status_pill("Idle", MUTED, FIELD, LINE_SUBTLE) }))
+        .child(hmk_title("Visual Feedback", true).child(help(app, cx, Topic::VisualFeedback, 0)))
         .child(hmk_body(if active_rows.is_empty() { "Press any key on your keyboard to see live key travel and actuation." } else { "Live key travel. The white mark shows each key's actuation point." }, true));
 
     if active_rows.is_empty() {
@@ -644,7 +644,7 @@ pub fn actuation_page(app: &Leiifa, cx: &mut Cx) -> Div {
     } else {
         let bars = div().flex().flex_col().gap_2().flex_1().min_w_0().children(
             active_rows.into_iter().map(|(li, d, a_mm, travel, down)| {
-                live_travel_row(li, d, travel, (a_mm / travel).clamp(0.02, 0.98), down, accent(), "ACTIVE", 62.0, 58.0)
+                live_travel_row(li, d, travel, (a_mm / travel).clamp(0.02, 0.98), down, accent(), None, 58.0)
             }),
         );
         right = right.child(div().flex().items_center().gap_4().pt_2().child(app.art.picture(live_sw, 86.0, live_depth)).child(bars));
@@ -1727,8 +1727,7 @@ fn remap_gamepad_left(app: &Leiifa, st: &LibhmkStatus, _sel: &[u8], cx: &mut Cx)
         )
         .child(
             div().flex().flex_col().gap_3().w_full().p_3().rounded_lg().bg(rgb(SURFACE_CHROME)).border_1().border_color(rgb(LINE_SUBTLE))
-                .child(div().flex().items_center().justify_between().child(caps_label("LIVE JOYSTICK TESTER"))
-                    .child(if app.live.is_some() { status_pill("Live", OK, OK_BG, OK_BORDER) } else { status_pill("Idle", MUTED, FIELD, LINE_SUBTLE) }))
+                .child(caps_label("LIVE JOYSTICK TESTER"))
                 .child(div().flex().items_center().justify_around().w_full().py(px(2.)).child(stick_pad("LEFT STICK", lx, ly, gp.square_joystick)).child(stick_pad("RIGHT STICK", rx, ry, gp.square_joystick)))
                 .child(div().flex().flex_col().gap(px(6.)).w_full().pt_2().border_t_1().border_color(rgb(LINE_SUBTLE)).child(trigger_bar("LT", lt)).child(trigger_bar("RT", rt))),
         )
@@ -2249,7 +2248,7 @@ pub fn switch_calibration_page(app: &Leiifa, cx: &mut Cx) -> Div {
             }
         }
         let bars = div().flex().flex_col().gap_2().flex_1().min_w_0().children(
-            live_rows.into_iter().map(|(li, d, travel, ok)| live_travel_row(li, d, travel, 0.70, ok, OK, "OK", 42.0, 64.0)),
+            live_rows.into_iter().map(|(li, d, travel, ok)| live_travel_row(li, d, travel, 0.70, ok, OK, Some(("OK", 42.0)), 64.0)),
         );
         hmk_card().flex_1().min_w_0().min_h(px(190.)).gap_2().child(hmk_title("Live Monitor", true))
             .child(div().flex().items_center().gap_4().pt_1().child(app.art.picture(deepest_sw, 80.0, deepest_mm)).child(bars))

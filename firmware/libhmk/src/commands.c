@@ -20,6 +20,7 @@
 #include "layout.h"
 #include "matrix.h"
 #include "metadata.h"
+#include "switch_types.h"
 #include "tusb.h"
 
 // Helper macro to verify command parameters
@@ -227,6 +228,8 @@ static bool command_process(void) {
     if (!rgb_reset_to_default())
       success = false;
 #endif
+    if (!switch_types_reset())
+      success = false;
     layout_load_advanced_keys();
     break;
   }
@@ -581,6 +584,14 @@ static bool command_process(void) {
               : 0U;
       out->key_cal[i].saved_span = eeconfig->bottom_out_threshold[k];
     }
+    break;
+  }
+  case COMMAND_GET_SWITCH_TYPES: {
+    switch_types_get(out->switch_types);
+    break;
+  }
+  case COMMAND_SET_SWITCH_TYPES: {
+    success = switch_types_set(in->switch_types);
     break;
   }
   default: {

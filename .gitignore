@@ -31,6 +31,11 @@ firmware/libhmk/.pio/
 /research/firmware/stock/*.bin
 /research/benchmarks/*settings-backup*
 
+# Web Studio dependencies, build output & Wrangler cache
+/web/node_modules/
+/web/dist/
+/web/.wrangler/
+
 # Legacy development/reference captures (curated shots live in docs/screenshots/)
 /docs/ref-ui/
 /docs/img/

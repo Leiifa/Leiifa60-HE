@@ -60,6 +60,54 @@ pub const CMD_RESET_KEY_CALIBRATION: u8 = 0xE8;
 pub const CMD_GET_KEY_CALIBRATION: u8 = 0xE9;
 pub const CMD_RGB_GET_INDICATORS: u8 = 0xEA;
 pub const CMD_RGB_SET_INDICATORS: u8 = 0xEB;
+pub const CMD_GET_SWITCH_TYPES: u8 = 0xEC;
+pub const CMD_SET_SWITCH_TYPES: u8 = 0xED;
+
+pub const SWITCH_TYPE_DEFAULT: u8 = 4;
+pub const SWITCH_TYPE_MIN: u8 = 3;
+pub const SWITCH_TYPE_MAX: u8 = 9;
+
+/// Sanitize a physical switch type ID for Custom Firmware v2.10+ (`3..=9`, else `4`).
+/// Rejects broken Stock HE 1.01 IDs `10`/`11` and out-of-range values identically to MCU.
+pub const fn sanitize_switch_type(id: u8) -> u8 {
+    if id >= SWITCH_TYPE_MIN && id <= SWITCH_TYPE_MAX {
+        id
+    } else {
+        SWITCH_TYPE_DEFAULT
+    }
+}
+
+/// Encode a `0xED` (`CMD_SET_SWITCH_TYPES`) Raw HID payload (62 bytes: opcode + 61 sanitized IDs).
+pub fn encode_switch_types_request(types: &[u8; NUM_KEYS]) -> [u8; 1 + NUM_KEYS] {
+    let mut req = [0u8; 1 + NUM_KEYS];
+    req[0] = CMD_SET_SWITCH_TYPES;
+    let mut i = 0;
+    while i < NUM_KEYS {
+        req[1 + i] = sanitize_switch_type(types[i]);
+        i += 1;
+    }
+    req
+}
+
+/// Decode a `0xEC` (`CMD_GET_SWITCH_TYPES`) Raw HID reply (`[0xEC, switch_types[0..60]]`).
+pub fn decode_switch_types_reply(rep: &[u8]) -> Result<[u8; NUM_KEYS]> {
+    ensure!(
+        rep.len() >= 1 + NUM_KEYS,
+        "short CMD_GET_SWITCH_TYPES reply ({} < {})",
+        rep.len(),
+        1 + NUM_KEYS
+    );
+    ensure!(
+        rep[0] == CMD_GET_SWITCH_TYPES,
+        "unexpected CMD_GET_SWITCH_TYPES opcode 0x{:02X}",
+        rep[0]
+    );
+    let mut out = [SWITCH_TYPE_DEFAULT; NUM_KEYS];
+    for (dst, &src) in out.iter_mut().zip(&rep[1..1 + NUM_KEYS]) {
+        *dst = sanitize_switch_type(src);
+    }
+    Ok(out)
+}
 
 pub const RGB_IND_CAPS_EN: u8 = 1 << 0;
 pub const RGB_IND_FN_EN: u8 = 1 << 1;
@@ -857,9 +905,25 @@ pub struct LibhmkStatus {
     pub per_key: [RgbColor; RGB_LED_COUNT],
     pub indicators: Option<RgbIndicators>,
     pub key_cal: Option<[KeyCalInfo; NUM_KEYS]>,
+    pub switch_types: Option<[u8; NUM_KEYS]>,
 }
 
 impl LibhmkStatus {
+    /// Detect the Custom Firmware release string from probed HID capabilities.
+    pub fn detected_release_version(&self) -> Option<&'static str> {
+        if self.switch_types.is_some() {
+            Some("v2.10")
+        } else if self.indicators.is_some() {
+            Some("v2.09")
+        } else if self.key_cal.is_some() {
+            Some("v2.04–v2.08")
+        } else if self.rgb.is_some() {
+            Some("v2.00–v2.03")
+        } else {
+            None
+        }
+    }
+
     /// True when all user-editable settings match `other` (ignoring read-only `version`/`key_cal` and active `profile`).
     pub fn settings_eq(&self, other: &Self) -> bool {
         self.options == other.options
@@ -1358,6 +1422,22 @@ impl LibhmkDevice {
         Ok(())
     }
 
+    /// Read v2.10+ onboard per-key physical switch types (`0xEC`).
+    /// Returns `Ok(None)` cleanly on `< v2.10` firmware (`CMD_UNKNOWN` = `0xFF`).
+    pub fn get_switch_types(&self) -> Result<Option<[u8; NUM_KEYS]>> {
+        self.xfer_opt(&[CMD_GET_SWITCH_TYPES], 1500, "get_switch_types")?
+            .map(|rep| decode_switch_types_reply(&rep))
+            .transpose()
+    }
+
+    /// Write v2.10+ onboard per-key physical switch types (`0xED`).
+    /// Sanitizes each slot (`3..=9`, else `4`) before transmitting.
+    pub fn set_switch_types(&self, types: &[u8; NUM_KEYS]) -> Result<()> {
+        let req = encode_switch_types_request(types);
+        self.xfer_expect(&req, "set_switch_types")?;
+        Ok(())
+    }
+
     pub fn set_profile(&self, profile: u8) -> Result<()> {
         ensure!((profile as usize) < NUM_PROFILES, "profile {profile} out of range (0..{NUM_PROFILES})");
         self.xfer_expect(&[CMD_SET_PROFILE, profile], &format!("set_profile({profile})"))?;
@@ -1682,11 +1762,12 @@ impl LibhmkDevice {
         // transient HID glitch never overwrites real RGB settings with all-black defaults.
         let (rgb, layers, per_key, indicators) = self.read_rgb_bundle()?;
         let key_cal = self.get_key_calibration().context("reading per-key calibration")?;
+        let switch_types = self.get_switch_types().context("reading onboard switch types")?;
         Ok(LibhmkStatus {
             version, profile, options,
             keymaps: p.keymaps, actuation: p.actuation, advanced_keys: p.advanced_keys,
             macros: p.macros, gamepad_buttons: p.gamepad_buttons, gamepad_options: p.gamepad_options,
-            rgb, layers, per_key, indicators, key_cal,
+            rgb, layers, per_key, indicators, key_cal, switch_types,
         })
     }
 
@@ -1724,6 +1805,7 @@ impl LibhmkDevice {
         let options = self.get_options().context("reading USB options")?;
         let (rgb, layers_arr, per_key_arr, rgb_indicators) = self.read_rgb_bundle()?;
         let (rgb_layers, rgb_per_key) = if rgb.is_some() { (layers_arr.to_vec(), per_key_arr.to_vec()) } else { (Vec::new(), Vec::new()) };
+        let hw_switch_types = self.get_switch_types().ok().flatten();
 
         let mut profiles = Vec::with_capacity(NUM_PROFILES);
         for p in 0..NUM_PROFILES {
@@ -1743,7 +1825,7 @@ impl LibhmkDevice {
             kind: LIBHMK_BACKUP_KIND.to_string(),
             created_at, firmware_version, active_profile, options, macros, profiles,
             rgb, rgb_layers, rgb_per_key, rgb_indicators,
-            switch_types: switch_types.map(|s| s.to_vec()),
+            switch_types: hw_switch_types.or(switch_types).map(|s| s.to_vec()),
         })
     }
 
@@ -1794,6 +1876,15 @@ impl LibhmkDevice {
             cur_rgb_opt, &cur_rgb_layers, &cur_rgb_per_key, cur_ind_opt,
             cur_rgb_opt.and(backup.rgb), &backup.rgb_layers, &backup.rgb_per_key, cur_ind_opt.and(backup.rgb_indicators), "restoring",
         )?;
+        if let Some(sw) = &backup.switch_types
+            && sw.len() == NUM_KEYS
+            && let Some(cur_sw) = self.get_switch_types().context("reading current onboard switch types")?
+        {
+            let target_sw: [u8; NUM_KEYS] = std::array::from_fn(|i| sanitize_switch_type(sw[i]));
+            if target_sw != cur_sw {
+                self.set_switch_types(&target_sw).context("restoring onboard switch types")?;
+            }
+        }
         if cur_profile != backup.active_profile {
             self.set_profile(backup.active_profile).context("restoring active profile")?;
         }
@@ -2094,6 +2185,7 @@ mod tests {
             per_key: [RgbColor::default(); RGB_LED_COUNT],
             indicators: Some(RgbIndicators::default()),
             key_cal: None,
+            switch_types: Some([SWITCH_TYPE_DEFAULT; NUM_KEYS]),
         };
         let mut draft = base.clone();
         assert!(base.settings_eq(&draft));
@@ -2418,5 +2510,76 @@ mod tests {
         let parsed: LibhmkBackup = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed.rgb_indicators, None);
         parsed.validate().unwrap();
+    }
+
+    #[test]
+    fn switch_types_0xec_0xed_encode_decode_and_sanitize() {
+        assert_eq!(CMD_GET_SWITCH_TYPES, 0xEC);
+        assert_eq!(CMD_SET_SWITCH_TYPES, 0xED);
+
+        for id in 3..=9u8 {
+            assert_eq!(sanitize_switch_type(id), id);
+        }
+        for bad in [0u8, 1, 2, 10, 11, 12, 255] {
+            assert_eq!(sanitize_switch_type(bad), SWITCH_TYPE_DEFAULT);
+        }
+
+        let mut input = [SWITCH_TYPE_DEFAULT; NUM_KEYS];
+        input[0] = 3;   // 3.4 mm
+        input[16] = 5;  // 4.0 mm
+        input[37] = 3;  // Raptor HE V2 (3.4 mm)
+        input[42] = 10; // broken Stock HE 1.01 ID -> normalized to 4
+        input[43] = 11; // broken Stock HE 1.01 ID -> normalized to 4
+        input[60] = 99; // invalid -> normalized to 4
+
+        let req = encode_switch_types_request(&input);
+        assert_eq!(req.len(), 62);
+        assert_eq!(req[0], CMD_SET_SWITCH_TYPES);
+        assert_eq!(req[1], 3);
+        assert_eq!(req[1 + 16], 5);
+        assert_eq!(req[1 + 37], 3);
+        assert_eq!(req[1 + 42], SWITCH_TYPE_DEFAULT);
+        assert_eq!(req[1 + 43], SWITCH_TYPE_DEFAULT);
+        assert_eq!(req[1 + 60], SWITCH_TYPE_DEFAULT);
+
+        // Decode 64-byte Raw HID reply for 0xEC
+        let mut rep = [0u8; 64];
+        rep[0] = CMD_GET_SWITCH_TYPES;
+        rep[1..62].copy_from_slice(&req[1..62]);
+        rep[1 + 50] = 11; // even if corrupt/broken byte arrives on wire, decoder normalizes to 4
+        let decoded = decode_switch_types_reply(&rep).unwrap();
+        assert_eq!(decoded[0], 3);
+        assert_eq!(decoded[16], 5);
+        assert_eq!(decoded[37], 3);
+        assert_eq!(decoded[42], 4);
+        assert_eq!(decoded[50], 4);
+
+        // Reject wrong opcode or short reply
+        let mut wrong_op = rep;
+        wrong_op[0] = CMD_UNKNOWN;
+        assert!(decode_switch_types_reply(&wrong_op).is_err());
+        assert!(decode_switch_types_reply(&rep[..61]).is_err());
+
+        // Release detection distinguishes v2.10 vs v2.09
+        let mut st = LibhmkStatus {
+            version: 0x0108,
+            profile: 0,
+            options: LibhmkOptions::default(),
+            keymaps: [[0; NUM_KEYS]; NUM_LAYERS],
+            actuation: [Actuation::default(); NUM_KEYS],
+            advanced_keys: [AdvancedKey::default(); NUM_ADVANCED_KEYS],
+            macros: [MacroNode::default(); NUM_MACRO_NODES],
+            gamepad_buttons: [0; NUM_KEYS],
+            gamepad_options: GamepadOptions::default(),
+            rgb: Some(RgbGlobalState::default()),
+            layers: [RgbLayer::default(); RGB_MAX_LAYERS],
+            per_key: [RgbColor::default(); RGB_LED_COUNT],
+            indicators: Some(RgbIndicators::default()),
+            key_cal: None,
+            switch_types: Some([SWITCH_TYPE_DEFAULT; NUM_KEYS]),
+        };
+        assert_eq!(st.detected_release_version(), Some("v2.10"));
+        st.switch_types = None;
+        assert_eq!(st.detected_release_version(), Some("v2.09"));
     }
 }

@@ -136,3 +136,13 @@ The stock HE 1.01 firmware only runs one of 21 fixed effects at a time (Global B
 - [x] Live Rapid Trigger depth display on the LEDs (RT depth glow, automatically paused in Real Tachyon Mode, live 2026-12-01)
 - [x] Built-in lighting themes / presets in Leiifa60 HE matching the new firmware engine (8 Wootility-style custom-only presets + Layered Lighting Studio, live 2026-12-01)
 - [x] **Firmware `v2.09` Caps Lock & Fn Layer RGB Indicators + Empirical Codebase Trim (2026-12-03):** Single Layer Color & Automatic Smart Groups (`Nav`, `F-Keys`, `Media`, `Sys/Profiles`), Active Profile `#FFFFFF` highlight, Tachyon-safe event-driven updates (`0 Hz` idle `SPI3`), `0xEA`/`0xEB` + separate `"IND1"` WL record (`RGB_WL_ADDR + 256`), Lighting Studio Indicators UI + Live Keyboard Preview, and `34,952 → 23,358` Rust `src/` LOC (`−33.2%`, `79/79` tests, `0` warnings, `v2.09` offline-verified PASS)
+
+## Phase 9: Web configurator & safe WebHID firmware flasher (planned)
+
+Aim: a zero-install, static HTTPS **WebHID** version of `Leiifa60 HE` (hosted free on GitHub Pages or Cloudflare Pages) with feature parity to the desktop studio and a maximum-safety onboarding flow for Stock users.
+
+- [ ] **9.1 Web app scaffolding & free HTTPS hosting**: Vite + TypeScript SPA with automated deploy to GitHub Pages (`*.github.io`) or Cloudflare Pages (`*.pages.dev`)
+- [ ] **9.2 WebHID connection & firmware detector**: Detect `373B:1122` (Stock HE 1.01), `373B:1123` (Custom `libhmk`), and `373B:210D` (DuckBread IAP Recovery), with Chromium/HTTPS check and auto-reconnect
+- [ ] **9.3 Maximum-safety firmware onboarding & recovery flow**: Mandatory Stock settings JSON backup before `96 96 96 98`, direct official Stock HE 1.01 `.bin` download option (hardware IAP is write-only over USB), full client-side `IapFileInfo` + `0x08010000` lock + Page-0 `MD60` CRC32 verifier, Wake Lock + Battery + `beforeunload` guards, guided `1122 → 210D → 1123` WebHID flow, and `210D` recovery mode
+- [ ] **9.4 Full Custom `libhmk` Web Studio parity**: Read live config on `373B:1123` (`0xFFAB/0x00AB`) for Quick Settings, Actuation/Continuous RT, Switch travel/calibration, Layered RGB + v2.09 Indicators, Remap/Macros, 32-slot Advanced Keys, Analog Gamepad, and 4-profile Backups
+- [ ] **9.5 End-to-end hardware verification & launch**: Verify full round-trip on real hardware in Chrome & Edge

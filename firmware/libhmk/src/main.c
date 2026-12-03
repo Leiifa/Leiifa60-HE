@@ -23,6 +23,7 @@
 #include "layout.h"
 #include "matrix.h"
 #include "rgb_engine.h"
+#include "switch_types.h"
 #include "tusb.h"
 #include "wear_leveling.h"
 #include "xinput.h"
@@ -40,6 +41,7 @@ int main(void) {
   // Initialize the persistent configuration
   wear_leveling_init();
   eeconfig_init();
+  switch_types_init();
 #if defined(MAD60HE_V2_SAFE_BOOT)
   board_watchdog_feed();
 #endif

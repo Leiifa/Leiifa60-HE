@@ -1,0 +1,1298 @@
+/**
+ * Read-only Custom `libhmk` (`373B:1123`, `0xFFAB/0x00AB`, 64-byte reports)
+ * protocol client and pure binary decoders matching `src/libhmk.rs` 100%.
+ *
+ * All multi-byte integers in `libhmk` are LITTLE-ENDIAN.
+ * Milestone 1 is strictly read-only on configuration state, plus the explicit
+ * `rebootToBootloader()` (`0x02`) and `reboot()` (`0x01`) helpers for the
+ * Firmware Hub.
+ */
+
+import { LIBHMK_CMD, LIBHMK_LIMITS, RGB_IND_FLAGS } from './constants';
+import { HidCommandQueue, type HidTransport } from './queue';
+import {
+  buildResetKeyCalPacket,
+  encodeActuation,
+  encodeAdvancedKey,
+  encodeGamepadOptions,
+  encodeMacroNode,
+  encodeOptionsBytes,
+  encodeRgbGlobalState,
+  encodeRgbIndicators,
+  encodeRgbLayer,
+  encodeSwitchTypesRequest,
+  sanitizeSwitchType,
+  validateAdvancedKeySpBoot,
+  validateKeymapSpBoot,
+  validateMacroNodeSpBoot,
+  type LibhmkWriteTarget,
+} from './libhmkWrite';
+
+export interface RgbColor {
+  r: number;
+  g: number;
+  b: number;
+}
+
+export interface LibhmkMetadata {
+  readonly numProfiles: number;
+  readonly numLayers: number;
+  readonly numKeys: number;
+  readonly numAdvancedKeys: number;
+  readonly numMacroNodes: number;
+  readonly rgbLedCount: number;
+  readonly rgbMaxLayers: number;
+}
+
+export interface LibhmkOptions {
+  xinputEnabled: boolean;
+  highPollingRateEnabled: boolean;
+  /** Preserves reserved/unknown bits across read-modify-write. */
+  rawExtra: number;
+}
+
+export interface LibhmkActuation {
+  /** Travel units `0..255` (`255` = full travel). */
+  actuationPoint: number;
+  /** Rapid Trigger press sensitivity `0..255` (`0` = RT disabled). */
+  rtDown: number;
+  /** Rapid Trigger release sensitivity `0..255`. */
+  rtUp: number;
+  /** Continuous Rapid Trigger enabled. */
+  continuous: boolean;
+}
+
+export type LibhmkAdvancedKeyData =
+  | { kind: 'none' }
+  | { kind: 'null_bind'; secondaryKey: number; behavior: number; bottomOutPoint: number }
+  | { kind: 'dks'; keycodes: [number, number, number, number]; bitmap: [number, number, number, number]; bottomOutPoint: number }
+  | { kind: 'tap_hold'; tapKeycode: number; holdKeycode: number; tappingTerm: number; holdOnOtherKeyPress: boolean }
+  | { kind: 'toggle'; keycode: number; tappingTerm: number }
+  | { kind: 'macro'; head: number };
+
+export interface LibhmkAdvancedKey {
+  layer: number;
+  key: number;
+  data: LibhmkAdvancedKeyData;
+}
+
+export interface LibhmkMacroNode {
+  keycode: number;
+  /** 0=None, 1=Press, 2=Tap, 3=Release */
+  action: number;
+  /** 0..8191 ms */
+  delay: number;
+  /** 0..127 or 0xFF (`MACRO_NODE_NONE`) */
+  next: number;
+}
+
+export interface LibhmkGamepadOptions {
+  analogCurve: [[number, number], [number, number], [number, number], [number, number]];
+  keyboardEnabled: boolean;
+  gamepadOverride: boolean;
+  squareJoystick: boolean;
+  snappyJoystick: boolean;
+}
+
+export interface LibhmkRgbGlobalState {
+  brightness: number;
+  brightnessUnlock: boolean;
+  tachyonMode: boolean;
+  presetId: number;
+  baseMode: number;
+  baseDir: number;
+  baseColorA: RgbColor;
+  baseColorB: RgbColor;
+}
+
+export interface LibhmkRgbLayer {
+  fxType: number;
+  blend: number;
+  dir: number;
+  speed: number;
+  width: number;
+  opacity: number;
+  colorA: RgbColor;
+  colorB: RgbColor;
+}
+
+export interface LibhmkRgbIndicators {
+  flags: number;
+  capsEnabled: boolean;
+  fnEnabled: boolean;
+  smartGroups: boolean;
+  dimUnmapped: boolean;
+  showInTachyon: boolean;
+  activeProfileHighlight: boolean;
+  capsColor: RgbColor;
+  fnLayerColors: [RgbColor, RgbColor, RgbColor];
+  groupNavColor: RgbColor;
+  groupFkeyColor: RgbColor;
+  groupMediaColor: RgbColor;
+  groupSysColor: RgbColor;
+}
+
+export interface LibhmkKeyCalInfo {
+  liveSpan: number;
+  savedSpan: number;
+  isSaved: boolean;
+  isUnsavedExpansion: boolean;
+  needsCalibration: boolean;
+}
+
+export interface AnalogKeySample {
+  /** Key index `0..60`. */
+  keyIndex: number;
+  /** Raw 12-bit/16-bit Hall ADC reading (`u16` LE). */
+  adc: number;
+  /** Normalized travel distance `0..255`. */
+  distance: number;
+  /** Travel depth in millimeters (`0.00..travelMm`). */
+  mm: number;
+}
+
+export interface CustomReleaseInfo {
+  /** Detected MAD60 HE V2 Custom firmware release string (e.g. `'v2.10'`, `'v2.09'`, `'v2.04–v2.08'`, `'v2.00–v2.03'`). */
+  readonly releaseVersion: string;
+  /** Raw upstream `libhmk` HID protocol version from `CMD_FIRMWARE_VERSION (0x00)` (e.g. `'v1.08'`). */
+  readonly protocolVersion: string;
+  /** True when the board supports v2.09+ `0xEA` Caps/Fn RGB Indicators (backward-compatible flag). */
+  readonly isLatestV209: boolean;
+  /** True when the board supports the latest v2.10+ `0xEC` onboard switch types. */
+  readonly isLatest: boolean;
+}
+
+export interface LibhmkStatus {
+  /** Raw `u16` `libhmk` HID protocol version returned by `CMD_FIRMWARE_VERSION (0x00)` (e.g. `0x0108`). */
+  version: number;
+  /** Detected MAD60 HE V2 Custom release string (e.g. `'v2.10'`). */
+  versionString: string;
+  /** Formatted upstream `libhmk` HID protocol version (e.g. `'v1.08'`). */
+  protocolVersion: string;
+  /** Active profile index `0..3`. */
+  profile: number;
+  metadata: LibhmkMetadata;
+  options: LibhmkOptions;
+  /** 4 layers x 61 keycodes. */
+  keymaps: number[][];
+  /** 61 per-key actuation configs. */
+  actuation: LibhmkActuation[];
+  /** 32 advanced key slots. */
+  advancedKeys: LibhmkAdvancedKey[];
+  /** 128 macro nodes. */
+  macros: LibhmkMacroNode[];
+  /** 61 gamepad button mappings. */
+  gamepadButtons: number[];
+  gamepadOptions: LibhmkGamepadOptions;
+  rgb: LibhmkRgbGlobalState | null;
+  rgbLayers: LibhmkRgbLayer[];
+  rgbPerKey: RgbColor[];
+  indicators: LibhmkRgbIndicators | null;
+  keyCal: LibhmkKeyCalInfo[] | null;
+  /** Onboard 61-key physical switch type IDs (`3..9`) on Custom Firmware v2.10+ (`0xEC`), or `null` on `< v2.10`. */
+  switchTypes: number[] | null;
+}
+
+export const RGB_BASE_MODES: readonly { id: number; name: string }[] = [
+  { id: 0, name: 'Off' },
+  { id: 1, name: 'Solid' },
+  { id: 2, name: 'Gradient' },
+  { id: 3, name: 'Per-Key Paint' },
+];
+
+export const RGB_FX_TYPES: readonly { id: number; name: string }[] = [
+  { id: 0, name: 'Off' },
+  { id: 1, name: 'Rainbow Wave' },
+  { id: 2, name: 'Dual Color Wave' },
+  { id: 3, name: 'Breathing' },
+  { id: 4, name: 'Reactive Fade' },
+  { id: 5, name: 'Shockwave Ripple' },
+  { id: 6, name: 'Live RT Depth Glow' },
+];
+
+export const RGB_PRESET_NAMES: readonly string[] = [
+  'Wootility Amber + RT Glow',
+  'Deep Teal + RT Glow',
+  'Spectrum Wave + RT Spark',
+  'Touch Only (Stealth RT)',
+  'Synthwave Sunset + Ripple',
+  'Breathing Ember + Gold Trail',
+  'Real Tachyon Esports',
+  'Lights Out (Tachyon Stealth)',
+];
+
+// ---------------------------------------------------------------------------
+// Distance / version helpers (exact parity with src/libhmk.rs & pages.rs)
+// ---------------------------------------------------------------------------
+
+/** Formats `u16` firmware version matching `pages.rs`: `0x0108` -> `'v1.08'`, `0x0209` -> `'v2.09'`. */
+export function formatLibhmkVersion(version: number): string {
+  const major = (version >>> 8) & 0xff;
+  const minor = version & 0xff;
+  return `v${major}.${String(minor).padStart(2, '0')}`;
+}
+
+/**
+ * Detects the MAD60 HE V2 Custom firmware release from probed HID capabilities.
+ *
+ * On real hardware, `CMD_FIRMWARE_VERSION (0x00)` returns the upstream `libhmk`
+ * HID protocol version (`0x0108` -> `'v1.08'`), NOT the MAD60 HE V2 release tag.
+ * Feature probing distinguishes releases cleanly:
+ * - `0xEC` (`switchTypes !== null`): `v2.10+` (Latest)
+ * - `0xEA` (`indicators !== null`): `v2.09`
+ * - `0xE9` (`keyCal !== null`): `v2.04–v2.08`
+ * - `0xE0` (`rgb !== null`): `v2.00–v2.03`
+ * - otherwise: raw `protocolVersion`
+ */
+export function detectCustomReleaseVersion(
+  status: {
+    version: number;
+    rgb: unknown;
+    keyCal: unknown;
+    indicators: unknown;
+    switchTypes?: unknown;
+  },
+  flashedReleaseHint?: string | null,
+): CustomReleaseInfo {
+  const protocolVersion = formatLibhmkVersion(status.version);
+  const hint = typeof flashedReleaseHint === 'string' && flashedReleaseHint.trim() ? flashedReleaseHint.trim() : null;
+
+  if (status.switchTypes !== null && status.switchTypes !== undefined) {
+    return {
+      releaseVersion: hint ?? 'v2.10',
+      protocolVersion,
+      isLatestV209: true,
+      isLatest: true,
+    };
+  }
+  if (status.indicators !== null && status.indicators !== undefined) {
+    return {
+      releaseVersion: hint ?? 'v2.09',
+      protocolVersion,
+      isLatestV209: true,
+      isLatest: false,
+    };
+  }
+  if (status.keyCal !== null && status.keyCal !== undefined) {
+    return {
+      releaseVersion: 'v2.04–v2.08',
+      protocolVersion,
+      isLatestV209: false,
+      isLatest: false,
+    };
+  }
+  if (status.rgb !== null && status.rgb !== undefined) {
+    return {
+      releaseVersion: 'v2.00–v2.03',
+      protocolVersion,
+      isLatestV209: false,
+      isLatest: false,
+    };
+  }
+  return {
+    releaseVersion: protocolVersion,
+    protocolVersion,
+    isLatestV209: false,
+    isLatest: false,
+  };
+}
+
+/** Convert millimeters (`0..travelMm`) to libhmk `0..255` travel units. */
+export function mmToDistFor(mm: number, travelMm: number): number {
+  const maxF = Math.max(travelMm, 0.1);
+  const maxT = Math.round(maxF * 1000) / 1000;
+  const clamped = Math.min(Math.max(mm, 0), maxF);
+  const m = Math.round(clamped * 10000) / 10000;
+  return Math.min(255, Math.max(0, Math.round((m / maxT) * 255)));
+}
+
+/** Convert libhmk `0..255` travel units to millimeters (`0..travelMm`). */
+export function distToMmFor(d: number, travelMm: number): number {
+  return (d / 255) * Math.max(travelMm, 0.1);
+}
+
+/** Monotonic display readback matching `display_mm_for` in `src/libhmk.rs`. */
+export function displayMmFor(d: number, travelMm: number): number {
+  const maxT = Math.round(Math.max(travelMm, 0.1) * 1000) / 1000;
+  const exact = (d / 255) * maxT;
+  const snap05 = Math.round(exact * 20) / 20;
+  if (mmToDistFor(snap05, travelMm) === d) {
+    return snap05;
+  }
+  return Math.round(exact * 100) / 100;
+}
+
+// ---------------------------------------------------------------------------
+// Pure binary decoders (exact byte offsets & little-endianness from libhmk.rs)
+// ---------------------------------------------------------------------------
+
+function readU16Le(buf: Uint8Array, offset: number): number {
+  return (buf[offset] | (buf[offset + 1] << 8)) >>> 0;
+}
+
+export function decodeFirmwareVersion(reply: Uint8Array): number {
+  if (reply.length < 3) {
+    throw new Error(`Short CMD_FIRMWARE_VERSION reply (${reply.length} < 3)`);
+  }
+  return readU16Le(reply, 1);
+}
+
+export function decodeOptions(raw: number): LibhmkOptions {
+  const masked = raw & 0xffff;
+  return {
+    xinputEnabled: (masked & (1 << 0)) !== 0,
+    highPollingRateEnabled: (masked & (1 << 2)) !== 0,
+    rawExtra: masked & ~((1 << 0) | (1 << 2)) & 0xffff,
+  };
+}
+
+export function decodeOptionsReply(reply: Uint8Array): LibhmkOptions {
+  if (reply.length < 3) {
+    throw new Error(`Short CMD_GET_OPTIONS reply (${reply.length} < 3)`);
+  }
+  return decodeOptions(readU16Le(reply, 1));
+}
+
+export function decodeActuation(buf: Uint8Array, offset = 0): LibhmkActuation {
+  if (buf.length < offset + 4) {
+    throw new Error(`Short Actuation payload (${buf.length - offset} < 4)`);
+  }
+  return {
+    actuationPoint: buf[offset],
+    rtDown: buf[offset + 1],
+    rtUp: buf[offset + 2],
+    continuous: buf[offset + 3] !== 0,
+  };
+}
+
+export function decodeAdvancedKey(buf: Uint8Array, offset = 0): LibhmkAdvancedKey {
+  if (buf.length < offset + LIBHMK_LIMITS.ADV_KEY_WIRE_LEN) {
+    throw new Error(`Short AdvancedKey payload (${buf.length - offset} < ${LIBHMK_LIMITS.ADV_KEY_WIRE_LEN})`);
+  }
+  const layer = buf[offset];
+  const key = buf[offset + 1];
+  const kind = buf[offset + 2];
+  let data: LibhmkAdvancedKeyData;
+  switch (kind) {
+    case 1: // AK_TYPE_NULL_BIND
+      data = {
+        kind: 'null_bind',
+        secondaryKey: buf[offset + 3],
+        behavior: buf[offset + 4],
+        bottomOutPoint: buf[offset + 5],
+      };
+      break;
+    case 2: // AK_TYPE_DKS
+      data = {
+        kind: 'dks',
+        keycodes: [buf[offset + 3], buf[offset + 4], buf[offset + 5], buf[offset + 6]],
+        bitmap: [buf[offset + 7], buf[offset + 8], buf[offset + 9], buf[offset + 10]],
+        bottomOutPoint: buf[offset + 11],
+      };
+      break;
+    case 3: // AK_TYPE_TAP_HOLD
+      data = {
+        kind: 'tap_hold',
+        tapKeycode: buf[offset + 3],
+        holdKeycode: buf[offset + 4],
+        tappingTerm: readU16Le(buf, offset + 5),
+        holdOnOtherKeyPress: buf[offset + 7] !== 0,
+      };
+      break;
+    case 4: // AK_TYPE_TOGGLE
+      data = {
+        kind: 'toggle',
+        keycode: buf[offset + 3],
+        tappingTerm: readU16Le(buf, offset + 4),
+      };
+      break;
+    case 5: // AK_TYPE_MACRO
+      data = {
+        kind: 'macro',
+        head: buf[offset + 3],
+      };
+      break;
+    default:
+      data = { kind: 'none' };
+      break;
+  }
+  return { layer, key, data };
+}
+
+export function decodeMacroNode(buf: Uint8Array, offset = 0): LibhmkMacroNode {
+  if (buf.length < offset + LIBHMK_LIMITS.MACRO_NODE_WIRE_LEN) {
+    throw new Error(`Short MacroNode payload (${buf.length - offset} < ${LIBHMK_LIMITS.MACRO_NODE_WIRE_LEN})`);
+  }
+  const packed = readU16Le(buf, offset + 1);
+  return {
+    keycode: buf[offset],
+    action: packed & 0x07,
+    delay: (packed >>> 3) & 0x1fff,
+    next: buf[offset + 3],
+  };
+}
+
+export function decodeGamepadOptions(buf: Uint8Array, offset = 0): LibhmkGamepadOptions {
+  if (buf.length < offset + 9) {
+    throw new Error(`Short GamepadOptions payload (${buf.length - offset} < 9)`);
+  }
+  const flags = buf[offset + 8];
+  return {
+    analogCurve: [
+      [buf[offset + 0], buf[offset + 1]],
+      [buf[offset + 2], buf[offset + 3]],
+      [buf[offset + 4], buf[offset + 5]],
+      [buf[offset + 6], buf[offset + 7]],
+    ],
+    keyboardEnabled: (flags & (1 << 0)) !== 0,
+    gamepadOverride: (flags & (1 << 1)) !== 0,
+    squareJoystick: (flags & (1 << 2)) !== 0,
+    snappyJoystick: (flags & (1 << 3)) !== 0,
+  };
+}
+
+export function decodeRgbGlobalState(buf: Uint8Array, offset = 0): LibhmkRgbGlobalState {
+  if (buf.length < offset + 12) {
+    throw new Error(`Short RgbGlobalState payload (${buf.length - offset} < 12)`);
+  }
+  return {
+    brightness: buf[offset + 0],
+    brightnessUnlock: buf[offset + 1] !== 0,
+    tachyonMode: buf[offset + 2] !== 0,
+    presetId: buf[offset + 3],
+    baseMode: buf[offset + 4],
+    baseDir: buf[offset + 5],
+    baseColorA: { r: buf[offset + 6], g: buf[offset + 7], b: buf[offset + 8] },
+    baseColorB: { r: buf[offset + 9], g: buf[offset + 10], b: buf[offset + 11] },
+  };
+}
+
+export function decodeRgbLayer(buf: Uint8Array, offset = 0): LibhmkRgbLayer {
+  if (buf.length < offset + 12) {
+    throw new Error(`Short RgbLayer payload (${buf.length - offset} < 12)`);
+  }
+  return {
+    fxType: buf[offset + 0],
+    blend: buf[offset + 1],
+    dir: buf[offset + 2],
+    speed: buf[offset + 3],
+    width: buf[offset + 4],
+    opacity: buf[offset + 5],
+    colorA: { r: buf[offset + 6], g: buf[offset + 7], b: buf[offset + 8] },
+    colorB: { r: buf[offset + 9], g: buf[offset + 10], b: buf[offset + 11] },
+  };
+}
+
+/**
+ * Decodes v2.09+ Caps Lock & Fn Layer RGB Indicators (`0xEA`).
+ * Exact wire layout from `src/libhmk.rs` (26 bytes):
+ *   byte 0: flags
+ *   byte 1: reserved/padding
+ *   bytes 2..4: caps_color
+ *   bytes 5..13: fn_layer_colors[0..3]
+ *   bytes 14..16: group_nav_color
+ *   bytes 17..19: group_fkey_color
+ *   bytes 20..22: group_media_color
+ *   bytes 23..25: group_sys_color
+ */
+export function decodeRgbIndicators(buf: Uint8Array, offset = 0): LibhmkRgbIndicators {
+  if (buf.length < offset + LIBHMK_LIMITS.RGB_INDICATORS_WIRE_LEN) {
+    throw new Error(
+      `Short RgbIndicators payload (${buf.length - offset} < ${LIBHMK_LIMITS.RGB_INDICATORS_WIRE_LEN})`,
+    );
+  }
+  const flags = buf[offset];
+  const colorAt = (rel: number): RgbColor => ({
+    r: buf[offset + rel],
+    g: buf[offset + rel + 1],
+    b: buf[offset + rel + 2],
+  });
+  return {
+    flags,
+    capsEnabled: (flags & RGB_IND_FLAGS.CAPS_EN) !== 0,
+    fnEnabled: (flags & RGB_IND_FLAGS.FN_EN) !== 0,
+    smartGroups: (flags & RGB_IND_FLAGS.FN_SMART_GROUPS) !== 0,
+    dimUnmapped: (flags & RGB_IND_FLAGS.FN_DIM_UNMAPPED) !== 0,
+    showInTachyon: (flags & RGB_IND_FLAGS.SHOW_IN_TACHYON) !== 0,
+    activeProfileHighlight: (flags & RGB_IND_FLAGS.ACTIVE_PROFILE) !== 0,
+    capsColor: colorAt(2),
+    fnLayerColors: [colorAt(5), colorAt(8), colorAt(11)],
+    groupNavColor: colorAt(14),
+    groupFkeyColor: colorAt(17),
+    groupMediaColor: colorAt(20),
+    groupSysColor: colorAt(23),
+  };
+}
+
+export function decodeAnalogChunk(
+  reply: Uint8Array,
+  keyOffset: number,
+  travelMm = 4.0,
+): AnalogKeySample[] {
+  const count = Math.min(21, LIBHMK_LIMITS.NUM_KEYS - keyOffset);
+  if (reply.length < 1 + count * 3) {
+    throw new Error(`Short CMD_ANALOG_INFO reply (${reply.length} < ${1 + count * 3})`);
+  }
+  const samples: AnalogKeySample[] = [];
+  for (let i = 0; i < count; i++) {
+    const b = 1 + i * 3;
+    const adc = readU16Le(reply, b);
+    const distance = reply[b + 2];
+    samples.push({
+      keyIndex: keyOffset + i,
+      adc,
+      distance,
+      mm: distToMmFor(distance, travelMm),
+    });
+  }
+  return samples;
+}
+
+export function decodeKeyCalChunk(reply: Uint8Array, count: number): LibhmkKeyCalInfo[] {
+  if (reply.length < 1 + count * 4) {
+    throw new Error(`Short CMD_GET_KEY_CALIBRATION reply (${reply.length} < ${1 + count * 4})`);
+  }
+  const items: LibhmkKeyCalInfo[] = [];
+  for (let i = 0; i < count; i++) {
+    const b = 1 + i * 4;
+    const liveSpan = readU16Le(reply, b);
+    const savedSpan = readU16Le(reply, b + 2);
+    const isSaved = savedSpan > 0;
+    const isUnsavedExpansion = isSaved && liveSpan > savedSpan + 20;
+    items.push({
+      liveSpan,
+      savedSpan,
+      isSaved,
+      isUnsavedExpansion,
+      needsCalibration: !isSaved || isUnsavedExpansion,
+    });
+  }
+  return items;
+}
+
+export function decodeSwitchTypesReply(reply: Uint8Array): number[] {
+  if (reply.length < 1 + LIBHMK_LIMITS.NUM_KEYS) {
+    throw new Error(
+      `Short CMD_GET_SWITCH_TYPES reply (${reply.length} < ${1 + LIBHMK_LIMITS.NUM_KEYS})`,
+    );
+  }
+  if (reply[0] !== LIBHMK_CMD.GET_SWITCH_TYPES) {
+    throw new Error(
+      `Unexpected CMD_GET_SWITCH_TYPES opcode 0x${reply[0].toString(16).padStart(2, '0').toUpperCase()}`,
+    );
+  }
+  const out: number[] = new Array<number>(LIBHMK_LIMITS.NUM_KEYS);
+  for (let i = 0; i < LIBHMK_LIMITS.NUM_KEYS; i++) {
+    out[i] = sanitizeSwitchType(reply[1 + i]);
+  }
+  return out;
+}
+
+export function getLibhmkMetadata(): LibhmkMetadata {
+  return {
+    numProfiles: LIBHMK_LIMITS.NUM_PROFILES,
+    numLayers: LIBHMK_LIMITS.NUM_LAYERS,
+    numKeys: LIBHMK_LIMITS.NUM_KEYS,
+    numAdvancedKeys: LIBHMK_LIMITS.NUM_ADVANCED_KEYS,
+    numMacroNodes: LIBHMK_LIMITS.NUM_MACRO_NODES,
+    rgbLedCount: LIBHMK_LIMITS.RGB_LED_COUNT,
+    rgbMaxLayers: LIBHMK_LIMITS.RGB_MAX_LAYERS,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Read-only Custom libhmk WebHID client
+// ---------------------------------------------------------------------------
+
+export interface DepthPollingOptions {
+  /** Target polling interval in ms. Defaults to `16` (~60 Hz). */
+  intervalMs?: number;
+  /** Physical switch travel in mm for depth conversion. Defaults to `4.0`. */
+  travelMm?: number;
+  /** Optional error callback for transient/disconnect errors. */
+  onError?: (err: Error) => void;
+}
+
+const KEY_CAL_CHUNKS: readonly (readonly [number, number])[] = [
+  [0, 15],
+  [15, 15],
+  [30, 15],
+  [45, 15],
+  [60, 1],
+];
+
+const RGB_PER_KEY_CHUNKS: readonly (readonly [number, number])[] = [
+  [0, 20],
+  [20, 20],
+  [40, 20],
+  [60, 1],
+];
+
+const ANALOG_OFFSETS: readonly number[] = [0, 21, 42];
+
+export class LibhmkClient implements LibhmkWriteTarget {
+  readonly queue: HidCommandQueue;
+  private pollTimer: ReturnType<typeof setTimeout> | null = null;
+  private pollGeneration = 0;
+  private pollingActive = false;
+
+  constructor(queueOrTransport: HidCommandQueue | HidTransport) {
+    this.queue =
+      queueOrTransport instanceof HidCommandQueue
+        ? queueOrTransport
+        : new HidCommandQueue(queueOrTransport);
+  }
+
+  withExclusiveLock<T>(fn: () => Promise<T>): Promise<T> {
+    return this.queue.withExclusiveLock(fn);
+  }
+
+  get isPolling(): boolean {
+    return this.pollingActive;
+  }
+
+  getMetadata(): LibhmkMetadata {
+    return getLibhmkMetadata();
+  }
+
+  private async xferExpect(req: readonly number[], label: string, timeoutMs = 1500): Promise<Uint8Array> {
+    const expectedCmd = req[0];
+    const reply = await this.queue.transact(req, {
+      timeoutMs,
+      label,
+      match: (r) => r.length >= 1 && (r[0] === expectedCmd || r[0] === LIBHMK_CMD.UNKNOWN),
+    });
+    if (reply[0] !== expectedCmd) {
+      throw new Error(`${label} rejected (0x${reply[0].toString(16).padStart(2, '0').toUpperCase()})`);
+    }
+    return reply;
+  }
+
+  private async xferOpt(req: readonly number[], label: string, timeoutMs = 1500): Promise<Uint8Array | null> {
+    const expectedCmd = req[0];
+    const reply = await this.queue.transact(req, {
+      timeoutMs,
+      label,
+      match: (r) => r.length >= 1 && (r[0] === expectedCmd || r[0] === LIBHMK_CMD.UNKNOWN),
+    });
+    if (reply[0] === LIBHMK_CMD.UNKNOWN) {
+      return null;
+    }
+    if (reply[0] !== expectedCmd) {
+      throw new Error(`${label} rejected (0x${reply[0].toString(16).padStart(2, '0').toUpperCase()})`);
+    }
+    return reply;
+  }
+
+  private async readChunkedBytes(
+    cmd: number,
+    profile: number,
+    total: number,
+    label: string,
+  ): Promise<Uint8Array> {
+    const raw = new Uint8Array(total);
+    let off = 0;
+    while (off < total) {
+      const rep = await this.xferExpect(
+        [cmd, profile, off & 0xff, (off >>> 8) & 0xff, 0],
+        `${label}(p=${profile}, off=${off})`,
+      );
+      const n = Math.min(rep[1], total - off, 62);
+      if (n <= 0) {
+        throw new Error(`${label} returned empty chunk at offset ${off}`);
+      }
+      raw.set(rep.subarray(2, 2 + n), off);
+      off += n;
+    }
+    return raw;
+  }
+
+  async getFirmwareVersion(): Promise<number> {
+    const rep = await this.xferExpect([LIBHMK_CMD.FIRMWARE_VERSION], 'firmware_version');
+    return decodeFirmwareVersion(rep);
+  }
+
+  async getProfile(): Promise<number> {
+    const rep = await this.xferExpect([LIBHMK_CMD.GET_PROFILE], 'get_profile');
+    return rep[1];
+  }
+
+  async getOptions(): Promise<LibhmkOptions> {
+    const rep = await this.xferExpect([LIBHMK_CMD.GET_OPTIONS], 'get_options');
+    return decodeOptionsReply(rep);
+  }
+
+  async getKeymap(profile: number, layer: number): Promise<number[]> {
+    const rep = await this.xferExpect(
+      [LIBHMK_CMD.GET_KEYMAP, profile, layer, 0, 0],
+      `get_keymap(p=${profile}, l=${layer})`,
+    );
+    return Array.from(rep.subarray(1, 1 + LIBHMK_LIMITS.NUM_KEYS));
+  }
+
+  async getActuationMap(profile: number): Promise<LibhmkActuation[]> {
+    const out: LibhmkActuation[] = [];
+    for (const [offset, count] of KEY_CAL_CHUNKS) {
+      const rep = await this.xferExpect(
+        [LIBHMK_CMD.GET_ACTUATION_MAP, profile, offset, 0],
+        `get_actuation_map(p=${profile}, off=${offset})`,
+      );
+      for (let i = 0; i < count; i++) {
+        out.push(decodeActuation(rep, 1 + i * 4));
+      }
+    }
+    return out;
+  }
+
+  async getAdvancedKeys(profile: number): Promise<LibhmkAdvancedKey[]> {
+    const total = LIBHMK_LIMITS.NUM_ADVANCED_KEYS * LIBHMK_LIMITS.ADV_KEY_WIRE_LEN;
+    const raw = await this.readChunkedBytes(
+      LIBHMK_CMD.GET_ADVANCED_KEYS,
+      profile,
+      total,
+      'get_advanced_keys',
+    );
+    const out: LibhmkAdvancedKey[] = [];
+    for (let i = 0; i < LIBHMK_LIMITS.NUM_ADVANCED_KEYS; i++) {
+      out.push(decodeAdvancedKey(raw, i * LIBHMK_LIMITS.ADV_KEY_WIRE_LEN));
+    }
+    return out;
+  }
+
+  async getMacros(profile: number): Promise<LibhmkMacroNode[]> {
+    const total = LIBHMK_LIMITS.NUM_MACRO_NODES * LIBHMK_LIMITS.MACRO_NODE_WIRE_LEN;
+    const raw = await this.readChunkedBytes(LIBHMK_CMD.GET_MACROS, profile, total, 'get_macros');
+    const out: LibhmkMacroNode[] = [];
+    for (let i = 0; i < LIBHMK_LIMITS.NUM_MACRO_NODES; i++) {
+      out.push(decodeMacroNode(raw, i * LIBHMK_LIMITS.MACRO_NODE_WIRE_LEN));
+    }
+    return out;
+  }
+
+  async getGamepadButtons(profile: number): Promise<number[]> {
+    const rep = await this.xferExpect(
+      [LIBHMK_CMD.GET_GAMEPAD_BUTTONS, profile, 0, 0],
+      `get_gamepad_buttons(p=${profile})`,
+    );
+    return Array.from(rep.subarray(1, 1 + LIBHMK_LIMITS.NUM_KEYS));
+  }
+
+  async getGamepadOptions(profile: number): Promise<LibhmkGamepadOptions> {
+    const rep = await this.xferExpect(
+      [LIBHMK_CMD.GET_GAMEPAD_OPTIONS, profile],
+      `get_gamepad_options(p=${profile})`,
+    );
+    return decodeGamepadOptions(rep, 1);
+  }
+
+  async getRgbState(): Promise<LibhmkRgbGlobalState | null> {
+    const rep = await this.xferOpt([LIBHMK_CMD.RGB_GET_STATE], 'rgb_get_state');
+    return rep ? decodeRgbGlobalState(rep, 1) : null;
+  }
+
+  async getRgbLayer(idx: number): Promise<LibhmkRgbLayer> {
+    const rep = await this.xferExpect(
+      [LIBHMK_CMD.RGB_GET_LAYER, idx],
+      `rgb_get_layer(${idx})`,
+    );
+    return decodeRgbLayer(rep, 1);
+  }
+
+  async getRgbPerKey(): Promise<RgbColor[]> {
+    const out: RgbColor[] = [];
+    for (const [offset, count] of RGB_PER_KEY_CHUNKS) {
+      const rep = await this.xferExpect(
+        [LIBHMK_CMD.RGB_GET_PER_KEY, offset, count],
+        `rgb_get_per_key(${offset}, ${count})`,
+      );
+      for (let i = 0; i < count; i++) {
+        const b = 1 + i * 3;
+        out.push({ r: rep[b], g: rep[b + 1], b: rep[b + 2] });
+      }
+    }
+    return out;
+  }
+
+  async getRgbIndicators(): Promise<LibhmkRgbIndicators | null> {
+    const rep = await this.xferOpt([LIBHMK_CMD.RGB_GET_INDICATORS], 'rgb_get_indicators');
+    return rep ? decodeRgbIndicators(rep, 1) : null;
+  }
+
+  async getSwitchTypes(): Promise<number[] | null> {
+    const rep = await this.xferOpt([LIBHMK_CMD.GET_SWITCH_TYPES], 'get_switch_types');
+    return rep ? decodeSwitchTypesReply(rep) : null;
+  }
+
+  async getKeyCalibration(): Promise<LibhmkKeyCalInfo[] | null> {
+    const out: LibhmkKeyCalInfo[] = [];
+    for (const [offset, count] of KEY_CAL_CHUNKS) {
+      const rep = await this.xferOpt(
+        [LIBHMK_CMD.GET_KEY_CALIBRATION, offset],
+        `get_key_calibration(off=${offset})`,
+      );
+      if (!rep) {
+        return null;
+      }
+      out.push(...decodeKeyCalChunk(rep, count));
+    }
+    return out;
+  }
+
+  async getAnalogInfo(travelMm = 4.0): Promise<AnalogKeySample[]> {
+    const out: AnalogKeySample[] = [];
+    for (const offset of ANALOG_OFFSETS) {
+      const rep = await this.xferExpect([LIBHMK_CMD.ANALOG_INFO, offset], 'analog_info', 800);
+      out.push(...decodeAnalogChunk(rep, offset, travelMm));
+    }
+    return out;
+  }
+
+  /**
+   * Reads a complete read-only snapshot of the connected Custom `libhmk`
+   * keyboard matching `LibhmkDevice::read_status()` in `src/libhmk.rs`.
+   * Acquires `withExclusiveLock` so 60 Hz depth polling pauses cleanly during load.
+   */
+  async readStatus(options?: { flashedReleaseHint?: string | null }): Promise<LibhmkStatus> {
+    return await this.queue.withExclusiveLock(async () => {
+      const version = await this.getFirmwareVersion();
+      const profile = await this.getProfile();
+      const optionsVal = await this.getOptions();
+
+      const keymaps: number[][] = [];
+      for (let layer = 0; layer < LIBHMK_LIMITS.NUM_LAYERS; layer++) {
+        keymaps.push(await this.getKeymap(profile, layer));
+      }
+      const actuation = await this.getActuationMap(profile);
+      const advancedKeys = await this.getAdvancedKeys(profile);
+      const macros = await this.getMacros(profile);
+      const gamepadButtons = await this.getGamepadButtons(profile);
+      const gamepadOptions = await this.getGamepadOptions(profile);
+
+      const rgb = await this.getRgbState();
+      const rgbLayers: LibhmkRgbLayer[] = [];
+      let rgbPerKey: RgbColor[] = [];
+      let indicators: LibhmkRgbIndicators | null = null;
+      if (rgb) {
+        for (let i = 0; i < LIBHMK_LIMITS.RGB_MAX_LAYERS; i++) {
+          rgbLayers.push(await this.getRgbLayer(i));
+        }
+        rgbPerKey = await this.getRgbPerKey();
+        indicators = await this.getRgbIndicators();
+      }
+      const keyCal = await this.getKeyCalibration();
+      const switchTypes = await this.getSwitchTypes();
+      const detected = detectCustomReleaseVersion(
+        { version, rgb, keyCal, indicators, switchTypes },
+        options?.flashedReleaseHint,
+      );
+
+      return {
+        version,
+        versionString: detected.releaseVersion,
+        protocolVersion: detected.protocolVersion,
+        profile,
+        metadata: getLibhmkMetadata(),
+        options: optionsVal,
+        keymaps,
+        actuation,
+        advancedKeys,
+        macros,
+        gamepadButtons,
+        gamepadOptions,
+        rgb,
+        rgbLayers,
+        rgbPerKey,
+        indicators,
+        keyCal,
+        switchTypes,
+      };
+    });
+  }
+
+  /**
+   * Sends `CMD_BOOTLOADER (0x02)` to jump Custom `libhmk` (`373B:1123`) into
+   * the DuckBread IAP Bootloader (`373B:210D`) for updates or Stock revert.
+   * Stops live polling and ignores the expected immediate USB disconnect.
+   */
+  async rebootToBootloader(): Promise<void> {
+    this.stopDepthPolling();
+    await this.queue.withExclusiveLock(async () => {
+      await this.queue.sendNoReply([LIBHMK_CMD.BOOTLOADER], {
+        ignoreDisconnectError: true,
+        label: 'libhmk rebootToBootloader (0x02)',
+      });
+    });
+  }
+
+  /** Sends `CMD_REBOOT (0x01)` to perform a clean MCU reboot. */
+  async reboot(): Promise<void> {
+    this.stopDepthPolling();
+    await this.queue.withExclusiveLock(async () => {
+      await this.queue.sendNoReply([LIBHMK_CMD.REBOOT], {
+        ignoreDisconnectError: true,
+        label: 'libhmk reboot (0x01)',
+      });
+    });
+  }
+
+  /**
+   * Starts non-overlapping ~60 Hz live 61-key analog press-depth polling.
+   * Automatically skips HID traffic whenever `queue.pollingPaused` is active
+   * (e.g., during `withExclusiveLock`).
+   */
+  startDepthPolling(
+    onSample: (samples: AnalogKeySample[]) => void,
+    options: DepthPollingOptions = {},
+  ): void {
+    this.stopDepthPolling();
+    const intervalMs = Math.max(8, options.intervalMs ?? 16);
+    const travelMm = options.travelMm ?? 4.0;
+    const gen = ++this.pollGeneration;
+    this.pollingActive = true;
+
+    const tick = async () => {
+      if (!this.pollingActive || gen !== this.pollGeneration) {
+        return;
+      }
+      const startedAt = Date.now();
+      if (!this.queue.pollingPaused) {
+        try {
+          const samples = await this.getAnalogInfo(travelMm);
+          if (!this.pollingActive || gen !== this.pollGeneration) {
+            return;
+          }
+          onSample(samples);
+        } catch (err) {
+          if (!this.pollingActive || gen !== this.pollGeneration) {
+            return;
+          }
+          options.onError?.(err instanceof Error ? err : new Error(String(err)));
+        }
+      }
+      if (!this.pollingActive || gen !== this.pollGeneration) {
+        return;
+      }
+      const elapsed = Date.now() - startedAt;
+      const delay = this.queue.pollingPaused ? Math.max(intervalMs, 25) : Math.max(1, intervalMs - elapsed);
+      this.pollTimer = setTimeout(() => {
+        void tick();
+      }, delay);
+    };
+
+    void tick();
+  }
+
+  /** Stops live 60 Hz depth polling and cancels any scheduled tick. */
+  stopDepthPolling(): void {
+    this.pollingActive = false;
+    this.pollGeneration += 1;
+    if (this.pollTimer !== null) {
+      clearTimeout(this.pollTimer);
+      this.pollTimer = null;
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Write & Calibration Commands (100% parity with `src/libhmk.rs`)
+  // -------------------------------------------------------------------------
+
+  private async writeChunkedU16(
+    cmd: number,
+    profile: number,
+    byteOff: number,
+    payload: Uint8Array,
+    label: string,
+  ): Promise<void> {
+    if (payload.length === 0 || 5 + payload.length > 64) {
+      throw new Error(`${label}: chunk payload length ${payload.length} out of range`);
+    }
+    const req = new Uint8Array(5 + payload.length);
+    req[0] = cmd;
+    req[1] = profile & 0xff;
+    req[2] = byteOff & 0xff;
+    req[3] = (byteOff >>> 8) & 0xff;
+    req[4] = payload.length & 0xff;
+    req.set(payload, 5);
+    await this.xferExpect(Array.from(req), label);
+  }
+
+  async setOptions(opts: LibhmkOptions): Promise<void> {
+    const b = encodeOptionsBytes(opts);
+    await this.xferExpect([LIBHMK_CMD.SET_OPTIONS, b[0], b[1]], 'set_options');
+  }
+
+  async setProfile(profile: number): Promise<void> {
+    if (!Number.isInteger(profile) || profile < 0 || profile >= LIBHMK_LIMITS.NUM_PROFILES) {
+      throw new Error(`Profile ${profile} out of range (0..${LIBHMK_LIMITS.NUM_PROFILES})`);
+    }
+    await this.xferExpect([LIBHMK_CMD.SET_PROFILE, profile], `set_profile(${profile})`);
+  }
+
+  async resetProfile(profile: number): Promise<void> {
+    if (!Number.isInteger(profile) || profile < 0 || profile >= LIBHMK_LIMITS.NUM_PROFILES) {
+      throw new Error(`Profile ${profile} out of range (0..${LIBHMK_LIMITS.NUM_PROFILES})`);
+    }
+    await this.xferExpect([LIBHMK_CMD.RESET_PROFILE, profile], `reset_profile(${profile})`);
+  }
+
+  async duplicateProfile(dst: number, src: number): Promise<void> {
+    if (
+      !Number.isInteger(dst) ||
+      !Number.isInteger(src) ||
+      dst < 0 ||
+      dst >= LIBHMK_LIMITS.NUM_PROFILES ||
+      src < 0 ||
+      src >= LIBHMK_LIMITS.NUM_PROFILES
+    ) {
+      throw new Error(`Profile index out of range (dst=${dst}, src=${src})`);
+    }
+    await this.xferExpect(
+      [LIBHMK_CMD.DUPLICATE_PROFILE, dst, src],
+      `duplicate_profile(${dst} <- ${src})`,
+    );
+  }
+
+  async setKeymapRange(
+    profile: number,
+    layer: number,
+    offset: number,
+    slice: readonly number[],
+  ): Promise<void> {
+    if (slice.length === 0 || slice.length > 59 || offset + slice.length > LIBHMK_LIMITS.NUM_KEYS) {
+      throw new Error(`set_keymap_range(off=${offset}, len=${slice.length}) out of range`);
+    }
+    const req = [LIBHMK_CMD.SET_KEYMAP, profile & 0xff, layer & 0xff, offset & 0xff, slice.length];
+    for (const kc of slice) {
+      req.push(kc & 0xff);
+    }
+    await this.xferExpect(req, `set_keymap(p=${profile}, l=${layer}, off=${offset})`);
+  }
+
+  async setKeymap(
+    profile: number,
+    layer: number,
+    keys: readonly number[],
+    prev?: readonly number[] | null,
+  ): Promise<void> {
+    validateKeymapSpBoot(prev, keys);
+    await this.setKeymapRange(profile, layer, 0, keys.slice(0, 59));
+    await this.setKeymapRange(profile, layer, 59, keys.slice(59, 61));
+  }
+
+  async setActuationRange(
+    profile: number,
+    offset: number,
+    slice: readonly LibhmkActuation[],
+  ): Promise<void> {
+    if (slice.length === 0 || slice.length > 15 || offset + slice.length > LIBHMK_LIMITS.NUM_KEYS) {
+      throw new Error(`set_actuation_range(off=${offset}, len=${slice.length}) out of range`);
+    }
+    const req = [LIBHMK_CMD.SET_ACTUATION_MAP, profile & 0xff, offset & 0xff, slice.length];
+    for (const act of slice) {
+      const wire = encodeActuation(act);
+      req.push(wire[0], wire[1], wire[2], wire[3]);
+    }
+    await this.xferExpect(req, `set_actuation_map(p=${profile}, off=${offset})`);
+  }
+
+  async setActuationMap(profile: number, map: readonly LibhmkActuation[]): Promise<void> {
+    if (map.length !== LIBHMK_LIMITS.NUM_KEYS) {
+      throw new Error(`Actuation map length ${map.length} invalid (expected ${LIBHMK_LIMITS.NUM_KEYS})`);
+    }
+    for (const [offset, count] of KEY_CAL_CHUNKS) {
+      await this.setActuationRange(profile, offset, map.slice(offset, offset + count));
+    }
+  }
+
+  async setAdvancedKeysRange(
+    profile: number,
+    startSlot: number,
+    slots: readonly LibhmkAdvancedKey[],
+  ): Promise<void> {
+    if (
+      slots.length === 0 ||
+      slots.length > 4 ||
+      startSlot + slots.length > LIBHMK_LIMITS.NUM_ADVANCED_KEYS
+    ) {
+      throw new Error(`set_advanced_keys_range(slot=${startSlot}, len=${slots.length}) out of range`);
+    }
+    const payload = new Uint8Array(slots.length * LIBHMK_LIMITS.ADV_KEY_WIRE_LEN);
+    for (let i = 0; i < slots.length; i++) {
+      validateAdvancedKeySpBoot(slots[i]);
+      payload.set(encodeAdvancedKey(slots[i]), i * LIBHMK_LIMITS.ADV_KEY_WIRE_LEN);
+    }
+    await this.writeChunkedU16(
+      LIBHMK_CMD.SET_ADVANCED_KEYS,
+      profile,
+      startSlot * LIBHMK_LIMITS.ADV_KEY_WIRE_LEN,
+      payload,
+      `set_advanced_keys_range(p=${profile}, slot=${startSlot})`,
+    );
+  }
+
+  async setAdvancedKey(profile: number, slot: number, ak: LibhmkAdvancedKey): Promise<void> {
+    if (!Number.isInteger(slot) || slot < 0 || slot >= LIBHMK_LIMITS.NUM_ADVANCED_KEYS) {
+      throw new Error(`Advanced key slot ${slot} out of range`);
+    }
+    await this.setAdvancedKeysRange(profile, slot, [ak]);
+  }
+
+  async setMacrosRange(
+    profile: number,
+    startNode: number,
+    nodes: readonly LibhmkMacroNode[],
+  ): Promise<void> {
+    if (
+      nodes.length === 0 ||
+      nodes.length > 14 ||
+      startNode + nodes.length > LIBHMK_LIMITS.NUM_MACRO_NODES
+    ) {
+      throw new Error(`set_macros_range(node=${startNode}, len=${nodes.length}) out of range`);
+    }
+    const payload = new Uint8Array(nodes.length * LIBHMK_LIMITS.MACRO_NODE_WIRE_LEN);
+    for (let i = 0; i < nodes.length; i++) {
+      validateMacroNodeSpBoot(nodes[i]);
+      payload.set(encodeMacroNode(nodes[i]), i * LIBHMK_LIMITS.MACRO_NODE_WIRE_LEN);
+    }
+    await this.writeChunkedU16(
+      LIBHMK_CMD.SET_MACROS,
+      profile,
+      startNode * LIBHMK_LIMITS.MACRO_NODE_WIRE_LEN,
+      payload,
+      `set_macros(p=${profile}, node=${startNode})`,
+    );
+  }
+
+  async setMacros(profile: number, nodes: readonly LibhmkMacroNode[]): Promise<void> {
+    if (nodes.length !== LIBHMK_LIMITS.NUM_MACRO_NODES) {
+      throw new Error(`Macros length ${nodes.length} invalid (expected ${LIBHMK_LIMITS.NUM_MACRO_NODES})`);
+    }
+    for (let start = 0; start < nodes.length; start += 14) {
+      await this.setMacrosRange(profile, start, nodes.slice(start, start + 14));
+    }
+  }
+
+  async setGamepadButtonsRange(
+    profile: number,
+    offset: number,
+    slice: readonly number[],
+  ): Promise<void> {
+    if (slice.length === 0 || slice.length > 60 || offset + slice.length > LIBHMK_LIMITS.NUM_KEYS) {
+      throw new Error(`set_gamepad_buttons_range(off=${offset}, len=${slice.length}) out of range`);
+    }
+    const req = [LIBHMK_CMD.SET_GAMEPAD_BUTTONS, profile & 0xff, offset & 0xff, slice.length];
+    for (const btn of slice) {
+      req.push(btn & 0xff);
+    }
+    await this.xferExpect(req, `set_gamepad_buttons(p=${profile}, off=${offset})`);
+  }
+
+  async setGamepadButtons(profile: number, buttons: readonly number[]): Promise<void> {
+    if (buttons.length !== LIBHMK_LIMITS.NUM_KEYS) {
+      throw new Error(`Gamepad buttons length ${buttons.length} invalid`);
+    }
+    await this.setGamepadButtonsRange(profile, 0, buttons.slice(0, 60));
+    await this.setGamepadButtonsRange(profile, 60, buttons.slice(60, 61));
+  }
+
+  async setGamepadOptions(profile: number, opts: LibhmkGamepadOptions): Promise<void> {
+    const wire = encodeGamepadOptions(opts);
+    await this.xferExpect(
+      [LIBHMK_CMD.SET_GAMEPAD_OPTIONS, profile & 0xff, ...Array.from(wire)],
+      `set_gamepad_options(p=${profile})`,
+    );
+  }
+
+  async setRgbState(st: LibhmkRgbGlobalState): Promise<void> {
+    const wire = encodeRgbGlobalState(st);
+    await this.xferExpect([LIBHMK_CMD.RGB_SET_STATE, ...Array.from(wire)], 'rgb_set_state');
+  }
+
+  async setRgbLayer(idx: number, layer: LibhmkRgbLayer): Promise<void> {
+    const wire = encodeRgbLayer(layer);
+    await this.xferExpect(
+      [LIBHMK_CMD.RGB_SET_LAYER, idx & 0xff, ...Array.from(wire)],
+      `rgb_set_layer(${idx})`,
+    );
+  }
+
+  async setRgbPerKeyRange(offset: number, colors: readonly RgbColor[]): Promise<void> {
+    if (
+      colors.length === 0 ||
+      colors.length > 20 ||
+      offset + colors.length > LIBHMK_LIMITS.RGB_LED_COUNT
+    ) {
+      throw new Error(`rgb_set_per_key_range(off=${offset}, len=${colors.length}) out of range`);
+    }
+    const req = [LIBHMK_CMD.RGB_SET_PER_KEY, offset & 0xff, colors.length];
+    for (const c of colors) {
+      req.push(c.r & 0xff, c.g & 0xff, c.b & 0xff);
+    }
+    await this.xferExpect(req, `rgb_set_per_key(${offset}, ${colors.length})`);
+  }
+
+  async setRgbPerKey(colors: readonly RgbColor[]): Promise<void> {
+    if (colors.length !== LIBHMK_LIMITS.RGB_LED_COUNT) {
+      throw new Error(`RGB per-key length ${colors.length} invalid`);
+    }
+    for (const [offset, count] of RGB_PER_KEY_CHUNKS) {
+      await this.setRgbPerKeyRange(offset, colors.slice(offset, offset + count));
+    }
+  }
+
+  async applyRgbPreset(presetId: number): Promise<void> {
+    await this.xferExpect([LIBHMK_CMD.RGB_APPLY_PRESET, presetId & 0xff], `rgb_apply_preset(${presetId})`);
+  }
+
+  async setRgbIndicators(ind: LibhmkRgbIndicators): Promise<void> {
+    const wire = encodeRgbIndicators(ind);
+    await this.xferExpect([LIBHMK_CMD.RGB_SET_INDICATORS, ...Array.from(wire)], 'rgb_set_indicators');
+  }
+
+  /**
+   * Write v2.10+ onboard per-key physical switch types (`0xED`).
+   * Sanitizes each slot (`3..9`, else `4`) before transmitting under `withExclusiveLock`.
+   */
+  async setSwitchTypes(types: readonly number[]): Promise<void> {
+    const req = encodeSwitchTypesRequest(types);
+    await this.queue.withExclusiveLock(async () => {
+      await this.xferExpect(Array.from(req), 'set_switch_types');
+    });
+  }
+
+  /**
+   * Re-sample resting Hall-effect baselines on-MCU (~500 ms blocking with WDT feeds).
+   * Always acquires `withExclusiveLock` so 60 Hz depth polling pauses cleanly.
+   */
+  async recalibrate(): Promise<void> {
+    await this.queue.withExclusiveLock(async () => {
+      await this.xferExpect([LIBHMK_CMD.RECALIBRATE], 'recalibrate', 2500);
+    });
+  }
+
+  /**
+   * Persist learned per-key bottom-out thresholds to wear-leveled flash (`0x0F`).
+   * Always acquires `withExclusiveLock`.
+   */
+  async saveCalibrationThreshold(): Promise<void> {
+    await this.queue.withExclusiveLock(async () => {
+      await this.xferExpect(
+        [LIBHMK_CMD.SAVE_CALIBRATION_THRESHOLD],
+        'save_calibration_threshold',
+        2000,
+      );
+    });
+  }
+
+  /**
+   * Reset bottom-out & resting calibration strictly for the listed 0-indexed keys (`0xE8`).
+   * Returns `false` gracefully if firmware does not implement `0xE8` (`0xFF`).
+   */
+  async resetKeyCalibration(keys: readonly number[]): Promise<boolean> {
+    const packet = buildResetKeyCalPacket(keys);
+    return await this.queue.withExclusiveLock(async () => {
+      const rep = await this.xferOpt(Array.from(packet), 'reset_key_calibration', 2000);
+      return rep !== null;
+    });
+  }
+}

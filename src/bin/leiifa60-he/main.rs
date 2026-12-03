@@ -479,6 +479,7 @@ pub struct Leiifa {
     pub libhmk_switch_types: [u8; NUM_KEYS],
     pub libhmk_recal_needed: BTreeSet<usize>,
     libhmk_task: Option<Task<LibhmkStatus>>,
+    libhmk_sw_task: Option<Task<()>>,
     fw_task: Option<Task<String>>,
     pub fw_progress: Arc<Mutex<Option<String>>>,
     pub fw_confirm: Option<(FirmwareSlot, ParsedIap, String)>,
@@ -906,7 +907,7 @@ impl Leiifa {
             libhmk_hex_editing: None, libhmk_rgb_editing: None,
             libhmk_fetch_failed: false, libhmk_confirm_action: None, libhmk_cal: None,
             libhmk_switch_types: load_libhmk_switch_types(), libhmk_recal_needed: BTreeSet::new(),
-            libhmk_task: None, fw_task: None, fw_progress: Arc::new(Mutex::new(None)),
+            libhmk_task: None, libhmk_sw_task: None, fw_task: None, fw_progress: Arc::new(Mutex::new(None)),
             fw_confirm: None, fw_slot_paths: [FirmwareSlot::StockHe101.locate(), FirmwareSlot::CustomLibhmk.locate()],
             custom_fw_version: load_custom_fw_version(), cal_key_lock: None, win_active: true,
             backups: initial_backups, backup_selected: initial_backup_sel, backup_confirm: None,
@@ -966,9 +967,16 @@ impl Leiifa {
         self.libhmk_op = None;
         self.libhmk_fetch_failed = false;
         self.libhmk_cal = None;
+        self.libhmk_sw_task = None;
     }
 
     fn apply_libhmk_status(&mut self, st: LibhmkStatus, force_replace: bool, reset_ui: bool) {
+        if let Some(hw_sw) = st.switch_types
+            && self.libhmk_switch_types != hw_sw
+        {
+            self.libhmk_switch_types = hw_sw;
+            save_libhmk_switch_types(&self.libhmk_switch_types);
+        }
         let profile_changed = self.libhmk_stored.as_ref().is_some_and(|s| s.profile != st.profile);
         if reset_ui || self.libhmk_stored.is_none() || profile_changed {
             if reset_ui || profile_changed || self.libhmk_stored.is_none() {
@@ -979,9 +987,11 @@ impl Leiifa {
             self.libhmk_sync_hsv_from_status();
         } else if !force_replace && self.libhmk_is_dirty() {
             let cal = st.key_cal;
+            let sw = st.switch_types;
             self.libhmk_stored = Some(st);
             if let Some(d) = self.libhmk.as_mut() {
                 d.key_cal = cal;
+                d.switch_types = sw;
             }
         } else {
             self.libhmk_stored = Some(st.clone());
@@ -1150,6 +1160,12 @@ impl Leiifa {
                     };
                     self.toast(true, title, vec![e], cx);
                 }
+            }
+        }
+        if let Some(r) = self.libhmk_sw_task.as_mut().and_then(|t| t.take()) {
+            self.libhmk_sw_task = None;
+            if let Err(e) = r {
+                self.toast(true, "Could not save switch types to keyboard", vec![e], cx);
             }
         }
         if let Some(r) = self.fw_task.as_mut().and_then(|t| t.take()) {
@@ -1843,15 +1859,24 @@ impl Leiifa {
 
     pub fn libhmk_set_switch_type(&mut self, switch_type: u8, cx: &mut Context<Self>) {
         if self.libhmk_cal.is_some() { return; }
+        let safe_type = madctl::libhmk::sanitize_switch_type(switch_type);
         let mut changed = false;
         for led_idx in self.libhmk_target_keys() {
-            if led_idx < NUM_KEYS && self.libhmk_switch_types[led_idx] != switch_type {
-                self.libhmk_switch_types[led_idx] = switch_type;
+            if led_idx < NUM_KEYS && self.libhmk_switch_types[led_idx] != safe_type {
+                self.libhmk_switch_types[led_idx] = safe_type;
                 if let Some(m) = led_to_matrix(led_idx) { self.libhmk_recal_needed.insert(m); }
                 changed = true;
             }
         }
-        if changed { save_libhmk_switch_types(&self.libhmk_switch_types); }
+        if changed {
+            save_libhmk_switch_types(&self.libhmk_switch_types);
+            if self.libhmk_stored.as_ref().is_some_and(|s| s.switch_types.is_some()) {
+                let sw = self.libhmk_switch_types;
+                if let Some(s) = self.libhmk_stored.as_mut() { s.switch_types = Some(sw); }
+                if let Some(d) = self.libhmk.as_mut() { d.switch_types = Some(sw); }
+                self.libhmk_sw_task = Some(self.worker.spawn_libhmk_dev(move |dev| dev.set_switch_types(&sw)));
+            }
+        }
         cx.notify();
     }
 

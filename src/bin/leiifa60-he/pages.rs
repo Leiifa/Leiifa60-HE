@@ -395,7 +395,43 @@ pub fn sidebar(app: &Leiifa, cx: &mut Cx, compact: bool, forced: bool, overlay: 
         .child(caps_label(&heading.to_ascii_uppercase()).px_2().pt_4().pb(px(6.)))
         .child(rows)
         .child(div().flex_1())
-        .child(mono(format!("{APP_NAME} v{APP_VERSION}"), 11.0, FontWeight::NORMAL, FAINT).pt_3().border_t_1().border_color(rgb(LINE_SUBTLE)).flex().justify_center())
+        .child(
+            row()
+                .justify_between()
+                .gap_2()
+                .pt_3()
+                .border_t_1()
+                .border_color(rgb(LINE_SUBTLE))
+                .child(mono(format!("{APP_NAME} v{APP_VERSION}"), 11.0, FontWeight::NORMAL, FAINT).whitespace_nowrap())
+                .child(
+                    div()
+                        .id("sidebar-kofi")
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .px_2()
+                        .py(px(2.))
+                        .rounded_md()
+                        .bg(rgb(PANEL))
+                        .border_1()
+                        .border_color(rgb(LINE_SUBTLE))
+                        .text_size(px(11.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(BODY))
+                        .cursor_pointer()
+                        .hover(|s| s.border_color(rgb(accent())).text_color(rgb(accent())))
+                        .child("Ko-fi ↗")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Err(e) = std::process::Command::new("cmd")
+                                .args(["/C", "start", "", "https://ko-fi.com/leiifa"])
+                                .spawn()
+                            {
+                                this.toast(true, "Could not open Ko-fi", vec![format!("{e}")], cx);
+                                cx.notify();
+                            }
+                        })),
+                ),
+        )
 }
 
 fn mini_keyboard(white: bool) -> Div {
@@ -1013,18 +1049,6 @@ fn quick_telemetry_strip(app: &Leiifa) -> impl IntoElement {
         best
     });
 
-    let (live_dot, live_text, live_fg, live_bg, live_border, live_glow) = if let Some((lbl, mm)) = deepest {
-        (OK, format!("{lbl} · {mm:.2} mm"), OK, OK_BG, OK_BORDER, true)
-    } else if is_libhmk && app.libhmk.is_some() {
-        (OK, format!("{} Live", hmk_rate_label(app).unwrap_or("1 kHz")), OK, OK_BG, OK_BORDER, false)
-    } else if is_libhmk {
-        (WARN, "Syncing…".into(), MUTED, SURFACE_CHROME, LINE_SUBTLE, false)
-    } else if app.conn.connected {
-        (OK, "Live".into(), OK, OK_BG, OK_BORDER, false)
-    } else {
-        (FAINT, "Offline".into(), MUTED, SURFACE_CHROME, LINE_SUBTLE, false)
-    };
-
     let telem_pill = |dot_c: Option<u32>, text: String, fg: u32, bg_col: u32, border_col: u32, bold: bool, glow: bool| {
         row()
             .flex_none().flex_basis(Length::Auto).gap(px(6.)).h(px(26.)).px(px(9.)).rounded_full()
@@ -1056,7 +1080,9 @@ fn quick_telemetry_strip(app: &Leiifa) -> impl IntoElement {
 
     row().flex_none().flex_basis(Length::Auto).justify_between().gap_2().w_full().h(px(28.))
         .child(left_pills)
-        .child(telem_pill(Some(live_dot), live_text, live_fg, live_bg, live_border, live_glow, live_glow))
+        .when_some(deepest, |r, (lbl, mm)| {
+            r.child(telem_pill(Some(OK), format!("{lbl} · {mm:.2} mm"), OK, OK_BG, OK_BORDER, true, true))
+        })
 }
 
 fn quick_selection_status(app: &Leiifa) -> (Option<u32>, String, u32, bool, bool) {
@@ -1912,7 +1938,8 @@ fn general(app: &Leiifa, cx: &mut Cx) -> impl IntoElement {
     let device_name = if c.product.is_empty() { "MAD60 HE V2" } else { &c.product };
 
     let fw_val = if c.usb_mode == UsbMode::CustomLibhmk {
-        let ver = app.custom_fw_version.as_ref().map(|v| format!("v{v}"))
+        let ver = app.libhmk.as_ref().and_then(|s| s.detected_release_version()).map(str::to_string)
+            .or_else(|| app.custom_fw_version.as_ref().map(|v| format!("v{v}")))
             .or_else(|| app.libhmk.as_ref().map(|s| format!("v{}.{:02}", s.version >> 8, s.version & 0xFF)))
             .unwrap_or_else(|| "Custom".into());
         format!("Custom {ver}")
@@ -2093,7 +2120,8 @@ fn about(app: &Leiifa, cx: &mut Cx) -> impl IntoElement {
     } else if c.connected { "4 kHz Hall · 8 kHz USB" } else { "Up to 8,237 Hz Hall · 8 kHz USB" };
 
     let fw_version = if is_custom {
-        app.custom_fw_version.as_ref().map(|v| format!("Custom v{v}"))
+        app.libhmk.as_ref().and_then(|s| s.detected_release_version()).map(|v| format!("Custom {v}"))
+            .or_else(|| app.custom_fw_version.as_ref().map(|v| format!("Custom v{v}")))
             .or_else(|| app.libhmk.as_ref().map(|s| format!("Custom v{}.{:02}", s.version >> 8, s.version & 0xFF)))
             .unwrap_or_else(|| "Custom (libhmk)".into())
     } else if is_iap { "Bootloader (IAP)".into() }

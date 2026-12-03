@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "device": {
+    "name": "MADLIONS MAD60 HE V2 Ultra",
+    "mcu": "AT32F405RCT7",
+    "vid": "0x373B",
+    "stockPid": "0x1122",
+    "customPid": "0x1123",
+    "bootloaderPid": "0x210D",
+    "dfuVid": "0x2E3C",
+    "dfuPid": "0xDF11"
+  },
+  "custom": {
+    "version": "v2.10",
+    "file": "/firmware/mad60he-v2-stage4-rgb-iap.bin",
+    "size": 47302,
+    "pages": 24,
+    "sha256": "0BF66018EA0B3F68DA3585DA4B23833F233CE54D3CC00C734CF8392307002F2E",
+    "releaseNotes": "Stage 4 8.2 kHz libhmk firmware with onboard per-key switch type persistence (0xEC/0xED SWT1), Caps Lock & Fn Layer RGB indicators, Tachyon-safe updates, 4-layer RGB engine, 4 profiles, SOCD/Rappy Snappy/DKS/Tap-Hold/Toggle/Macros, and Page-0 MD60 power-outage self-CRC32."
+  },
+  "stock": {
+    "version": "HE 1.01",
+    "officialDownloadUrl": "https://cdn.atk.pro/device/download/keyboard/mad60/MAD60HEV2_%E6%97%97%E8%88%B0%E7%89%88_V101.bin",
+    "expectedSha256Prefix": "6e7a8ddb",
+    "expectedSha256": "6E7A8DDB4CDFA0798D9AD3060FD60337CDB41596906E187705D4A49B25D5C6EA",
+    "expectedSize": 78742,
+    "pages": 39,
+    "notes": "Official MADLIONS/ATK Stock HE 1.01 firmware (never redistributed by Leiifa60 HE Web). Download from the official CDN link and verify locally before flashing."
+  }
+}
