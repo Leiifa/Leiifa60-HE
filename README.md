@@ -51,37 +51,30 @@ Your $30 keyboard is sitting on a genuinely great chipset (a fast 196 MHz Cortex
 
 ---
 
-## What this unlocks on your MAD60 HE V2
-
-Flashing the custom **v2.10** firmware wakes up the hardware you already paid for and turns a $30 budget board into something that punches right alongside flagship Hall-effect keyboards.
-
-<p align="center">
-  <img src="docs/screenshots/v210-unlocks.png" alt="What Custom v2.10 Unlocks on Your MAD60 HE V2: ~8,237 Hz true scan rate, 10.9 us USB jitter, 0.10 - 4.00 mm actuation unlock, Continuous Rapid Trigger, Real Tachyon Mode, 4 onboard profiles, 128 Advanced Key slots, 4-Layer RGB, and Analog Xbox Gamepad" width="100%" />
-</p>
-
----
-
 ## Stock Firmware vs. Custom Firmware (v2.10)
 
-All MAD60 HE V2 numbers below were measured on real hardware. Wooting 60HE specs are included for reference.
+All MAD60 HE V2 figures below were measured directly on hardware (`research/benchmarks/*.json`). Wooting 60HE specs are included for reference.
 
 <p align="center">
-  <img src="docs/screenshots/benchmark-comparison.svg" alt="MAD60 HE V2 Stock vs Custom Firmware Benchmark Comparison" width="100%" />
+  <img src="docs/screenshots/benchmark-comparison.svg" alt="MAD60 HE V2 Measured Hardware Telemetry: Stock HE 1.01 vs Custom libhmk" width="100%" />
 </p>
 
-| Feature | Stock Firmware (`HE 1.01`) | Custom Firmware (`v2.10`) | Wooting 60HE+ (`v1`) | Wooting 60HE (`v2`) |
-| --- | --- | --- | --- | --- |
-| **True Hall Scan Rate** | `4,000 Hz` | **`~8,237 Hz`** (2x stock) | `1,000 Hz` | `8,000 Hz` |
-| **USB Polling Rate** | `8,000 Hz` (2:1) | **`8,000 Hz`** (1:1 native) | `1,000 Hz` | `8,000 Hz` |
-| **Sensor Filtering** | 1.0 ms filter + deadband | **Zero deadband**, 1.47 um rest noise | Zero deadband | Zero deadband |
-| **USB Jitter (SD)** | `190.6 us` | **`10.9 - 18.8 us`** (10x+ steadier) | N/A | N/A |
-| **Rapid Trigger** | Standard RT | **Continuous RT** + split press/release | Continuous RT | Continuous RT |
-| **Tachyon Mode** | Cosmetic flag | **Real Tachyon Mode** (pauses RGB SPI) | Tachyon Mode | Tachyon Mode |
-| **Onboard Profiles** | 1 | **4 (`P1 - P4`)** | 4 | 4 |
-| **Mixed-Switch Storage** | Stock only (types 10/11 buggy) | **Saved on keyboard (`v2.10`)** | Onboard | Onboard |
-| **RGB Lighting** | 1 global effect | **Base + 4 Effect Layers + Smart Indicators** | Layered RGB | Layered RGB |
-| **Advanced Keys** | 20 slots total | **32 slots per profile** (128 total) | RS, SOCD, DKS, MT, TGL | RS, SOCD, DKS, MT, TGL |
-| **Analog Gamepad** | No | **Yes (XInput sticks & triggers)** | Yes | Yes |
+| Capability | Stock (`HE 1.01`) | Custom (`v2.10`) | Wooting 60HE+ (`v1`) | Wooting 60HE (`v2`) |
+| :--- | :--- | :--- | :--- | :--- |
+| **True Hall Scan Rate** | `4,000 Hz` | **`~8,237 Hz`** (`2.06x` stock) | `1,000 Hz` | `8,000 Hz` |
+| **USB Polling Rate** | `8,000 Hz` (2:1 duplicated) | **`8,000 Hz`** (1:1 native) | `1,000 Hz` | `8,000 Hz` |
+| **USB Jitter / Max Spike** | `190.6 us` / `4,215 us` | **`10.9-18.8 us`** / **`470-721 us`** | N/A | N/A |
+| **Filter Delay / Rest Noise** | `1,000 us` + deadband | **`~121 us`**, zero deadband, `1.47 um` | Zero deadband | Zero deadband |
+| **Full 61-Key Readout** | `130.4 /s` (`7.74 ms` p50) | **`889.3 /s`** (`1.12 ms` p50) | N/A | N/A |
+| **Actuation Range** | `0.10-3.50 mm` (app cap) | **`0.10-4.00 mm`** (`0.01 mm` steps) | `0.10-4.00 mm` | `0.10-4.00 mm` |
+| **Mixed-Switch Storage** | Stock only (types 10/11 broken) | **Saved onboard** (3.4 / 3.5 / 4.0 mm) | Onboard | Onboard |
+| **Rapid Trigger** | Standard RT (clamped to `0.02 mm`) | **`0.01 mm` Continuous RT** (split press/release) | Continuous RT | Continuous RT |
+| **Tachyon Mode** | Cosmetic flag | **Real Tachyon** (pauses animated RGB SPI) | Tachyon Mode | Tachyon Mode |
+| **Onboard Profiles** | 1 | **4 (`P1-P4`)** | 4 | 4 |
+| **Advanced Keys & Macros** | 20 slots total | **32 slots/profile** (128 total) + 128-node macros | RS, SOCD, DKS, MT, TGL | RS, SOCD, DKS, MT, TGL |
+| **RGB Lighting** | 1 global effect | **Per-key base + 4 layers + RT glow + indicators** | Layered RGB | Layered RGB |
+| **Analog Gamepad** | No | **XInput** (sticks, triggers, custom curves) | Yes | Yes |
+| **Configurator** | Cloud web (`hub.f.gg`) | **Open FW + Offline Desktop & Web App** (Undo/Redo drafts) | Wootility | Wootility |
 
 ---
 
