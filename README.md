@@ -1,6 +1,6 @@
 # Leiifa60 HE
 
-A clean, free configurator and custom firmware for the **MADLIONS MAD60 HE V2** Hall-effect keyboard.
+An open-source firmware (**LeiifaMLv2**) and configurator for the **MADLIONS MAD60 HE V2** Hall-effect keyboard.
 
 Use it straight in your browser with no install, or download the offline Windows app. No account required, no background bloat, and no tracking.
 
@@ -31,11 +31,11 @@ Use it straight in your browser with no install, or download the offline Windows
 ## Pick how you want to use it
 
 - **Web App ([leiifa.pages.dev](https://leiifa.pages.dev))** *(Windows, Linux, and macOS)*: Open it in Chrome, Edge, Brave, or Opera and plug in your keyboard. Nothing to install, full feature parity with the desktop app, and you can try Demo Mode even without plugging the board in.
-- **Windows Desktop App ([Download `Leiifa60-HE-v2.10-Windows-x64.zip`](https://github.com/Leiifa/Leiifa60-HE/releases/latest/download/Leiifa60-HE-v2.10-Windows-x64.zip))** *(Windows 10/11 64-bit)*: A portable `.zip` bundle that runs 100% offline with the desktop app, pre-verified `v2.10` firmware, and built-in help guides all in one folder. No installer, no account, and no browser tabs needed.
+- **Windows Desktop App ([Download `Leiifa60-HE-v2.10-Windows-x64.zip`](https://github.com/Leiifa/Leiifa60-HE/releases/latest/download/Leiifa60-HE-v2.10-Windows-x64.zip))** *(Windows 10/11 64-bit)*: A portable `.zip` bundle that runs 100% offline with the desktop app, pre-verified `LeiifaMLv2 v2.10` firmware, and built-in help guides all in one folder. No installer, no account, and no browser tabs needed.
 
 *(Using Linux or macOS? The native desktop app is Windows-only right now, so use the **[Web App](https://leiifa.pages.dev)** in any Chromium browser instead.)*
 
-Both the desktop app and the web app work with the **v2.10** custom firmware and stay in sync automatically because your profiles, lighting, and switch types live right on the keyboard.
+Both the desktop app and the web app work with the **LeiifaMLv2 v2.10** firmware and stay in sync automatically because your profiles, lighting, and switch types live right on the keyboard.
 
 ---
 
@@ -51,18 +51,18 @@ Your $30 keyboard is sitting on a genuinely great chipset (a fast 196 MHz Cortex
 
 ---
 
-## Stock Firmware vs. Custom Firmware (v2.10)
+## Stock Firmware vs. LeiifaMLv2 (v2.10)
 
-All MAD60 HE V2 figures below were measured directly on hardware (`research/benchmarks/*.json`). Wooting 60HE specs are included for reference.
+All MAD60 HE V2 numbers below were measured directly on hardware (`research/benchmarks/*.json`). Wooting 60HE specs are included for reference.
 
 <p align="center">
-  <img src="docs/screenshots/benchmark-comparison.svg" alt="MAD60 HE V2 Measured Hardware Telemetry: Stock HE 1.01 vs Custom libhmk" width="100%" />
+  <img src="docs/screenshots/benchmark-comparison.svg" alt="MAD60 HE V2 Hardware Benchmarks: Stock HE 1.01 vs LeiifaMLv2" width="100%" />
 </p>
 
-| Capability | Stock (`HE 1.01`) | Custom (`v2.10`) | Wooting 60HE+ (`v1`) | Wooting 60HE (`v2`) |
+| Capability | Stock (`HE 1.01`) | LeiifaMLv2 (`v2.10`) | Wooting 60HE+ (`v1`) | Wooting 60HE (`v2`) |
 | :--- | :--- | :--- | :--- | :--- |
 | **True Hall Scan Rate** | `4,000 Hz` | **`~8,237 Hz`** (`2.06x` stock) | `1,000 Hz` | `8,000 Hz` |
-| **USB Polling Rate** | `8,000 Hz` (2:1 duplicated) | **`8,000 Hz`** (1:1 native) | `1,000 Hz` | `8,000 Hz` |
+| **USB Polling Rate** | `8,000 Hz` (2:1 repeat) | **`8,000 Hz`** (1:1 native) | `1,000 Hz` | `8,000 Hz` |
 | **USB Jitter / Max Spike** | `190.6 us` / `4,215 us` | **`10.9-18.8 us`** / **`470-721 us`** | N/A | N/A |
 | **Filter Delay / Rest Noise** | `1,000 us` + deadband | **`~121 us`**, zero deadband, `1.47 um` | Zero deadband | Zero deadband |
 | **Full 61-Key Readout** | `130.4 /s` (`7.74 ms` p50) | **`889.3 /s`** (`1.12 ms` p50) | N/A | N/A |
@@ -74,7 +74,7 @@ All MAD60 HE V2 figures below were measured directly on hardware (`research/benc
 | **Advanced Keys & Macros** | 20 slots total | **32 slots/profile** (128 total) + 128-node macros | RS, SOCD, DKS, MT, TGL | RS, SOCD, DKS, MT, TGL |
 | **RGB Lighting** | 1 global effect | **Per-key base + 4 layers + RT glow + indicators** | Layered RGB | Layered RGB |
 | **Analog Gamepad** | No | **XInput** (sticks, triggers, custom curves) | Yes | Yes |
-| **Configurator** | Cloud web (`hub.f.gg`) | **Open FW + Offline Desktop & Web App** (Undo/Redo drafts) | Wootility | Wootility |
+| **Configurator** | Cloud web (`hub.f.gg`) | **Offline Desktop & Web App** (open-source, Undo/Redo drafts) | Wootility | Wootility |
 
 ---
 
@@ -118,7 +118,7 @@ All MAD60 HE V2 figures below were measured directly on hardware (`research/benc
 > **Important: MAD60 HE V2 only!**
 > Do **not** try to flash this onto a MAD60 HE **V1** or any other keyboard. Both apps automatically block V1 USB IDs to keep your board safe.
 
-- **Factory recovery stays untouched**: The custom firmware only installs into the app partition (`0x08010000`). The keyboard's original 32 KB factory recovery bootloader is never erased or overwritten.
+- **Factory recovery stays untouched**: **LeiifaMLv2** only installs into the app partition (`0x08010000`). The keyboard's original 32 KB factory recovery bootloader is never erased or overwritten.
 - **Built-in safety checks before every flash**: Every firmware file is checked offline (checksum, header, size limits, and integrity CRC32) before flashing starts. The app also checks laptop battery/power and prevents Windows or your browser from going to sleep mid-update.
 - **Want to go back to Stock later?** Proprietary MADLIONS stock firmware is not redistributed in this repo. Before upgrading from Stock, both the web and desktop apps guide you to back up your Stock settings (`stock-default.json`) and save the official Stock `.bin` from the manufacturer so you can revert and restore your original settings anytime.
 
@@ -139,28 +139,28 @@ New to this? Follow the steps below for whichever version you want to use.
 
 1. **Download the ZIP**: Click the yellow **Download Desktop App** button at the top of this page (or grab **`Leiifa60-HE-v2.10-Windows-x64.zip`** from the **[Latest Release](https://github.com/Leiifa/Leiifa60-HE/releases/latest)**; you can ignore GitHub's `Source code` files).
 2. **Extract the ZIP**: Right-click the downloaded `.zip` file, click **Extract All...**, and extract it to a normal folder (like your Desktop or Documents).
-   *Important: Do not run the app directly from inside the ZIP preview window, or it will not be able to find the bundled `v2.10` firmware and help guides.*
+   *Important: Do not run the app directly from inside the ZIP preview window, or it will not be able to find the bundled `LeiifaMLv2 v2.10` firmware and help guides.*
 3. **Close browser tabs using the keyboard**: Close `hub.f.gg` or `leiifa.pages.dev` so the desktop app has clean USB access.
 4. **Plug in your MAD60 HE V2** with a USB cable.
 5. **Launch the app**: Open the extracted `Leiifa60-HE-v2.10` folder and double-click **`leiifa60-he.exe`**.
    - If Windows shows a blue **"Windows protected your PC"** popup, click **More info**, then click **Run anyway**. This happens only because the app is free and indie-built without a paid signing certificate.
 6. **Check your connection**: Your keyboard status will appear under **MAD60 HE V2** in the left sidebar.
 
-### Upgrading from Stock Firmware (`HE 1.01`) to Custom `v2.10`
+### Upgrading from Stock (`HE 1.01`) to LeiifaMLv2 (`v2.10`)
 
 If your keyboard is still on the factory MADLIONS firmware (`HE 1.01`), you can upgrade in about 10 seconds inside either app:
 
 1. Open **Setup** in the left sidebar, then click **Firmware**.
 2. **Save a backup of your Stock settings**: Click the backup button to save `stock-default.json`.
    *(If you think you might ever want to revert to factory Stock firmware later, also keep a copy of the official MAD60 HE V2 Stock `.bin` from MADLIONS/ATK.)*
-3. **Click Upgrade to Custom v2.10**: You do not need to download a separate `.bin` file. Both the Web App and the Desktop ZIP already include the verified `v2.10` firmware and check it automatically before flashing.
+3. **Click Upgrade to LeiifaMLv2 v2.10**: You do not need to download a separate `.bin` file. Both the Web App and the Desktop ZIP already include the verified `LeiifaMLv2 v2.10` firmware and check it automatically before flashing.
 4. **Wait about 10 seconds without unplugging**:
-   - **On the Web App**: Your keyboard briefly switches USB modes (`Stock` -> `Bootloader` -> `Custom v2.10`), so Chrome will ask you to pick the keyboard in the popup when it enters Bootloader mode and once more after it restarts. Just pick it and click **Connect** each time.
+   - **On the Web App**: Your keyboard briefly switches USB modes (`Stock` -> `Bootloader` -> `LeiifaMLv2 v2.10`), so Chrome will ask you to pick the keyboard in the popup when it enters Bootloader mode and once more after it restarts. Just pick it and click **Connect** each time.
    - **On the Windows Desktop App**: It reconnects on its own.
 5. **Customize and Save**: Set your actuation point, Rapid Trigger, lighting, or mixed switch types (3.4 mm / 3.5 mm / 4.0 mm), then click **Save** in the top-right corner to write your changes to the keyboard.
 
 **What if I unplug the cable by accident mid-flash?**
-Your keyboard is still safe. The original 32 KB factory recovery bootloader is never touched. If an update gets interrupted, the board simply stays in recovery mode (`373B:210D`) where you can reconnect in either app and flash `v2.10` again.
+Your keyboard is still safe. The original 32 KB factory recovery bootloader is never touched. If an update gets interrupted, the board simply stays in recovery mode (`373B:210D`) where you can reconnect in either app and flash `LeiifaMLv2 v2.10` again.
 
 ---
 
@@ -190,14 +190,14 @@ npm test         # 72 unit tests
 npm run build    # production bundle in web/dist/
 ```
 
-### Custom Firmware (`firmware/libhmk`, PlatformIO)
+### LeiifaMLv2 Firmware (`firmware/libhmk`, PlatformIO)
 
 ```powershell
 cd firmware/libhmk
 pio run -e mad60he-v2
 ```
 
-A pre-verified **v2.10** IAP image is already included at `firmware/builds/mad60he-v2-stage4-rgb-iap.bin` and bundled into `web/public/firmware/`.
+A pre-verified **LeiifaMLv2 v2.10** IAP image is already included at `firmware/builds/mad60he-v2-stage4-rgb-iap.bin` and bundled into `web/public/firmware/`.
 
 ---
 
@@ -207,8 +207,8 @@ A pre-verified **v2.10** IAP image is already included at `firmware/builds/mad60
 ├── src/                  # Rust core library, madctl CLI, and native GPUI desktop app
 ├── web/                  # Browser WebHID studio hosted at leiifa.pages.dev
 ├── firmware/
-│   ├── libhmk/           # Custom AT32F405 8.2 kHz Hall-effect & layered RGB firmware
-│   └── builds/           # Pre-verified custom v2.10 IAP firmware binary
+│   ├── libhmk/           # LeiifaMLv2 AT32F405 8.2 kHz Hall-effect & layered RGB firmware
+│   └── builds/           # Pre-verified LeiifaMLv2 v2.10 IAP firmware binary
 ├── docs/                 # Plain-English guides, roadmap, and screenshots
 ├── research/             # Hardware notes, pinouts, and benchmark results
 └── tools/                # Offline firmware verifier and calibration scripts
@@ -223,6 +223,6 @@ If this project made your MAD60 HE V2 feel better to use and you want to support
 - **Ko-fi**: [https://ko-fi.com/leiifa](https://ko-fi.com/leiifa)
 
 Credits and disclaimer:
-- Custom firmware builds on [**peppapighs/libhmk**](https://github.com/peppapighs/libhmk) (GPL-3.0, see [`firmware/libhmk/LICENSE`](firmware/libhmk/LICENSE)).
+- LeiifaMLv2 builds on [**peppapighs/libhmk**](https://github.com/peppapighs/libhmk) (GPL-3.0, see [`firmware/libhmk/LICENSE`](firmware/libhmk/LICENSE)).
 - UI icons include Google **Material Symbols** (Apache-2.0, see [`assets/icons/LICENSE-material-symbols.txt`](assets/icons/LICENSE-material-symbols.txt)).
-- Leiifa60 HE is an independent community project and is not affiliated with MADLIONS, FGG, ATK, or Wooting. Flashing custom firmware always carries some hardware risk, so please keep a backup and use at your own discretion.
+- Leiifa60 HE is an independent community project and is not affiliated with MADLIONS, FGG, ATK, or Wooting. Flashing third-party firmware always carries some hardware risk, so please keep a backup and use at your own discretion.
