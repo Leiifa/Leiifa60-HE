@@ -17,6 +17,7 @@
 
 #include "common.h"
 #include "eeconfig.h"
+#include "hardware/analog_api.h"
 #include "rgb_engine.h"
 #include "usb_descriptors.h"
 
@@ -57,7 +58,7 @@ typedef enum {
   COMMAND_GET_MACROS,
   COMMAND_SET_MACROS,
 
-  /* MAD60 HE V2 Custom Layered RGB + Tachyon Mode + Profile Switch + Per-Key Cal + Indicators + Switch Types extensions (0xE0..0xED) */
+  /* MAD60 HE V2 Custom Layered RGB + Tachyon Mode + Profile Switch + Per-Key Cal + Indicators + Switch Types + Health extensions (0xE0..0xEE) */
   COMMAND_RGB_GET_STATE = 0xE0,
   COMMAND_RGB_SET_STATE,
   COMMAND_RGB_GET_LAYER,
@@ -72,6 +73,7 @@ typedef enum {
   COMMAND_RGB_SET_INDICATORS = 0xEB,
   COMMAND_GET_SWITCH_TYPES = 0xEC,
   COMMAND_SET_SWITCH_TYPES = 0xED,
+  COMMAND_GET_HEALTH = 0xEE,
 
   COMMAND_UNKNOWN = 255,
 } command_id_t;
@@ -269,6 +271,8 @@ typedef struct __attribute__((packed)) {
     command_out_key_cal_t key_cal[15];
     // For `COMMAND_GET_SWITCH_TYPES`
     uint8_t switch_types[NUM_KEYS];
+    // For `COMMAND_GET_HEALTH`
+    analog_health_t health;
   };
 } command_out_buffer_t;
 
@@ -339,3 +343,10 @@ bool command_enqueue(const uint8_t *buf, uint16_t len);
  * @return None
  */
 void command_task(void);
+
+/**
+ * @brief Check whether a raw HID command request or response is pending
+ *
+ * @return true if a request or response is pending
+ */
+bool command_has_pending(void);

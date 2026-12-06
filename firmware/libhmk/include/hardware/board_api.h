@@ -81,6 +81,27 @@ uint32_t board_serial(char *buf);
  */
 uint32_t board_cycle_count(void);
 
+/**
+ * @brief Re-open the USB PHY clock and issue USB remote wakeup when suspended
+ *
+ * @return true if remote wakeup signaling was issued
+ */
+bool board_usb_remote_wakeup(void);
+
+/**
+ * @brief Return whether USB host enabled remote wakeup prior to suspend
+ *
+ * @return true if remote wakeup is currently enabled by the host
+ */
+bool board_usb_remote_wakeup_enabled(void);
+
+/**
+ * @brief Enter shallow CPU sleep until the next interrupt (WFI, SLEEPDEEP=0)
+ *
+ * @return None
+ */
+void board_sleep_wfi(void);
+
 #if defined(MAD60HE_V2_SAFE_BOOT)
 void board_watchdog_feed(void);
 void board_mark_boot_healthy(void);

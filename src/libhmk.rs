@@ -62,6 +62,52 @@ pub const CMD_RGB_GET_INDICATORS: u8 = 0xEA;
 pub const CMD_RGB_SET_INDICATORS: u8 = 0xEB;
 pub const CMD_GET_SWITCH_TYPES: u8 = 0xEC;
 pub const CMD_SET_SWITCH_TYPES: u8 = 0xED;
+pub const CMD_GET_HEALTH: u8 = 0xEE;
+
+/// Live MCU & PCB analog health snapshot from firmware `0xEE` (`CMD_GET_HEALTH`, v2.11+).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BoardHealth {
+    pub vdda_mv: u16,
+    pub pb0_adc: u16,
+    pub pa4_adc: u16,
+    pub temp_deci_c: i16,
+    pub sysclk_mhz: u16,
+    pub brownout_active: bool,
+    pub frame_seq: u32,
+}
+
+impl BoardHealth {
+    pub fn temp_c(&self) -> f32 {
+        self.temp_deci_c as f32 / 10.0
+    }
+
+    pub fn vdda_v(&self) -> f32 {
+        self.vdda_mv as f32 / 1000.0
+    }
+}
+
+/// Decode a `0xEE` (`CMD_GET_HEALTH`) Raw HID reply (`[0xEE, analog_health_t (16 B LE)]`).
+pub fn decode_health_reply(rep: &[u8]) -> Result<BoardHealth> {
+    ensure!(
+        rep.len() >= 17,
+        "short CMD_GET_HEALTH reply ({} < 17)",
+        rep.len()
+    );
+    ensure!(
+        rep[0] == CMD_GET_HEALTH,
+        "unexpected CMD_GET_HEALTH opcode 0x{:02X}",
+        rep[0]
+    );
+    Ok(BoardHealth {
+        vdda_mv: u16::from_le_bytes([rep[1], rep[2]]),
+        pb0_adc: u16::from_le_bytes([rep[3], rep[4]]),
+        pa4_adc: u16::from_le_bytes([rep[5], rep[6]]),
+        temp_deci_c: i16::from_le_bytes([rep[7], rep[8]]),
+        sysclk_mhz: u16::from_le_bytes([rep[9], rep[10]]),
+        brownout_active: rep[11] != 0,
+        frame_seq: u32::from_le_bytes([rep[13], rep[14], rep[15], rep[16]]),
+    })
+}
 
 pub const SWITCH_TYPE_DEFAULT: u8 = 4;
 pub const SWITCH_TYPE_MIN: u8 = 3;
@@ -92,7 +138,7 @@ pub fn encode_switch_types_request(types: &[u8; NUM_KEYS]) -> [u8; 1 + NUM_KEYS]
 /// Decode a `0xEC` (`CMD_GET_SWITCH_TYPES`) Raw HID reply (`[0xEC, switch_types[0..60]]`).
 pub fn decode_switch_types_reply(rep: &[u8]) -> Result<[u8; NUM_KEYS]> {
     ensure!(
-        rep.len() >= 1 + NUM_KEYS,
+        rep.len() > NUM_KEYS,
         "short CMD_GET_SWITCH_TYPES reply ({} < {})",
         rep.len(),
         1 + NUM_KEYS
@@ -889,7 +935,7 @@ impl KeyCalInfo {
 }
 
 /// Snapshot of live custom `libhmk` firmware status for the GUI.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct LibhmkStatus {
     pub version: u16,
     pub profile: u8,
@@ -906,12 +952,16 @@ pub struct LibhmkStatus {
     pub indicators: Option<RgbIndicators>,
     pub key_cal: Option<[KeyCalInfo; NUM_KEYS]>,
     pub switch_types: Option<[u8; NUM_KEYS]>,
+    pub health: Option<BoardHealth>,
+    pub measured_scan_hz: Option<f64>,
 }
 
 impl LibhmkStatus {
     /// Detect the Custom Firmware release string from probed HID capabilities.
     pub fn detected_release_version(&self) -> Option<&'static str> {
-        if self.switch_types.is_some() {
+        if self.health.is_some() {
+            Some("v2.11")
+        } else if self.switch_types.is_some() {
             Some("v2.10")
         } else if self.indicators.is_some() {
             Some("v2.09")
@@ -924,7 +974,7 @@ impl LibhmkStatus {
         }
     }
 
-    /// True when all user-editable settings match `other` (ignoring read-only `version`/`key_cal` and active `profile`).
+    /// True when all user-editable settings match `other` (ignoring read-only `version`/`key_cal`/`health`/`measured_scan_hz` and active `profile`).
     pub fn settings_eq(&self, other: &Self) -> bool {
         self.options == other.options
             && self.keymaps == other.keymaps
@@ -1438,6 +1488,31 @@ impl LibhmkDevice {
         Ok(())
     }
 
+    /// Read v2.11+ live MCU & PCB analog health snapshot (`0xEE`).
+    /// Returns `Ok(None)` cleanly on `<= v2.10` firmware (`CMD_UNKNOWN` = `0xFF`).
+    pub fn get_health(&self) -> Result<Option<BoardHealth>> {
+        self.xfer_opt(&[CMD_GET_HEALTH], 1500, "get_health")?
+            .map(|rep| decode_health_reply(&rep))
+            .transpose()
+    }
+
+    /// Sample `0xEE` health twice over `window_ms` (clamped to `50..=2000` ms)
+    /// to compute the live MCU analog scan rate in Hz from `frame_seq`.
+    pub fn measure_health(&self, window_ms: u64) -> Result<Option<(BoardHealth, Option<f64>)>> {
+        let Some(h1) = self.get_health()? else {
+            return Ok(None);
+        };
+        let t1 = std::time::Instant::now();
+        std::thread::sleep(std::time::Duration::from_millis(window_ms.clamp(50, 2000)));
+        let Some(h2) = self.get_health()? else {
+            return Ok(None);
+        };
+        let dt = t1.elapsed().as_secs_f64();
+        let df = h2.frame_seq.wrapping_sub(h1.frame_seq);
+        let hz = (dt > 0.01 && df > 0).then(|| df as f64 / dt);
+        Ok(Some((h2, hz)))
+    }
+
     pub fn set_profile(&self, profile: u8) -> Result<()> {
         ensure!((profile as usize) < NUM_PROFILES, "profile {profile} out of range (0..{NUM_PROFILES})");
         self.xfer_expect(&[CMD_SET_PROFILE, profile], &format!("set_profile({profile})"))?;
@@ -1617,6 +1692,7 @@ impl LibhmkDevice {
         Ok(())
     }
 
+    #[allow(clippy::type_complexity)]
     fn read_rgb_bundle(&self) -> Result<(Option<RgbGlobalState>, [RgbLayer; RGB_MAX_LAYERS], [RgbColor; RGB_LED_COUNT], Option<RgbIndicators>)> {
         let rgb = self.rgb_get_state_opt().context("reading RGB global state")?;
         let mut layers = [RgbLayer::default(); RGB_MAX_LAYERS];
@@ -1763,11 +1839,13 @@ impl LibhmkDevice {
         let (rgb, layers, per_key, indicators) = self.read_rgb_bundle()?;
         let key_cal = self.get_key_calibration().context("reading per-key calibration")?;
         let switch_types = self.get_switch_types().context("reading onboard switch types")?;
+        let health = self.get_health().unwrap_or(None);
         Ok(LibhmkStatus {
             version, profile, options,
             keymaps: p.keymaps, actuation: p.actuation, advanced_keys: p.advanced_keys,
             macros: p.macros, gamepad_buttons: p.gamepad_buttons, gamepad_options: p.gamepad_options,
             rgb, layers, per_key, indicators, key_cal, switch_types,
+            health, measured_scan_hz: None,
         })
     }
 
@@ -1839,9 +1917,9 @@ impl LibhmkDevice {
 
         let mut cur_profiles = Vec::with_capacity(NUM_PROFILES);
         let mut cur_keymaps = [[[0u8; NUM_KEYS]; NUM_LAYERS]; NUM_PROFILES];
-        for p in 0..NUM_PROFILES {
+        for (p, km_slot) in cur_keymaps.iter_mut().enumerate() {
             let pa = self.read_profile_arrays(p as u8, &format!("reading current profile {} ", p + 1))?;
-            cur_keymaps[p] = pa.keymaps;
+            *km_slot = pa.keymaps;
             cur_profiles.push(pa);
         }
 
@@ -2186,14 +2264,27 @@ mod tests {
             indicators: Some(RgbIndicators::default()),
             key_cal: None,
             switch_types: Some([SWITCH_TYPE_DEFAULT; NUM_KEYS]),
+            health: None,
+            measured_scan_hz: None,
         };
         let mut draft = base.clone();
         assert!(base.settings_eq(&draft));
         assert_eq!(base.change_count(&draft), 0);
 
-        // key_cal telemetry difference does not make settings dirty
+        // key_cal and board health telemetry differences do not make settings dirty
         draft.key_cal = Some([KeyCalInfo { live_span: 1200, saved_span: 1200 }; NUM_KEYS]);
+        draft.health = Some(BoardHealth {
+            vdda_mv: 3304,
+            pb0_adc: 2048,
+            pa4_adc: 1990,
+            temp_deci_c: 375,
+            sysclk_mhz: 168,
+            brownout_active: false,
+            frame_seq: 42_000,
+        });
+        draft.measured_scan_hz = Some(3015.5);
         assert!(base.settings_eq(&draft));
+        assert_eq!(base.change_count(&draft), 0);
 
         // editing actuation + RGB layer increments change_count cleanly
         draft.actuation[16].actuation_point = 64;
@@ -2577,7 +2668,80 @@ mod tests {
             indicators: Some(RgbIndicators::default()),
             key_cal: None,
             switch_types: Some([SWITCH_TYPE_DEFAULT; NUM_KEYS]),
+            health: None,
+            measured_scan_hz: None,
         };
+        assert_eq!(st.detected_release_version(), Some("v2.10"));
+        st.switch_types = None;
+        assert_eq!(st.detected_release_version(), Some("v2.09"));
+    }
+
+    #[test]
+    fn health_0xee_decode_and_v211_release_detection() {
+        assert_eq!(CMD_GET_HEALTH, 0xEE);
+
+        // Normal telemetry packet
+        let mut rep = [0u8; 64];
+        rep[0] = CMD_GET_HEALTH;
+        rep[1..3].copy_from_slice(&3302u16.to_le_bytes());
+        rep[3..5].copy_from_slice(&2048u16.to_le_bytes());
+        rep[5..7].copy_from_slice(&1987u16.to_le_bytes());
+        rep[7..9].copy_from_slice(&384i16.to_le_bytes()); // 38.4 C
+        rep[9..11].copy_from_slice(&168u16.to_le_bytes());
+        rep[11] = 0; // no brownout
+        rep[12] = 0; // reserved
+        rep[13..17].copy_from_slice(&0x1234_5678u32.to_le_bytes());
+
+        let h = decode_health_reply(&rep).unwrap();
+        assert_eq!(h.vdda_mv, 3302);
+        assert!((h.vdda_v() - 3.302).abs() < 1e-5);
+        assert_eq!(h.pb0_adc, 2048);
+        assert_eq!(h.pa4_adc, 1987);
+        assert_eq!(h.temp_deci_c, 384);
+        assert!((h.temp_c() - 38.4).abs() < 1e-4);
+        assert_eq!(h.sysclk_mhz, 168);
+        assert!(!h.brownout_active);
+        assert_eq!(h.frame_seq, 0x1234_5678);
+
+        // Negative temperature + brownout active
+        let mut cold_bo = rep;
+        cold_bo[1..3].copy_from_slice(&2890u16.to_le_bytes());
+        cold_bo[7..9].copy_from_slice(&(-55i16).to_le_bytes()); // -5.5 C
+        cold_bo[11] = 1;
+        let h2 = decode_health_reply(&cold_bo).unwrap();
+        assert_eq!(h2.vdda_mv, 2890);
+        assert_eq!(h2.temp_deci_c, -55);
+        assert!((h2.temp_c() - (-5.5)).abs() < 1e-4);
+        assert!(h2.brownout_active);
+
+        // Reject short packet or wrong opcode
+        assert!(decode_health_reply(&rep[..16]).is_err());
+        let mut bad_op = rep;
+        bad_op[0] = CMD_UNKNOWN;
+        assert!(decode_health_reply(&bad_op).is_err());
+
+        // Release detection distinguishes v2.11 vs v2.10 vs v2.09
+        let mut st = LibhmkStatus {
+            version: 0x0108,
+            profile: 0,
+            options: LibhmkOptions::default(),
+            keymaps: [[0; NUM_KEYS]; NUM_LAYERS],
+            actuation: [Actuation::default(); NUM_KEYS],
+            advanced_keys: [AdvancedKey::default(); NUM_ADVANCED_KEYS],
+            macros: [MacroNode::default(); NUM_MACRO_NODES],
+            gamepad_buttons: [0; NUM_KEYS],
+            gamepad_options: GamepadOptions::default(),
+            rgb: Some(RgbGlobalState::default()),
+            layers: [RgbLayer::default(); RGB_MAX_LAYERS],
+            per_key: [RgbColor::default(); RGB_LED_COUNT],
+            indicators: Some(RgbIndicators::default()),
+            key_cal: None,
+            switch_types: Some([SWITCH_TYPE_DEFAULT; NUM_KEYS]),
+            health: Some(h),
+            measured_scan_hz: Some(3015.0),
+        };
+        assert_eq!(st.detected_release_version(), Some("v2.11"));
+        st.health = None;
         assert_eq!(st.detected_release_version(), Some("v2.10"));
         st.switch_types = None;
         assert_eq!(st.detected_release_version(), Some("v2.09"));

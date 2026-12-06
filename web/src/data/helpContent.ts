@@ -220,7 +220,7 @@ export const HELP_POPOVERS: Readonly<Record<HelpTopicId, HelpPopover>> = {
     id: 'firmwareUpdater',
     title: 'Verified Firmware Updater',
     paragraphs: [
-      'Upgrade from Stock (HE 1.01) to LeiifaMLv2 v2.10, update LeiifaMLv2 builds, or revert to your verified official Stock HE 1.01 image directly in the browser.',
+      'Upgrade from Stock (HE 1.01) to LeiifaMLv2 v2.11, update LeiifaMLv2 builds, or revert to your verified official Stock HE 1.01 image directly in the browser.',
       'Every image is cryptographically verified offline before flashing, and the 32 KB factory DuckBread bootloader at 0x08000000 is never touched.',
     ],
   },
@@ -348,7 +348,7 @@ export const HELP_SECTIONS: readonly HelpGuideSection[] = [
       'Before upgrading from Stock HE 1.01, download your stock-default.json configuration backup and optionally save the official Stock HE 1.01 .bin from ATK’s CDN so you can revert anytime.',
       'Last-resort hardware recovery (AT32 ROM USB DFU 2E3C:DF11): if your board ever fails to enumerate as 373B:1122/1123/210D, unplug USB-C, hold the physical BOOT0 pad/switch on the PCB while reconnecting USB-C, and restore using Artery ISP/DFU tools or the native desktop madctl CLI.',
     ],
-    tags: ['firmware', 'flash', 'iap', '210d', 'boot0', 'dfu', '2e3c', 'df11', 'recovery', 'brick', 'stock', 'v2.10', 'leiifamlv2'],
+    tags: ['firmware', 'flash', 'iap', '210d', 'boot0', 'dfu', '2e3c', 'df11', 'recovery', 'brick', 'stock', 'v2.11', 'leiifamlv2'],
   },
   {
     id: 'native-desktop-app',
@@ -357,7 +357,7 @@ export const HELP_SECTIONS: readonly HelpGuideSection[] = [
     icon: 'doc',
     summary: 'Need offline flashing, full Stock HE 1.01 tuning, or non-Chromium access? Use the native app.',
     bullets: [
-      'Leiifa60 HE Web provides the complete LeiifaMLv2 v2.10 studio plus Lean Stock upgrade, backup/restore, and verified IAP flashing straight in your browser.',
+      'Leiifa60 HE Web provides the complete LeiifaMLv2 v2.11 studio plus Lean Stock upgrade, backup/restore, and verified IAP flashing straight in your browser.',
       'The native Rust desktop app (leiifa60-he.exe) and CLI (madctl) share the exact same protocol, backup JSON format, and Obsidian-Slate design, and also support full offline operation and Windows Sleep/Power APIs.',
       'JSON backups exported from Leiifa60 HE Web (4-profile LeiifaMLv2 backups and Stock stock-default.json backups) are 100% compatible with the desktop app.',
     ],
@@ -410,7 +410,7 @@ export const HELP_FAQ: readonly HelpFaqItem[] = [
     id: 'faq-unplugged-mid-flash',
     question: 'What happens if USB disconnects or my tab closes while flashing?',
     answer:
-      'The 32 KB factory bootloader at 0x08000000 is never erased, and LeiifaMLv2 v2.10 includes a Page-0 MD60 self-CRC32 check. If flashing is interrupted, the keyboard stays safely in Bootloader Mode (373B:210D); just reconnect in the Firmware tab and flash again.',
+      'The 32 KB factory bootloader at 0x08000000 is never erased, and LeiifaMLv2 v2.11 includes a Page-0 MD60 self-CRC32 check. If flashing is interrupted, the keyboard stays safely in Bootloader Mode (373B:210D); just reconnect in the Firmware tab and flash again.',
     category: 'Firmware & Recovery',
     tags: ['unplug', 'brick', 'interrupt', 'recovery', '210d', 'crc32'],
   },

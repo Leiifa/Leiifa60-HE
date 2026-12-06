@@ -54,6 +54,8 @@ export function SettingsBackupView() {
     duplicateProfile,
     resetProfile,
     rebootKeyboard,
+    healthBusy,
+    refreshBoardHealth,
     exportCustomBackup,
     loadCustomBackupIntoDraft,
     setReviewModalOpen,
@@ -206,6 +208,38 @@ export function SettingsBackupView() {
   };
 
   const backupsHelpText = HELP_POPOVERS.backups.paragraphs.join(' ');
+
+  const boardHealth = draft?.health ?? null;
+  const measuredScanHz = draft?.measuredScanHz ?? null;
+  const healthTempC = boardHealth ? boardHealth.tempDeciC / 10 : null;
+  const healthTempTier: { label: string; tone: 'ok' | 'warn' | 'bad' } =
+    healthTempC === null
+      ? { label: 'Normal', tone: 'ok' }
+      : healthTempC < 42.0
+        ? { label: 'Cool', tone: 'ok' }
+        : healthTempC < 55.0
+          ? { label: 'Normal', tone: 'ok' }
+          : healthTempC < 68.0
+            ? { label: 'Warm', tone: 'warn' }
+            : { label: 'Hot', tone: 'bad' };
+  const healthVddaV = boardHealth ? boardHealth.vddaMv / 1000 : null;
+  const healthLowPower = Boolean(
+    boardHealth && (boardHealth.brownoutActive || (healthVddaV !== null && healthVddaV < 3.05)),
+  );
+  const healthPowerVal =
+    boardHealth && healthVddaV !== null
+      ? boardHealth.brownoutActive
+        ? `${healthVddaV.toFixed(2)} V · Low Power — RGB auto-dimmed`
+        : healthVddaV < 3.05
+          ? `${healthVddaV.toFixed(2)} V · Low Power`
+          : `${healthVddaV.toFixed(2)} V · Healthy`
+      : '';
+  const healthScanVal =
+    measuredScanHz !== null && Number.isFinite(measuredScanHz) && measuredScanHz > 0
+      ? `${Math.round(measuredScanHz).toLocaleString()} Hz (measured)`
+      : healthBusy
+        ? 'Measuring…'
+        : 'Click Refresh to measure';
 
   return (
     <div className="flex flex-col gap-4">
@@ -728,6 +762,96 @@ export function SettingsBackupView() {
         </Card>
       </div>
 
+      {/* Row 1.5: Live Board Health Telemetry (0xEE, LeiifaMLv2 v2.11+) */}
+      <Card className="flex flex-col gap-3.5">
+        <CardTitle
+          subtitle="Live MCU temperature, 3.3 V power rail, and hardware scan-speed telemetry."
+          action={
+            isCustom && boardHealth ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={healthBusy || savingDraft || busyHardwareOp}
+                onClick={() => void refreshBoardHealth()}
+              >
+                {healthBusy ? 'Measuring…' : 'Refresh Reading'}
+              </Button>
+            ) : isCustom ? (
+              <StatusPill tone="warn" dot={false}>
+                LeiifaMLv2 v2.11+
+              </StatusPill>
+            ) : (
+              <StatusPill tone="neutral" dot={false}>
+                Not Connected
+              </StatusPill>
+            )
+          }
+        >
+          Board Health
+        </CardTitle>
+
+        {!isCustom ? (
+          <InfoBox tone="neutral" icon="keyboard">
+            Connect a MAD60 HE V2 in LeiifaMLv2 v2.11+ mode (or enter Demo Mode) to view live chip
+            temperature, 3.3 V power rail health, and measured scan speed.
+          </InfoBox>
+        ) : !boardHealth ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#1E2430] bg-[#0E1116] px-3.5 py-3">
+            <p className="text-[12.5px] leading-relaxed text-body">
+              Live temperature &amp; scan-speed telemetry requires{' '}
+              <strong className="text-ink">LeiifaMLv2 v2.11</strong> or newer. Update in the
+              Firmware tab to enable Board Health sensors and cooler 168 MHz WFI sleep.
+            </p>
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={() => setActiveTab('firmware')}
+            >
+              Open Firmware Hub →
+            </Button>
+          </div>
+        ) : (
+          <>
+            <div className="flex flex-wrap items-center gap-2">
+              <StatusPill tone={healthTempTier.tone}>
+                {healthTempTier.label} · {healthTempC!.toFixed(1)} °C
+              </StatusPill>
+              <StatusPill tone={healthLowPower ? 'warn' : 'ok'}>
+                Power: {healthLowPower ? 'Low Power' : 'Healthy'}
+              </StatusPill>
+              <span className="text-[12px] text-muted">
+                Live sensors inside your keyboard — safe temperatures stay below 55 °C and steady
+                USB power sits near 3.30 V.
+              </span>
+            </div>
+
+            <div className="border-t border-[#1E2430] pt-1">
+              <SpecRow
+                label="Chip Temperature"
+                value={`${healthTempC!.toFixed(1)} °C (${healthTempTier.label})`}
+                mono
+              />
+              <SpecRow label="Power Rail (3.3 V)" value={healthPowerVal} mono />
+              <SpecRow label="Live Scan Speed" value={healthScanVal} mono />
+              <SpecRow
+                label="Processor Speed"
+                value={`${boardHealth.sysclkMhz} MHz · Low-power sleep active`}
+                mono
+                last
+              />
+            </div>
+
+            {boardHealth.brownoutActive && (
+              <InfoBox tone="warn" icon="warning">
+                Your USB port&apos;s voltage dipped slightly, so the keyboard gently dimmed its LEDs
+                to keep key presses rock-solid. Plugging directly into a motherboard USB port
+                usually resolves this.
+              </InfoBox>
+            )}
+          </>
+        )}
+      </Card>
+
       {/* Row 2: 4-Profile JSON Backups + Dedicated Firmware Hub Link */}
       <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
         {/* 4-PROFILE JSON BACKUPS */}
@@ -926,13 +1050,13 @@ export function SettingsBackupView() {
           </CardTitle>
 
           <div className="border-t border-[#1E2430] pt-1">
-            <SpecRow label="Bundled Firmware" value="LeiifaMLv2 v2.10 (8.2 kHz · MD60 CRC32)" mono />
+            <SpecRow label="Bundled Firmware" value="LeiifaMLv2 v2.11 (168 MHz · MD60 CRC32)" mono />
             <SpecRow label="Factory Bootloader" value="373B:210D (Never erased)" mono />
             <SpecRow label="Stock Revert" value="Official CDN + Local Verify" last />
           </div>
 
           <p className="text-[12px] leading-relaxed text-muted">
-            Switch between LeiifaMLv2 v2.10 and verified Stock HE 1.01, save your Stock backup, or
+            Switch between LeiifaMLv2 v2.11 and verified Stock HE 1.01, save your Stock backup, or
             recover from Bootloader Mode cleanly.
           </p>
 

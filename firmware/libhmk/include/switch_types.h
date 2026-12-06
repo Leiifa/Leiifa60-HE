@@ -38,3 +38,10 @@ void switch_types_get(uint8_t out[NUM_KEYS]);
  * @return true if persistence succeeded.
  */
 bool switch_types_set(const uint8_t in[NUM_KEYS]);
+
+/**
+ * @brief Return a 64-bit bitmask where bit `i` is set iff key `i` uses the
+ *        Type 3 (Magnetic Jade / Raptor HE V2) or Type 9 (Kailh alias)
+ *        distance curve LUT. Zero hot-path cost.
+ */
+uint64_t switch_types_raptor_mask(void);

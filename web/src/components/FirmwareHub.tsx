@@ -766,11 +766,19 @@ export function FirmwareHub() {
                   <SpecRow label="Connection Mode" value="LeiifaMLv2 WebHID" />
                   <SpecRow
                     label="Polling / Scan"
-                    value={
-                      customStatus?.options.highPollingRateEnabled
-                        ? '8 kHz USB HS · 8,237 Hz Hall'
-                        : '1 kHz USB · 8,237 Hz Hall'
-                    }
+                    value={(() => {
+                      const usb = customStatus?.options.highPollingRateEnabled
+                        ? '8 kHz USB HS'
+                        : '1 kHz USB';
+                      const hz = customStatus?.measuredScanHz;
+                      if (hz != null && Number.isFinite(hz) && hz > 0) {
+                        return `${usb} · ${Math.round(hz).toLocaleString()} Hz Hall`;
+                      }
+                      if (customStatus?.health) {
+                        return `${usb} · ${customStatus.health.sysclkMhz} MHz WFI`;
+                      }
+                      return `${usb} · 8,237 Hz Hall`;
+                    })()}
                     mono
                     last
                   />

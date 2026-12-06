@@ -144,13 +144,13 @@ export const FALLBACK_MANIFEST: FirmwareManifest = {
     dfuPid: '0xDF11',
   },
   custom: {
-    version: 'v2.10',
+    version: 'v2.11',
     file: '/firmware/mad60he-v2-stage4-rgb-iap.bin',
-    size: 47302,
-    pages: 24,
-    sha256: '0BF66018EA0B3F68DA3585DA4B23833F233CE54D3CC00C734CF8392307002F2E',
+    size: 53150,
+    pages: 26,
+    sha256: 'CB3133D0057ED8E905CC07A436860D30384897508FA911836097C4859C9E6E6E',
     releaseNotes:
-      'LeiifaMLv2 v2.10 (8.2 kHz Hall-effect firmware) with onboard per-key switch type persistence (0xEC/0xED SWT1), Caps Lock & Fn Layer RGB indicators, Tachyon-safe updates, 4-layer RGB engine, 4 profiles, SOCD/Rappy Snappy/DKS/Tap-Hold/Toggle/Macros, and Page-0 MD60 power-outage self-CRC32.',
+      'LeiifaMLv2 v2.11 runs cooler and quieter at 168 MHz (1.2V) with race-free WFI CPU sleep, zero-IRQ hardware TMR3->ADC scanning, idle-zero RGB & AW20216S hardware shutdown, dynamic GCCR, live Board Health telemetry (0xEE chip temp, 3.3V rail & scan Hz), dynamic onboard switch-type Hall curves, tear-free double-buffered ADC, and Page-0 MD60 self-CRC32.',
   },
   stock: {
     version: 'HE 1.01',
@@ -303,6 +303,10 @@ export interface StudioContextValue {
   duplicateProfile: (dst: number, src: number) => Promise<void>;
   resetProfile: (profileIndex: number) => Promise<void>;
   rebootKeyboard: () => Promise<void>;
+
+  // Live Board Health Telemetry (0xEE, v2.11+)
+  healthBusy: boolean;
+  refreshBoardHealth: () => Promise<void>;
 
   // Guided Calibration (0xE8 / 0xE9)
   calibration: CalibrationSession | null;
@@ -461,6 +465,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const selectedKeysRef = useRef<Set<number>>(selectedKeys);
 
   const [calibration, setCalibration] = useState<CalibrationSession | null>(null);
+  const [healthBusy, setHealthBusy] = useState(false);
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [udevModalOpen, setUdevModalOpen] = useState(false);
@@ -480,6 +485,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const demoUnsubsRef = useRef<Array<() => void>>([]);
   const toastIdRef = useRef(1);
   const flashInProgressRef = useRef(false);
+  const healthBusyRef = useRef(false);
   const modeRef = useRef<DeviceMode>('disconnected');
   const sourceRef = useRef<ConnectionSource>('disconnected');
   const localPrefsRef = useRef<StudioLocalPrefs>(localPrefs);
@@ -992,6 +998,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       libhmkRef.current = null;
     }
     setIsPolling(false);
+    healthBusyRef.current = false;
+    setHealthBusy(false);
     queueRef.current = null;
     if (transportRef.current) {
       try {
@@ -1013,6 +1021,53 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     }
     setIsPolling(false);
   }, []);
+
+  const refreshBoardHealthInternal = useCallback(
+    async (opts?: { silent?: boolean }) => {
+      if (healthBusyRef.current) return;
+      const target =
+        sourceRef.current === 'demo' ? demoRef.current : libhmkRef.current;
+      if (!target) return;
+
+      healthBusyRef.current = true;
+      setHealthBusy(true);
+      try {
+        const result = await target.measureHealth(200);
+        if (!result) return;
+        setDraftState((prev) =>
+          prev
+            ? {
+                ...prev,
+                live: {
+                  ...prev.live,
+                  health: result.health,
+                  measuredScanHz: result.scanHz,
+                },
+                draft: {
+                  ...prev.draft,
+                  health: result.health,
+                  measuredScanHz: result.scanHz,
+                },
+              }
+            : prev,
+        );
+      } catch (err) {
+        if (!opts?.silent) {
+          const msg = err instanceof Error ? err.message : String(err);
+          addToast('bad', 'Board health read failed', msg);
+        }
+      } finally {
+        healthBusyRef.current = false;
+        setHealthBusy(false);
+      }
+    },
+    [addToast],
+  );
+
+  const refreshBoardHealth = useCallback(
+    () => refreshBoardHealthInternal({ silent: false }),
+    [refreshBoardHealthInternal],
+  );
 
   const attachWebHidDevice = useCallback(
     async (device: HIDDevice, detectedMode: ConnectableMode) => {
@@ -1066,6 +1121,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
             },
           });
           setIsPolling(true);
+          if (st.health) {
+            void refreshBoardHealthInternal({ silent: true });
+          }
           addToast(
             'ok',
             `Connected in Custom ${st.versionString}`,
@@ -1085,7 +1143,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         addToast(
           'ok',
           'Connected in Stock HE 1.01 mode',
-          'Opened Firmware Hub for backup, verification, and LeiifaMLv2 v2.10 upgrade.',
+          'Opened Firmware Hub for backup, verification, and LeiifaMLv2 v2.11 upgrade.',
         );
       } else if (detectedMode === 'bootloader') {
         setDraftState(null);
@@ -1093,11 +1151,18 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         addToast(
           'warn',
           'Bootloader Recovery Mode (373B:210D)',
-          'Ready to flash verified LeiifaMLv2 v2.10 or user-supplied Stock HE 1.01.',
+          'Ready to flash verified LeiifaMLv2 v2.11 or user-supplied Stock HE 1.01.',
         );
       }
     },
-    [addToast, handleDepthFrame, syncSwitchPrefsFromHardware, teardownDemo, teardownHardware],
+    [
+      addToast,
+      handleDepthFrame,
+      refreshBoardHealthInternal,
+      syncSwitchPrefsFromHardware,
+      teardownDemo,
+      teardownHardware,
+    ],
   );
 
   // Watch WebHID disconnect events
@@ -1203,17 +1268,24 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     const client = libhmkRef.current;
     if (!client) return;
     try {
+      const prevScanHz = draftStateRef.current?.live.measuredScanHz ?? null;
       const st = await client.readStatus({
         flashedReleaseHint: loadFlashedCustomVersion(),
       });
+      if (st.health && st.measuredScanHz == null && prevScanHz != null) {
+        st.measuredScanHz = prevScanHz;
+      }
       syncSwitchPrefsFromHardware(st.switchTypes);
       setDraftState(createDraft(st));
+      if (st.health) {
+        void refreshBoardHealthInternal({ silent: true });
+      }
       addToast('ok', 'Status refreshed', `Custom ${st.versionString} read cleanly.`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       addToast('bad', 'Refresh failed', msg);
     }
-  }, [addToast, syncSwitchPrefsFromHardware]);
+  }, [addToast, refreshBoardHealthInternal, syncSwitchPrefsFromHardware]);
 
   // ---------------- Custom Profile & Hardware Commands ----------------
 
@@ -1223,6 +1295,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         sourceRef.current === 'demo' ? demoRef.current : libhmkRef.current;
       if (!target) return;
       try {
+        const prevScanHz = draftStateRef.current?.live.measuredScanHz ?? null;
         await target.setProfile(profileIndex);
         const fresh =
           sourceRef.current === 'demo'
@@ -1230,6 +1303,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
             : await libhmkRef.current!.readStatus({
                 flashedReleaseHint: loadFlashedCustomVersion(),
               });
+        if (fresh.health && fresh.measuredScanHz == null && prevScanHz != null) {
+          fresh.measuredScanHz = prevScanHz;
+        }
         setDraftState(createDraft(fresh));
         addToast(
           'ok',
@@ -1266,6 +1342,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         sourceRef.current === 'demo' ? demoRef.current : libhmkRef.current;
       if (!target) return;
       try {
+        const prevScanHz = draftStateRef.current?.live.measuredScanHz ?? null;
         await target.resetProfile(profileIndex);
         const fresh =
           sourceRef.current === 'demo'
@@ -1273,6 +1350,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
             : await libhmkRef.current!.readStatus({
                 flashedReleaseHint: loadFlashedCustomVersion(),
               });
+        if (fresh.health && fresh.measuredScanHz == null && prevScanHz != null) {
+          fresh.measuredScanHz = prevScanHz;
+        }
         setDraftState(createDraft(fresh));
         addToast('ok', `Reset Profile P${profileIndex + 1} to defaults`);
       } catch (err) {
@@ -1902,6 +1982,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     duplicateProfile,
     resetProfile,
     rebootKeyboard,
+
+    healthBusy,
+    refreshBoardHealth,
 
     calibration,
     startCalibration,

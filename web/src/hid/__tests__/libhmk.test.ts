@@ -4,6 +4,7 @@ import {
   BLOCKED_V1_PIDS,
   BOOT_PID,
   BlockedV1DeviceError,
+  CMD_GET_HEALTH,
   DEMO_PROFILES,
   DemoController,
   HID_ENDPOINTS,
@@ -30,12 +31,15 @@ import {
   acquireWakeLock,
   checkBatteryForFlash,
   classifyHidDevice,
+  cloneLibhmkStatus,
+  computeDraftDiff,
   createDefaultLocalPrefs,
   decodeActuation,
   decodeAdvancedKey,
   decodeAnalogChunk,
   decodeFirmwareVersion,
   decodeGamepadOptions,
+  decodeHealthReply,
   decodeKeyCalChunk,
   decodeMacroNode,
   decodeOptionsReply,
@@ -652,6 +656,10 @@ describe('Custom libhmk golden-byte binary decoders (exact parity with src/libhm
             // Simulate v2.09 firmware returning CMD_UNKNOWN (0xFF) gracefully
             rep[0] = LIBHMK_CMD.UNKNOWN;
             break;
+          case LIBHMK_CMD.GET_HEALTH:
+            // Simulate v2.09 firmware returning CMD_UNKNOWN (0xFF) gracefully
+            rep[0] = LIBHMK_CMD.UNKNOWN;
+            break;
         }
         t.emitInput(rep);
       });
@@ -683,6 +691,8 @@ describe('Custom libhmk golden-byte binary decoders (exact parity with src/libhm
     expect(status.indicators?.capsEnabled).toBe(true);
     expect(status.keyCal).toBeNull();
     expect(status.switchTypes).toBeNull();
+    expect(status.health).toBeNull();
+    expect(status.measuredScanHz).toBeNull();
 
     // Verify rebootToBootloader sends exact [0x02, 0..0] (64B) and tolerates disconnect
     await expect(client.rebootToBootloader()).resolves.toBeUndefined();
@@ -784,9 +794,16 @@ describe('Browser guards & DemoController', () => {
     const demo = new DemoController('custom');
     expect(DEMO_PROFILES).toHaveLength(4);
     expect(demo.getState().mode).toBe('custom');
-    expect(demo.getStatus().versionString).toBe('v2.10');
+    expect(demo.getStatus().versionString).toBe('v2.11');
     expect(demo.getStatus().switchTypes).toHaveLength(61);
     expect(demo.getStatus().switchTypes?.[0]).toBe(4);
+    expect(demo.getStatus().health).toMatchObject({
+      vddaMv: 3308,
+      tempDeciC: 358,
+      sysclkMhz: 168,
+      brownoutActive: false,
+    });
+    expect(demo.getStatus().measuredScanHz).toBe(3015);
     // Factory default 3.5 mm actuation gives crisp exact 0.40 mm on WASD (index 16)
     expect(displayMmFor(demo.getStatus().actuation[16].actuationPoint, 3.5).toFixed(2)).toBe('0.40');
     expect(displayMmFor(demo.getStatus().actuation[0].actuationPoint, 3.5).toFixed(2)).toBe('1.60');
@@ -816,7 +833,7 @@ describe('Browser guards & DemoController', () => {
     demo.switchMode('custom');
     expect(demo.getStatus().version).toBe(0x0108);
     expect(demo.getStatus().protocolVersion).toBe('v1.08');
-    expect(demo.getStatus().versionString).toBe('v2.10');
+    expect(demo.getStatus().versionString).toBe('v2.11');
     demo.start({ attachKeyboard: false, intervalMs: 10 });
     expect(demo.setKeyPressedByCode('KeyW', true)).toBe(16);
     await new Promise((r) => setTimeout(r, 45));
@@ -829,8 +846,18 @@ describe('Browser guards & DemoController', () => {
     demo.dispose();
   });
 
-  it('detectCustomReleaseVersion probes 0xEC/0xEA/0xE9/0xE0 accurately for real 0x0108 hardware', () => {
-    // Real v2.10 board: CMD 0x00 returns 0x0108, 0xEC switchTypes present -> 'v2.10' Latest
+  it('detectCustomReleaseVersion probes 0xEE/0xEC/0xEA/0xE9/0xE0 accurately for real 0x0108 hardware', () => {
+    const sampleHealth = {
+      vddaMv: 3308,
+      pb0Adc: 2048,
+      pa4Adc: 1990,
+      tempDeciC: 358,
+      sysclkMhz: 168,
+      brownoutActive: false,
+      frameSeq: 120000,
+    };
+
+    // Real v2.11 board: CMD 0x00 returns 0x0108, 0xEE health present -> 'v2.11' Latest
     expect(
       detectCustomReleaseVersion({
         version: 0x0108,
@@ -838,15 +865,53 @@ describe('Browser guards & DemoController', () => {
         keyCal: [{ liveSpan: 1200, savedSpan: 1200 }],
         indicators: { flags: 0x3f },
         switchTypes: new Array(61).fill(4),
+        health: sampleHealth,
       }),
     ).toEqual({
-      releaseVersion: 'v2.10',
+      releaseVersion: 'v2.11',
       protocolVersion: 'v1.08',
       isLatestV209: true,
       isLatest: true,
     });
 
-    // Real v2.09 board: CMD 0x00 returns 0x0108, 0xEA indicators present, 0xEC null -> 'v2.09'
+    // Respects explicit flashed release hint when 0xEE is present
+    expect(
+      detectCustomReleaseVersion(
+        {
+          version: 0x0108,
+          rgb: {},
+          keyCal: [],
+          indicators: {},
+          switchTypes: new Array(61).fill(4),
+          health: sampleHealth,
+        },
+        'v2.12',
+      ),
+    ).toEqual({
+      releaseVersion: 'v2.12',
+      protocolVersion: 'v1.08',
+      isLatestV209: true,
+      isLatest: true,
+    });
+
+    // Real v2.10 board: CMD 0x00 returns 0x0108, 0xEC switchTypes present, 0xEE health null -> 'v2.10' (not latest)
+    expect(
+      detectCustomReleaseVersion({
+        version: 0x0108,
+        rgb: { brightness: 166 },
+        keyCal: [{ liveSpan: 1200, savedSpan: 1200 }],
+        indicators: { flags: 0x3f },
+        switchTypes: new Array(61).fill(4),
+        health: null,
+      }),
+    ).toEqual({
+      releaseVersion: 'v2.10',
+      protocolVersion: 'v1.08',
+      isLatestV209: true,
+      isLatest: false,
+    });
+
+    // Real v2.09 board: CMD 0x00 returns 0x0108, 0xEA indicators present, 0xEC/0xEE null -> 'v2.09'
     expect(
       detectCustomReleaseVersion({
         version: 0x0108,
@@ -854,25 +919,13 @@ describe('Browser guards & DemoController', () => {
         keyCal: [{ liveSpan: 1200, savedSpan: 1200 }],
         indicators: { flags: 0x3f },
         switchTypes: null,
+        health: null,
       }),
     ).toEqual({
       releaseVersion: 'v2.09',
       protocolVersion: 'v1.08',
       isLatestV209: true,
       isLatest: false,
-    });
-
-    // Respects explicit flashed release hint when 0xEC is present
-    expect(
-      detectCustomReleaseVersion(
-        { version: 0x0108, rgb: {}, keyCal: [], indicators: {}, switchTypes: new Array(61).fill(4) },
-        'v2.11',
-      ),
-    ).toEqual({
-      releaseVersion: 'v2.11',
-      protocolVersion: 'v1.08',
-      isLatestV209: true,
-      isLatest: true,
     });
 
     // v2.04-v2.08: indicators null, keyCal present
@@ -990,6 +1043,149 @@ describe('Browser guards & DemoController', () => {
     expect(decodeSwitchTypesReply(rawRep)[5]).toBe(4);
     expect(() => decodeSwitchTypesReply(new Uint8Array(61))).toThrow();
     expect(() => encodeSwitchTypesRequest([4, 4, 4])).toThrow();
+  });
+
+  it('decodes v2.11 Board Health (0xEE) packets, handles negative temp/brownout/errors, and measures live scan Hz', async () => {
+    expect(CMD_GET_HEALTH).toBe(0xee);
+    expect(LIBHMK_CMD.GET_HEALTH).toBe(0xee);
+
+    const buildHealthPacket = (opts: {
+      vddaMv: number;
+      pb0Adc: number;
+      pa4Adc: number;
+      tempDeciC: number;
+      sysclkMhz: number;
+      brownout: number;
+      frameSeq: number;
+    }): Uint8Array => {
+      const rep = new Uint8Array(64);
+      const dv = new DataView(rep.buffer);
+      rep[0] = CMD_GET_HEALTH;
+      dv.setUint16(1, opts.vddaMv, true);
+      dv.setUint16(3, opts.pb0Adc, true);
+      dv.setUint16(5, opts.pa4Adc, true);
+      dv.setInt16(7, opts.tempDeciC, true);
+      dv.setUint16(9, opts.sysclkMhz, true);
+      rep[11] = opts.brownout;
+      rep[12] = 0; // reserved
+      dv.setUint32(13, opts.frameSeq >>> 0, true);
+      return rep;
+    };
+
+    // Normal v2.11 telemetry packet
+    const normalRep = buildHealthPacket({
+      vddaMv: 3302,
+      pb0Adc: 2048,
+      pa4Adc: 1987,
+      tempDeciC: 384, // 38.4 °C
+      sysclkMhz: 168,
+      brownout: 0,
+      frameSeq: 0x12345678,
+    });
+    expect(decodeHealthReply(normalRep)).toEqual({
+      vddaMv: 3302,
+      pb0Adc: 2048,
+      pa4Adc: 1987,
+      tempDeciC: 384,
+      sysclkMhz: 168,
+      brownoutActive: false,
+      frameSeq: 0x12345678,
+    });
+
+    // Negative temperature (-5.5 °C) + brownout active + high u32 frameSeq
+    const coldBrownoutRep = buildHealthPacket({
+      vddaMv: 2890,
+      pb0Adc: 1900,
+      pa4Adc: 1850,
+      tempDeciC: -55,
+      sysclkMhz: 168,
+      brownout: 1,
+      frameSeq: 0xfffffffe,
+    });
+    expect(decodeHealthReply(coldBrownoutRep)).toEqual({
+      vddaMv: 2890,
+      pb0Adc: 1900,
+      pa4Adc: 1850,
+      tempDeciC: -55,
+      sysclkMhz: 168,
+      brownoutActive: true,
+      frameSeq: 0xfffffffe,
+    });
+
+    // Short packet (< 17 bytes) & wrong opcode throw cleanly
+    expect(() => decodeHealthReply(new Uint8Array(16).fill(CMD_GET_HEALTH))).toThrow(
+      /Short CMD_GET_HEALTH/,
+    );
+    const wrongOp = new Uint8Array(64);
+    wrongOp[0] = 0xec;
+    expect(() => decodeHealthReply(wrongOp)).toThrow(/Unexpected CMD_GET_HEALTH opcode/);
+
+    // Client getHealth() returns null cleanly on CMD_UNKNOWN (0xFF) for <= v2.10 firmware
+    const oldTransport = new MockHidTransport(64);
+    oldTransport.onSend = (_rid, _data, t) => {
+      queueMicrotask(() => {
+        const rep = new Uint8Array(64);
+        rep[0] = LIBHMK_CMD.UNKNOWN;
+        t.emitInput(rep);
+      });
+    };
+    const oldClient = new LibhmkClient(oldTransport);
+    expect(await oldClient.getHealth()).toBeNull();
+    expect(await oldClient.measureHealth(50)).toBeNull();
+
+    // Client measureHealth() computes scanHz including u32 wraparound
+    let calls = 0;
+    const v211Transport = new MockHidTransport(64);
+    v211Transport.onSend = (_rid, data, t) => {
+      expect(data[0]).toBe(CMD_GET_HEALTH);
+      calls += 1;
+      queueMicrotask(() => {
+        const seq = calls === 1 ? 0xffffff80 : 0x00000080; // delta = 256 frames across u32 wrap
+        t.emitInput(
+          buildHealthPacket({
+            vddaMv: 3308,
+            pb0Adc: 2048,
+            pa4Adc: 1990,
+            tempDeciC: 358,
+            sysclkMhz: 168,
+            brownout: 0,
+            frameSeq: seq,
+          }),
+        );
+      });
+    };
+    const v211Client = new LibhmkClient(v211Transport);
+    const measured = await v211Client.measureHealth(60);
+    expect(measured).not.toBeNull();
+    expect(measured!.health.sysclkMhz).toBe(168);
+    expect(measured!.health.frameSeq).toBe(0x80);
+    expect(measured!.scanHz).not.toBeNull();
+    expect(measured!.scanHz!).toBeGreaterThan(1000);
+    expect(measured!.scanHz!).toBeLessThan(10000);
+
+    // Board health & measuredScanHz are read-only telemetry — never dirty the Draft diff
+    const demo = new DemoController('custom');
+    const base = demo.getStatus();
+    const modified = cloneLibhmkStatus(base);
+    modified.health = {
+      vddaMv: 3120,
+      pb0Adc: 2000,
+      pa4Adc: 1950,
+      tempDeciC: 495,
+      sysclkMhz: 168,
+      brownoutActive: true,
+      frameSeq: 999999,
+    };
+    modified.measuredScanHz = 2980.5;
+    const diff = computeDraftDiff(base, modified);
+    expect(diff.isDirty).toBe(false);
+    expect(diff.changeCount).toBe(0);
+    expect(diff.ops).toHaveLength(0);
+
+    const demoMeasured = await demo.measureHealth(50);
+    expect(demoMeasured.health.sysclkMhz).toBe(168);
+    expect(demoMeasured.scanHz).toBeGreaterThan(2900);
+    demo.dispose();
   });
 
   it('localPrefs uses neutral Profile 1..4 defaults and migrates untouched legacy defaults', () => {

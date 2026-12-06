@@ -16,7 +16,7 @@ use gpui::{
 };
 use madctl::features::keymap::LAYOUT;
 use madctl::features::lighting::{self, BRIGHTNESS_WARN_PERCENT, EFFECTS, Effect, PRESET_COLORS, Rgb};
-use madctl::iap::{FirmwareSlot, UsbMode};
+use madctl::iap::{self, FirmwareSlot, GITHUB_RELEASES_URL, UsbMode};
 use madctl::proto;
 use madctl::switches;
 
@@ -32,6 +32,23 @@ const RAIL_W: f32 = 56.0;
 
 fn hmk_rate_label(app: &Leiifa) -> Option<&'static str> {
     app.libhmk.as_ref().map(|s| if s.options.high_polling_rate_enabled { "8 kHz" } else { "1 kHz" })
+}
+
+fn open_external_url(this: &mut Leiifa, label: &str, url: &str, cx: &mut Cx) {
+    if let Err(e) = std::process::Command::new("cmd").args(["/C", "start", "", url]).spawn() {
+        this.toast(true, format!("Could not open {label}"), vec![format!("{e}")], cx);
+        cx.notify();
+    }
+}
+
+fn format_thousands(n: u64) -> String {
+    if n >= 1_000_000 {
+        format!("{},{:03},{:03}", n / 1_000_000, (n / 1_000) % 1_000, n % 1_000)
+    } else if n >= 1_000 {
+        format!("{},{:03}", n / 1_000, n % 1_000)
+    } else {
+        n.to_string()
+    }
 }
 
 pub fn root(app: &mut Leiifa, cx: &mut Cx, width: f32, height: f32) -> Stateful<Div> {
@@ -422,13 +439,7 @@ pub fn sidebar(app: &Leiifa, cx: &mut Cx, compact: bool, forced: bool, overlay: 
                         .hover(|s| s.border_color(rgb(accent())).text_color(rgb(accent())))
                         .child("Ko-fi ↗")
                         .on_click(cx.listener(|this, _, _, cx| {
-                            if let Err(e) = std::process::Command::new("cmd")
-                                .args(["/C", "start", "", "https://ko-fi.com/leiifa"])
-                                .spawn()
-                            {
-                                this.toast(true, "Could not open Ko-fi", vec![format!("{e}")], cx);
-                                cx.notify();
-                            }
+                            open_external_url(this, "Ko-fi", "https://ko-fi.com/leiifa", cx);
                         })),
                 ),
         )
@@ -2039,10 +2050,97 @@ fn general(app: &Leiifa, cx: &mut Cx) -> impl IntoElement {
     let top_row = div().flex().flex_wrap().gap_4().w_full().child(fw).child(theme_card);
 
     if c.usb_mode == UsbMode::CustomLibhmk {
-        col().gap_4().w_full().child(top_row).child(profile_names_card(app, cx)).child(libhmk_control_card(app, cx)).child(fw_switcher)
+        col().gap_4().w_full()
+            .child(top_row)
+            .child(board_health_card(app, cx))
+            .child(profile_names_card(app, cx))
+            .child(libhmk_control_card(app, cx))
+            .child(fw_switcher)
     } else {
         col().gap_4().w_full().child(top_row).child(fw_switcher).child(switches_card)
     }
+}
+
+fn board_health_card(app: &Leiifa, cx: &mut Cx) -> Div {
+    let busy = app.busy() || app.calibrating();
+    let Some(st) = &app.libhmk else {
+        return panel_box()
+            .child(card_title("Board Health", false, true))
+            .child(body_text("Reading live board sensors…", true));
+    };
+    let Some(h) = &st.health else {
+        return panel_box()
+            .child(card_title("Board Health", false, true))
+            .child(info_box("Live temperature & scan-speed telemetry requires LeiifaMLv2 v2.11 or newer. Update in General Settings → Firmware."));
+    };
+
+    let temp = h.temp_c();
+    let (temp_lbl, t_fg, t_bg, t_border) = if temp < 42.0 {
+        ("Cool", OK, OK_BG, OK_BORDER)
+    } else if temp < 55.0 {
+        ("Normal", OK, OK_BG, OK_BORDER)
+    } else if temp < 68.0 {
+        ("Warm", WARN, WARN_BG, WARN_BORDER)
+    } else {
+        ("Hot", BAD, BAD_BG, BAD_BORDER)
+    };
+
+    let vdda = h.vdda_v();
+    let low_power = h.brownout_active || vdda < 3.05;
+    let (p_lbl, p_fg, p_bg, p_border) = if low_power {
+        ("Low Power", WARN, WARN_BG, WARN_BORDER)
+    } else {
+        ("Healthy", OK, OK_BG, OK_BORDER)
+    };
+    let power_val = if h.brownout_active {
+        format!("{vdda:.2} V · Low Power — RGB auto-dimmed")
+    } else if vdda < 3.05 {
+        format!("{vdda:.2} V · Low Power")
+    } else {
+        format!("{vdda:.2} V · Healthy")
+    };
+
+    let scan_val = match st.measured_scan_hz {
+        Some(hz) if hz.is_finite() && hz > 0.0 => format!("{} Hz (measured)", format_thousands(hz.round() as u64)),
+        _ if app.health_busy => "Measuring…".into(),
+        _ => "Click Refresh to measure".into(),
+    };
+
+    panel_box()
+        .child(
+            row()
+                .justify_between()
+                .gap_3()
+                .child(card_title("Board Health", false, true))
+                .child(
+                    button(
+                        "hmk-health-refresh",
+                        if app.health_busy { "Measuring…" } else { "Refresh Reading" },
+                        !busy && !app.health_busy,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.refresh_board_health(cx))),
+                ),
+        )
+        .child(
+            row()
+                .flex_wrap()
+                .gap_2()
+                .child(status_pill(format!("● {temp_lbl} · {temp:.1} °C"), t_fg, t_bg, t_border))
+                .child(status_pill(format!("● Power: {p_lbl}"), p_fg, p_bg, p_border))
+                .child(small_text("Live sensors inside your keyboard — safe temperatures stay below 55 °C and steady USB power sits near 3.30 V.")),
+        )
+        .child(
+            col()
+                .w_full()
+                .pt_1()
+                .child(spec_row("Chip Temperature", format!("{temp:.1} °C ({temp_lbl})")))
+                .child(spec_row("Power Rail (3.3 V)", power_val))
+                .child(spec_row("Live Scan Speed", scan_val))
+                .child(spec_row("Processor Speed", format!("{} MHz · Low-power sleep active", h.sysclk_mhz)).border_b_0()),
+        )
+        .when(h.brownout_active, |d| {
+            d.child(info_box("Your USB port's voltage dipped slightly, so the keyboard gently dimmed its LEDs to keep key presses rock-solid. Plugging directly into a motherboard USB port usually resolves this."))
+        })
 }
 
 fn profile_names_card(app: &Leiifa, cx: &mut Cx) -> Div {
@@ -2117,9 +2215,18 @@ fn about(app: &Leiifa, cx: &mut Cx) -> impl IntoElement {
     else if c.connected { ("● Factory Stock", OK, OK_BG, OK_BORDER) }
     else { ("● Offline", MUTED, FIELD, LINE) };
 
-    let scan_polling = if is_custom {
-        if is_1k { "8,237 Hz Hall · 1 kHz USB" } else { "8,237 Hz Hall · 8 kHz USB HS" }
-    } else if c.connected { "4 kHz Hall · 8 kHz USB" } else { "Up to 8,237 Hz Hall · 8 kHz USB" };
+    let scan_polling: String = if is_custom {
+        let usb = if is_1k { "1 kHz USB" } else { "8 kHz USB HS" };
+        if let Some(hz) = app.libhmk.as_ref().and_then(|s| s.measured_scan_hz).filter(|hz| hz.is_finite() && *hz > 0.0) {
+            format!("{} Hz Hall · {usb}", format_thousands(hz.round() as u64))
+        } else {
+            format!("Zero-Bleed Hall · {usb}")
+        }
+    } else if c.connected {
+        "4 kHz Hall · 8 kHz USB".into()
+    } else {
+        "Zero-Bleed Hall · 8 kHz USB".into()
+    };
 
     let fw_version = if is_custom {
         app.libhmk.as_ref().and_then(|s| s.detected_release_version()).map(|v| format!("LeiifaMLv2 {v}"))
@@ -2155,7 +2262,7 @@ fn about(app: &Leiifa, cx: &mut Cx) -> impl IntoElement {
         )
     };
     let specs_grid = div().flex().flex_none().gap_4().w_full()
-        .child(spec_card("Hardware", ("Hardware", "MADLIONS MAD60 HE V2".into()), ("MCU", "Artery AT32F405RCT7".into()), ("Scan / Polling", scan_polling.into())))
+        .child(spec_card("Hardware", ("Hardware", "MADLIONS MAD60 HE V2".into()), ("MCU", "Artery AT32F405RCT7".into()), ("Scan / Polling", scan_polling)))
         .child(spec_card("System", ("Firmware Version", fw_version), ("Profiles", if is_custom { "4 onboard" } else { "1 onboard" }.into()), ("Local Storage", r"%APPDATA%\Leiifa60-HE".into())));
 
     let shortcut_col = |items: &[(&str, &[&'static str])]| {
@@ -2353,7 +2460,15 @@ fn custom_review_dialog(app: &Leiifa, cx: &mut Cx) -> Stateful<Div> {
 
 // ---------------------------------------------------------------- Firmware Switcher & libhmk Polling Rate
 
-fn fw_slot_card(active: bool, title: &'static str, pill: Div, desc: &'static str, r1: (&'static str, &'static str), r2: (&'static str, &'static str), actions: Div) -> Div {
+fn fw_slot_card(
+    active: bool,
+    title: impl Into<SharedString>,
+    pill: Div,
+    desc: &'static str,
+    r1: (&'static str, impl Into<SharedString>),
+    r2: (&'static str, impl Into<SharedString>),
+    actions: Div,
+) -> Div {
     col()
         .flex_1().min_w(px(280.)).gap_2().p_4().rounded_lg()
         .bg(rgb(if active { PANEL_HI } else { FIELD })).border_1().border_color(rgb(if active { accent() } else { LINE_SUBTLE }))
@@ -2367,7 +2482,8 @@ fn fw_slot_card(active: bool, title: &'static str, pill: Div, desc: &'static str
 fn firmware_switcher_card(app: &Leiifa, cx: &mut Cx) -> Div {
     let mode = app.conn.usb_mode;
     let busy = app.busy() || app.calibrating();
-    let (stock_found, custom_found) = (app.fw_slot_paths[0].is_some(), app.fw_slot_paths[1].is_some());
+    let custom_cand = app.fw_custom_best.as_ref();
+    let (stock_found, custom_found) = (app.fw_slot_paths[0].is_some(), custom_cand.is_some());
     let default_cfg_saved = madctl::iap::app_default_stock_backup_path().is_file();
     let flashable = matches!(mode, UsbMode::StockHe101 | UsbMode::CustomLibhmk | UsbMode::DuckBreadIap);
     let (on_stock, on_custom) = (mode == UsbMode::StockHe101, mode == UsbMode::CustomLibhmk);
@@ -2390,11 +2506,54 @@ fn firmware_switcher_card(app: &Leiifa, cx: &mut Cx) -> Div {
             .child(button("fw-stock-replace", "Replace .bin…", !busy).on_click(cx.listener(|this, _, _, cx| this.import_stock_firmware(cx))))
         });
 
-    let custom_actions = row().gap_2().child(
-        primary("fw-custom", if on_custom { "Update / Reflash LeiifaMLv2" } else { "Upgrade to LeiifaMLv2" }, can_switch_custom).on_click(cx.listener(move |this, _, _, cx| {
-            if can_switch_custom { this.ask_flash_firmware(FirmwareSlot::CustomLibhmk, cx); }
-        })),
-    );
+    let best_ver = custom_cand.map(|c| c.parsed.version_string());
+    let best_ver_key = custom_cand.map(|c| iap::bcd_version_key(c.parsed.ver_major, c.parsed.ver_minor));
+    let board_ver_tag = app.libhmk.as_ref().and_then(|s| s.detected_release_version());
+    let board_ver_key = board_ver_tag.and_then(iap::parse_version_tag);
+    let update_ready = on_custom && matches!((board_ver_key, best_ver_key), (Some(bk), Some(lk)) if bk < lk);
+    let up_to_date = on_custom && matches!((board_ver_key, best_ver_key), (Some(bk), Some(lk)) if bk >= lk);
+
+    let custom_pill = if update_ready {
+        let from_tag = board_ver_tag.unwrap_or("older");
+        let to_ver = best_ver.as_deref().unwrap_or("");
+        status_pill(format!("UPDATE READY ({from_tag} → v{to_ver})"), WARN, WARN_BG, WARN_BORDER)
+    } else if up_to_date {
+        status_pill("UP TO DATE", OK, OK_BG, OK_BORDER)
+    } else if on_custom {
+        status_pill("ACTIVE", OK, OK_BG, OK_BORDER)
+    } else {
+        status_pill("OPEN-SOURCE", MUTED, PANEL, LINE)
+    };
+
+    let custom_btn_lbl = if update_ready {
+        format!("Update to v{}", best_ver.as_deref().unwrap_or(""))
+    } else if up_to_date {
+        format!("Reflash v{}", best_ver.as_deref().unwrap_or(""))
+    } else if on_custom {
+        match &best_ver {
+            Some(v) => format!("Update / Reflash v{v}"),
+            None => "Update / Reflash LeiifaMLv2".into(),
+        }
+    } else {
+        match &best_ver {
+            Some(v) => format!("Upgrade to LeiifaMLv2 v{v}"),
+            None => "Upgrade to LeiifaMLv2".into(),
+        }
+    };
+
+    let custom_actions = row()
+        .flex_wrap()
+        .gap_2()
+        .child(
+            primary("fw-custom", &custom_btn_lbl, can_switch_custom).on_click(cx.listener(move |this, _, _, cx| {
+                if can_switch_custom { this.ask_flash_firmware(FirmwareSlot::CustomLibhmk, cx); }
+            })),
+        )
+        .child(
+            button("fw-custom-load", "Load .bin…", !busy && !app.update_dl_busy).on_click(cx.listener(|this, _, _, cx| {
+                this.import_custom_firmware(cx);
+            })),
+        );
 
     let stock_card = fw_slot_card(
         on_stock, "Factory Stock (HE 1.01)", stock_pill,
@@ -2403,14 +2562,142 @@ fn firmware_switcher_card(app: &Leiifa, cx: &mut Cx) -> Div {
         ("Default Config", if default_cfg_saved { "Saved in app" } else { "Auto-saved before flash" }),
         stock_actions,
     );
+    let custom_title = match &best_ver {
+        Some(v) => format!("LeiifaMLv2 v{v}"),
+        None => "LeiifaMLv2".into(),
+    };
+    let bundled_val = match custom_cand {
+        Some(cand) => format!("v{} · {}", cand.parsed.version_string(), cand.source.short_label()),
+        None => "Load .bin to enable".into(),
+    };
     let custom_card = fw_slot_card(
-        on_custom, "LeiifaMLv2 (8 kHz)",
-        if on_custom { status_pill("ACTIVE", OK, OK_BG, OK_BORDER) } else { status_pill("OPEN-SOURCE", MUTED, PANEL, LINE) },
-        "True ~8.2 kHz Hall scan, zero deadband, 4 onboard profiles, Continuous RT, Layered RGB + Live RT Glow, Real Tachyon Mode, and Analog Gamepad.",
-        ("Hall Scan Rate", "~8,237 Hz · Zero deadband"),
-        ("Recovery", "Page-0 CRC32 · Bootloader safe"),
+        on_custom,
+        custom_title,
+        custom_pill,
+        "8,000 Hz USB polling, clean zero-bleed Hall scanning, cooler low-power CPU sleep, 4 profiles, Continuous RT, Layered RGB + Tachyon Mode, and Analog Gamepad.",
+        ("Bundled Image", bundled_val),
+        ("Safety", "Page-0 CRC32 · Bootloader untouched"),
         custom_actions,
     );
+
+    let mut update_section = col()
+        .gap_2()
+        .pt_3()
+        .border_t_1()
+        .border_color(rgb(LINE_SUBTLE))
+        .child(
+            row()
+                .flex_wrap()
+                .justify_between()
+                .gap_2()
+                .w_full()
+                .child(
+                    row()
+                        .flex_wrap()
+                        .gap_2()
+                        .child(
+                            button(
+                                "fw-check-updates",
+                                if app.update_check_busy { "Checking…" } else { "Check for Updates" },
+                                !app.update_check_busy && !app.update_dl_busy,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| this.check_github_updates(cx))),
+                        )
+                        .child(
+                            button("fw-gh-releases", "Releases ↗", true).on_click(cx.listener(|this, _, _, cx| {
+                                open_external_url(this, "GitHub Releases", GITHUB_RELEASES_URL, cx);
+                            })),
+                        ),
+                )
+                .child(small_text("On-demand GitHub check · Never runs in the background")),
+        );
+
+    match &app.update_status {
+        Some(Ok(rel)) => {
+            let newer_on_gh = matches!((rel.release_version, best_ver_key), (Some(rv), Some(lv)) if rv > lv)
+                || (rel.release_version.is_some() && best_ver_key.is_none());
+            if newer_on_gh {
+                let rel_url = rel.release_url.clone();
+                let asset_url = rel.firmware_asset_url.clone();
+                let sub = if !rel.summary.is_empty() {
+                    rel.summary.clone()
+                } else {
+                    rel.firmware_asset_name.as_deref().map(|n| format!("Firmware asset: {n}")).unwrap_or_default()
+                };
+                update_section = update_section.child(
+                    row()
+                        .flex_wrap()
+                        .justify_between()
+                        .gap_3()
+                        .w_full()
+                        .p_3()
+                        .rounded_lg()
+                        .bg(rgb(WARN_BG))
+                        .border_1()
+                        .border_color(rgb(WARN_BORDER))
+                        .child(
+                            col()
+                                .gap(px(2.))
+                                .flex_1()
+                                .min_w(px(220.))
+                                .child(txt(format!("New release {} available on GitHub", rel.tag), 13.0, FontWeight::SEMIBOLD, WARN))
+                                .when(!sub.is_empty(), |d| d.child(small_text(sub))),
+                        )
+                        .child(
+                            row()
+                                .flex_wrap()
+                                .gap_2()
+                                .when_some(asset_url, |d, url| {
+                                    let can_dl = !busy && !app.update_dl_busy;
+                                    d.child(
+                                        primary(
+                                            "fw-gh-download",
+                                            if app.update_dl_busy { "Downloading…" } else { "Download & Verify .bin" },
+                                            can_dl,
+                                        )
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            if !this.update_dl_busy && !this.busy() && !this.calibrating() {
+                                                this.download_github_firmware(url.clone(), cx);
+                                            }
+                                        })),
+                                    )
+                                })
+                                .child(button("fw-gh-open-rel", "Open Release ↗", true).on_click(cx.listener(move |this, _, _, cx| {
+                                    open_external_url(this, "GitHub Release", &rel_url, cx);
+                                }))),
+                        ),
+                );
+            } else {
+                update_section = update_section.child(
+                    row()
+                        .gap_2()
+                        .px_3()
+                        .py(px(7.))
+                        .rounded_lg()
+                        .bg(rgb(OK_BG))
+                        .border_1()
+                        .border_color(rgb(OK_BORDER))
+                        .child(dot(6.0, OK))
+                        .child(txt(format!("You have the latest firmware ({}).", rel.tag), 12.5, FontWeight::MEDIUM, OK)),
+                );
+            }
+        }
+        Some(Err(err)) => {
+            update_section = update_section.child(
+                row()
+                    .gap_2()
+                    .px_3()
+                    .py(px(7.))
+                    .rounded_lg()
+                    .bg(rgb(BAD_BG))
+                    .border_1()
+                    .border_color(rgb(BAD_BORDER))
+                    .child(dot(6.0, BAD))
+                    .child(txt(format!("Could not check GitHub: {err}"), 12.5, FontWeight::NORMAL, TEXT).flex_1().min_w_0()),
+            );
+        }
+        None => {}
+    }
 
     let usb_mode_display = if mode == UsbMode::CustomLibhmk { "LeiifaMLv2 (373B:1123)" } else { mode.label() };
     panel_box()
@@ -2418,6 +2705,7 @@ fn firmware_switcher_card(app: &Leiifa, cx: &mut Cx) -> Div {
         .child(body_text("Switch safely over USB-C without touching the 32 KB factory recovery bootloader. Your default Stock settings are saved locally in the app before flashing.", true))
         .when_some(app.fw_progress_text(), |d, msg| d.child(info_box(&msg)))
         .child(div().flex().flex_wrap().gap_3().w_full().child(stock_card).child(custom_card))
+        .child(update_section)
 }
 
 fn libhmk_control_card(app: &Leiifa, cx: &mut Cx) -> Div {

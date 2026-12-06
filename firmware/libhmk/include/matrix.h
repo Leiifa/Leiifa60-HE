@@ -147,11 +147,34 @@ bool matrix_reset_keys_bottom_out(const uint8_t *keys, uint8_t count);
 void matrix_reset_bottom_out_ram(void);
 
 /**
+ * @brief Refresh RAM bottom-out baselines for all keys after calibration
+ * parameters change, raising each key's floor to at least rest + configured
+ * threshold without discarding deeper learned bottom-out values.
+ *
+ * @return None
+ */
+void matrix_refresh_bottom_out_ram(void);
+
+/**
  * @brief Update the key matrix to reflect the current state of the keys
  *
  * @return true if a fresh ADC frame was processed, false otherwise
  */
 bool matrix_scan(void);
+
+/**
+ * @brief Check whether any key currently has active travel (distance >= 10)
+ *
+ * @return true if any key has non-trivial travel
+ */
+bool matrix_has_active_travel(void);
+
+/**
+ * @brief Check whether a new completed ADC frame is ready for `matrix_scan()`
+ *
+ * @return true if `analog_frame_count()` has advanced since the last scan
+ */
+bool matrix_has_new_frame(void);
 
 /**
  * @brief Disable Rapid Trigger of a key

@@ -165,8 +165,8 @@ impl Topic {
                 "Calibrate just your swapped or flagged keys—or the full board—while normal typing is safely paused.",
             ]),
             Self::FirmwareUpdater => ("Firmware Updater", &[
-                "Update LeiifaMLv2 firmware or return to Factory Stock over USB-C with automatic verification and settings backup.",
-                "Built-in factory recovery stays untouched—keep the cable connected for the few seconds while flashing completes.",
+                "LeiifaMLv2 firmware is built right into this app—install or update over USB-C anytime without needing extra files, or load a standalone .bin with \"Load .bin…\".",
+                "Use \"Check for Updates\" to check GitHub Releases on demand and download verified updates in one click. Built-in factory recovery stays untouched while flashing completes.",
             ]),
         };
         Help { title, text, unverified: None }

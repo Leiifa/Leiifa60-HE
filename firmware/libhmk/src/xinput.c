@@ -161,6 +161,11 @@ void xinput_process(uint8_t key) {
 }
 
 void xinput_task(void) {
+  if (!eeconfig->options.xinput_enabled || endpoint_in == 0) {
+    pending_buttons = 0;
+    return;
+  }
+
   static xinput_report_t last_report = {.report_size = sizeof(xinput_report_t)};
 
   // Commit digital buttons accumulated during this scan
@@ -240,16 +245,19 @@ void xinput_task(void) {
   for (uint32_t i = 0; i < 4; i++) {
     const uint8_t neg_axis = joystick_axes[i][0];
     const uint8_t pos_axis = joystick_axes[i][1];
-    // Scale range from [0, 255] to [0, 32767]
-    const int16_t joystick_state = joystick_states[i] << 7;
 
-    // Assign signed joystick values to the report
-    if (ANALOG_STATE(pos_axis) > ANALOG_STATE(neg_axis))
+    // Assign signed joystick values to the report, reaching full [-32768, 32767]
+    if (ANALOG_STATE(pos_axis) > ANALOG_STATE(neg_axis)) {
       // Positive axis
-      report.joysticks[i] = joystick_state;
-    else
+      report.joysticks[i] = ((uint32_t)joystick_states[i] >= 255U)
+                                ? 32767
+                                : (int16_t)(joystick_states[i] << 7);
+    } else {
       // Negative axis
-      report.joysticks[i] = -joystick_state;
+      report.joysticks[i] = ((uint32_t)joystick_states[i] >= 255U)
+                                ? -32768
+                                : (int16_t)-(int32_t)(joystick_states[i] << 7);
+    }
   }
 
   if (tud_ready() && endpoint_in != 0 &&

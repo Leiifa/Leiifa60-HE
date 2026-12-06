@@ -4,7 +4,7 @@
 //! `features::firmware`; unknown firmware is read-only unless
 //! `--unverified-firmware` is given.
 
-use madctl::{device, features, proto, switches};
+use madctl::{device, features, iap, libhmk, proto, switches};
 
 use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand};
@@ -68,6 +68,12 @@ enum Cmd {
     Backup { file: String },
     /// Write every setting from a JSON backup back to the keyboard
     Restore { file: String },
+    /// Live board health: chip temperature, 3.3V rail, CPU clock, and scan speed (Custom v2.11+)
+    Health {
+        /// Continuously refresh every 1 second until Ctrl+C
+        #[arg(long)]
+        watch: bool,
+    },
     /// Send a raw 32-byte request (hex bytes). Read-only unless --write
     Raw { bytes: Vec<String>, #[arg(long)] write: bool },
 }
@@ -351,10 +357,23 @@ fn main() -> Result<()> {
     let cli = Cli::parse();
     // commands that need no keyboard
     match &cli.cmd {
-        Cmd::Switch { action: Some(SwitchCmd::List) } => return Ok(list_switches()),
-        Cmd::Keys => return Ok(list_keys()),
-        Cmd::Light { action: Some(LightCmd::Effects) } => return Ok(list_effects()),
-        Cmd::Keymap { action: Some(KeymapCmd::Codes { filter }) } => return Ok(list_codes(filter.as_deref())),
+        Cmd::Switch { action: Some(SwitchCmd::List) } => {
+            list_switches();
+            return Ok(());
+        }
+        Cmd::Keys => {
+            list_keys();
+            return Ok(());
+        }
+        Cmd::Light { action: Some(LightCmd::Effects) } => {
+            list_effects();
+            return Ok(());
+        }
+        Cmd::Keymap { action: Some(KeymapCmd::Codes { filter }) } => {
+            list_codes(filter.as_deref());
+            return Ok(());
+        }
+        Cmd::Health { watch } => return health(*watch),
         _ => {}
     }
     let mut kb = Keyboard::open()?;
@@ -384,7 +403,7 @@ fn run(c: &mut Ctx, cmd: Cmd) -> Result<()> {
             }
             Ok(())
         }
-        Cmd::Keys | Cmd::Switch { action: Some(SwitchCmd::List) } => unreachable!(),
+        Cmd::Keys | Cmd::Switch { action: Some(SwitchCmd::List) } | Cmd::Health { .. } => unreachable!(),
         Cmd::Actuation { action } => match action.unwrap_or(ActuationCmd::Show) {
             ActuationCmd::Show => {
                 print_grid("Actuation point (mm):", &proto::get_actuation_all(kb)?, |x| format!("{x:.2}"));
@@ -1121,4 +1140,135 @@ fn restore(c: &mut Ctx, file: &str) -> Result<()> {
         println!("{line}");
     }
     Ok(())
+}
+
+// ---------------------------------------------------------------- board health (Custom v2.11+)
+
+fn temp_status_label(temp_c: f32) -> &'static str {
+    if temp_c < 42.0 {
+        "Cool"
+    } else if temp_c < 55.0 {
+        "Normal"
+    } else if temp_c < 68.0 {
+        "Warm"
+    } else {
+        "Hot"
+    }
+}
+
+fn rail_status_label(brownout_active: bool) -> &'static str {
+    if brownout_active {
+        "LOW POWER — dimming RGB"
+    } else {
+        "Healthy"
+    }
+}
+
+fn format_commas(n: u64) -> String {
+    let s = n.to_string();
+    let bytes = s.as_bytes();
+    let mut out = String::with_capacity(s.len() + s.len() / 3);
+    for (i, &b) in bytes.iter().enumerate() {
+        if i > 0 && (bytes.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(b as char);
+    }
+    out
+}
+
+fn format_scan_hz(hz: Option<f64>) -> String {
+    match hz {
+        Some(v) if v.is_finite() && v > 0.0 => format!("~{} Hz", format_commas(v.round() as u64)),
+        _ => "unavailable".to_string(),
+    }
+}
+
+fn print_health_block(product: &str, h: &libhmk::BoardHealth, scan_hz: Option<f64>) {
+    let temp = h.temp_c();
+    println!("Device:               {product}");
+    println!("Chip Temperature:     {temp:.1} °C ({})", temp_status_label(temp));
+    println!(
+        "3.3V Power Rail:      {:.3} V ({} mV) — {}",
+        h.vdda_v(),
+        h.vdda_mv,
+        rail_status_label(h.brownout_active)
+    );
+    println!("CPU Clock:            {} MHz", h.sysclk_mhz);
+    println!(
+        "Live Board Scan Rate: {} (measured over 250 ms)",
+        format_scan_hz(scan_hz)
+    );
+    println!("Raw PCB Monitor Pins: PB0={}, PA4={}", h.pb0_adc, h.pa4_adc);
+}
+
+fn health(watch: bool) -> Result<()> {
+    let dev = match libhmk::LibhmkDevice::open() {
+        Ok(d) => d,
+        Err(err) => {
+            match iap::detect_usb_mode() {
+                iap::UsbMode::StockHe101 => bail!(
+                    "Keyboard is currently running Stock HE 1.01 firmware (373B:1122).\n\
+                     Live board health telemetry requires Custom libhmk firmware v2.11+ (373B:1123)."
+                ),
+                mode @ (iap::UsbMode::DuckBreadIap | iap::UsbMode::ArteryDfu) => bail!(
+                    "Keyboard is in bootloader mode ({}).\n\
+                     Reboot or flash Custom libhmk firmware v2.11+ to read board health.",
+                    mode.label()
+                ),
+                iap::UsbMode::Disconnected => bail!(
+                    "No MAD60 HE V2 keyboard detected. Check the USB cable and try again."
+                ),
+                iap::UsbMode::CustomLibhmk => {
+                    return Err(err).context("opening Custom libhmk keyboard (373B:1123)");
+                }
+            }
+        }
+    };
+
+    let Some((h, scan_hz)) = dev.measure_health(250)? else {
+        println!("Board health telemetry is not supported by this firmware (<= v2.10).");
+        println!("Update to Custom libhmk firmware v2.11+ for live chip temperature, 3.3V rail, and scan speed telemetry.");
+        return Ok(());
+    };
+
+    if !watch {
+        print_health_block(&dev.product, &h, scan_hz);
+        return Ok(());
+    }
+
+    println!("Live board health for {} — updating every 1 s (press Ctrl+C to stop)", dev.product);
+    let started = Instant::now();
+    let print_tick = |elapsed_s: u64, sample: &libhmk::BoardHealth, hz: Option<f64>| {
+        let temp = sample.temp_c();
+        println!(
+            "[{:02}:{:02}] Temp: {:4.1} °C ({:<6}) | 3.3V: {:.3} V ({} mV, {}) | CPU: {} MHz | Scan: {} | PCB: PB0={}, PA4={}",
+            elapsed_s / 60,
+            elapsed_s % 60,
+            temp,
+            temp_status_label(temp),
+            sample.vdda_v(),
+            sample.vdda_mv,
+            rail_status_label(sample.brownout_active),
+            sample.sysclk_mhz,
+            format_scan_hz(hz),
+            sample.pb0_adc,
+            sample.pa4_adc,
+        );
+    };
+    print_tick(0, &h, scan_hz);
+    let _ = std::io::stdout().flush();
+
+    loop {
+        let tick_start = Instant::now();
+        std::thread::sleep(Duration::from_millis(750));
+        let Some((sample, hz)) = dev.measure_health(250)? else {
+            bail!("firmware stopped reporting 0xEE board health telemetry");
+        };
+        print_tick(started.elapsed().as_secs(), &sample, hz);
+        let _ = std::io::stdout().flush();
+        if let Some(rem) = Duration::from_secs(1).checked_sub(tick_start.elapsed()) {
+            std::thread::sleep(rem);
+        }
+    }
 }

@@ -2,8 +2,8 @@
  * In-spec SPI3 + non-blocking DMA1_CHANNEL2 driver for the Awinic AW20216S
  * 18x12 RGB matrix controller on MADLIONS MAD60 HE V2 Ultra (AT32F405RCT7).
  *
- * Fixes stock HE 1.01 Bug #3: runs SPI3 at 6.75 MHz (APB1 108 MHz / 16,
- * cleanly below AW20216S's 10 MHz max) instead of stock's overclocked 12.25 MHz.
+ * Fixes stock HE 1.01 Bug #3: runs SPI3 @ 5.25 MHz (APB1 84 MHz / 16,
+ * cleanly below AW20216S 10 MHz max) instead of stock's overclocked 12.25 MHz.
  * Uses DMA1_CHANNEL2 at DMA_PRIORITY_LOW so RGB frames never add jitter to
  * DMA1_CHANNEL1 (8.2 kHz ADC1 Hall-effect scan).
  */
@@ -26,12 +26,13 @@
 #define AW20216S_VAL_RSTN     0xAEU
 #define AW20216S_VAL_GCCR     0xC8U /* 200/255 global current scale */
 #define AW20216S_VAL_SL       0xC8U /* 200/255 per-channel scaling */
-#define AW20216S_VAL_GCR      0xB1U /* 12 SW lines (SW1..SW12) | CHIPEN=1 */
+#define AW20216S_VAL_GCR_ON   0xB1U /* 12 SW lines (SW1..SW12) | CHIPEN=1 */
+#define AW20216S_VAL_GCR_OFF  0xB0U /* 12 SW lines (SW1..SW12) | CHIPEN=0 */
 #define AW20216S_VAL_MIXCR    0x02U /* LPEN=1 */
 
 #define AW20216S_PWM_COUNT      216U
 #define AW20216S_TX_FRAME_LEN   (2U + AW20216S_PWM_COUNT) /* 218 bytes */
-#define AW20216S_DMA_TIMEOUT_MS 10U /* 218 B @ 6.75 MHz takes ~0.26 ms */
+#define AW20216S_DMA_TIMEOUT_MS 10U /* 218 B @ 5.25 MHz takes ~0.33 ms */
 
 /* Complete 61-LED physical map verified from stock v1.01 (0x080221A1) + physical
  * hardware check (MAD60 HE V2 Ultra has 1 LED under Spacebar; sister-PCB wing
@@ -103,6 +104,9 @@ const rgb_led_hw_t rgb_led_hw_map[RGB_LED_COUNT] = {
 __attribute__((aligned(4))) static uint8_t tx_buf[AW20216S_TX_FRAME_LEN];
 static bool dma_busy = false;
 static bool hw_ready = false;
+static bool hw_powered = false;
+static bool chip_enabled = false;
+static uint8_t current_gccr = AW20216S_VAL_GCCR;
 static uint32_t dma_start_ms = 0U;
 
 static inline void aw_cs_low(void) {
@@ -145,6 +149,42 @@ static void aw_write_reg(uint8_t page_cmd, uint8_t reg, uint8_t val) {
   aw_spi_tx_blocking(pkt, sizeof(pkt));
 }
 
+/* Shared AW20216S chip register initialization (boot + hardware power-on) */
+static void aw_init_chip_regs(uint8_t gccr) {
+  aw_delay_ms(2U);
+
+  /* Verified AW20216S initialization sequence (0x0801B8E8) */
+  aw_write_reg(AW20216S_CMD_PAGE0_WR, AW20216S_REG_RSTN, AW20216S_VAL_RSTN);
+  aw_delay_ms(20U);
+
+  aw_write_reg(AW20216S_CMD_PAGE0_WR, AW20216S_REG_GCCR, gccr);
+
+  /* Page 2: zero all 216 SL channels, then enable ONLY the 61 x 3 = 183
+   * populated channels (eliminates sink bias on the 33 unpopulated channels) */
+  tx_buf[0] = AW20216S_CMD_PAGE2_WR;
+  tx_buf[1] = 0x00U;
+  memset(&tx_buf[2], 0x00U, AW20216S_PWM_COUNT);
+  for (uint32_t i = 0U; i < RGB_LED_COUNT; i++) {
+    const rgb_led_hw_t *m = &rgb_led_hw_map[i];
+    tx_buf[2U + m->r_reg] = AW20216S_VAL_SL;
+    tx_buf[2U + m->g_reg] = AW20216S_VAL_SL;
+    tx_buf[2U + m->b_reg] = AW20216S_VAL_SL;
+  }
+  aw_spi_tx_blocking(tx_buf, AW20216S_TX_FRAME_LEN);
+
+  /* Page 1: clear all 216 PWM registers to 0 before enabling output */
+  tx_buf[0] = AW20216S_CMD_PAGE1_WR;
+  tx_buf[1] = 0x00U;
+  memset(&tx_buf[2], 0x00U, AW20216S_PWM_COUNT);
+  aw_spi_tx_blocking(tx_buf, AW20216S_TX_FRAME_LEN);
+
+  /* Enable 12 SW scan lines + chip active + low-power idle */
+  aw_write_reg(AW20216S_CMD_PAGE0_WR, AW20216S_REG_GCR, AW20216S_VAL_GCR_ON);
+  aw_write_reg(AW20216S_CMD_PAGE0_WR, AW20216S_REG_MIXCR, AW20216S_VAL_MIXCR);
+
+  current_gccr = gccr;
+}
+
 void rgb_hw_init(void) {
   crm_periph_clock_enable(CRM_GPIOC_PERIPH_CLOCK, TRUE);
   crm_periph_clock_enable(CRM_SPI3_PERIPH_CLOCK, TRUE);
@@ -157,7 +197,7 @@ void rgb_hw_init(void) {
   gpio.gpio_mode = GPIO_MODE_OUTPUT;
   gpio.gpio_out_type = GPIO_OUTPUT_PUSH_PULL;
   gpio.gpio_pull = GPIO_PULL_NONE;
-  gpio.gpio_drive_strength = GPIO_DRIVE_STRENGTH_STRONGER;
+  gpio.gpio_drive_strength = GPIO_DRIVE_STRENGTH_MODERATE;
   gpio_init(GPIOC, &gpio);
   aw_cs_high();
   gpio_bits_set(GPIOC, GPIO_PINS_9); /* EN = HIGH */
@@ -171,10 +211,10 @@ void rgb_hw_init(void) {
   gpio.gpio_mode = GPIO_MODE_MUX;
   gpio.gpio_out_type = GPIO_OUTPUT_PUSH_PULL;
   gpio.gpio_pull = GPIO_PULL_NONE;
-  gpio.gpio_drive_strength = GPIO_DRIVE_STRENGTH_STRONGER;
+  gpio.gpio_drive_strength = GPIO_DRIVE_STRENGTH_MODERATE;
   gpio_init(GPIOC, &gpio);
 
-  /* SPI3 Master, Mode 0 (CPOL=0, CPHA=0), 8-bit MSB, SW CS, 108/16 = 6.75 MHz */
+  /* SPI3 Master, Mode 0 (CPOL=0, CPHA=0), 8-bit MSB, SW CS, 84/16 = 5.25 MHz */
   spi_i2s_reset(SPI3);
   spi_init_type spi;
   spi_default_para_init(&spi);
@@ -210,33 +250,13 @@ void rgb_hw_init(void) {
   dmamux_enable(DMA1, TRUE);
   dmamux_init(DMA1MUX_CHANNEL2, DMAMUX_DMAREQ_ID_SPI3_TX);
 
-  aw_delay_ms(2U);
-
-  /* Verified AW20216S initialization sequence (0x0801B8E8) */
-  aw_write_reg(AW20216S_CMD_PAGE0_WR, AW20216S_REG_RSTN, AW20216S_VAL_RSTN);
-  aw_delay_ms(20U);
-
-  aw_write_reg(AW20216S_CMD_PAGE0_WR, AW20216S_REG_GCCR, AW20216S_VAL_GCCR);
-
-  /* Page 2: set all 216 SL current-scaling registers to 0xC8 */
-  tx_buf[0] = AW20216S_CMD_PAGE2_WR;
-  tx_buf[1] = 0x00U;
-  memset(&tx_buf[2], AW20216S_VAL_SL, AW20216S_PWM_COUNT);
-  aw_spi_tx_blocking(tx_buf, AW20216S_TX_FRAME_LEN);
-
-  /* Page 1: clear all 216 PWM registers to 0 before enabling output */
-  tx_buf[0] = AW20216S_CMD_PAGE1_WR;
-  tx_buf[1] = 0x00U;
-  memset(&tx_buf[2], 0x00U, AW20216S_PWM_COUNT);
-  aw_spi_tx_blocking(tx_buf, AW20216S_TX_FRAME_LEN);
-
-  /* Enable 12 SW scan lines + chip active + low-power idle */
-  aw_write_reg(AW20216S_CMD_PAGE0_WR, AW20216S_REG_GCR, AW20216S_VAL_GCR);
-  aw_write_reg(AW20216S_CMD_PAGE0_WR, AW20216S_REG_MIXCR, AW20216S_VAL_MIXCR);
+  aw_init_chip_regs(AW20216S_VAL_GCCR);
 
   dma_start_ms = 0U;
   dma_busy = false;
   hw_ready = true;
+  hw_powered = true;
+  chip_enabled = true;
 }
 
 void rgb_hw_poll_dma(void) {
@@ -265,8 +285,77 @@ bool rgb_hw_is_busy(void) {
   return dma_busy;
 }
 
-bool rgb_hw_flush(const rgb_color_t frame[RGB_LED_COUNT]) {
+bool rgb_hw_dma_in_flight(void) {
+  rgb_hw_poll_dma();
+  return dma_busy;
+}
+
+bool rgb_hw_set_gccr(uint8_t gccr) {
   if (!hw_ready)
+    return false;
+  if (gccr == current_gccr)
+    return true;
+  if (!hw_powered) {
+    current_gccr = gccr;
+    return true;
+  }
+  rgb_hw_poll_dma();
+  if (dma_busy)
+    return false;
+  aw_write_reg(AW20216S_CMD_PAGE0_WR, AW20216S_REG_GCCR, gccr);
+  current_gccr = gccr;
+  return true;
+}
+
+bool rgb_hw_set_chip_enable(bool enable) {
+  if (!hw_ready)
+    return false;
+  if (!hw_powered)
+    return !enable;
+  if (enable == chip_enabled)
+    return true;
+  rgb_hw_poll_dma();
+  if (dma_busy)
+    return false;
+  aw_write_reg(AW20216S_CMD_PAGE0_WR, AW20216S_REG_GCR,
+               enable ? AW20216S_VAL_GCR_ON : AW20216S_VAL_GCR_OFF);
+  chip_enabled = enable;
+  return true;
+}
+
+bool rgb_hw_set_hw_power(bool enable) {
+  if (!hw_ready)
+    return false;
+  if (enable == hw_powered)
+    return true;
+  rgb_hw_poll_dma();
+  if (dma_busy)
+    return false;
+
+  if (!enable) {
+    if (chip_enabled) {
+      aw_write_reg(AW20216S_CMD_PAGE0_WR, AW20216S_REG_GCR,
+                   AW20216S_VAL_GCR_OFF);
+    }
+    aw_cs_high();
+    spi_enable(SPI3, FALSE);
+    gpio_bits_reset(GPIOC, GPIO_PINS_9); /* EN = LOW (< 1 uA shutdown) */
+    hw_powered = false;
+    chip_enabled = false;
+    return true;
+  }
+
+  aw_cs_high();
+  gpio_bits_set(GPIOC, GPIO_PINS_9); /* EN = HIGH */
+  spi_enable(SPI3, TRUE);
+  aw_init_chip_regs(current_gccr);
+  hw_powered = true;
+  chip_enabled = true;
+  return true;
+}
+
+bool rgb_hw_flush(const rgb_color_t frame[RGB_LED_COUNT]) {
+  if (!hw_ready || !hw_powered)
     return false;
   rgb_hw_poll_dma();
   if (dma_busy)

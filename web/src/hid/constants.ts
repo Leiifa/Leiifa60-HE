@@ -186,7 +186,11 @@ export const LIBHMK_CMD = {
   RGB_SET_INDICATORS: 0xeb,
   GET_SWITCH_TYPES: 0xec,
   SET_SWITCH_TYPES: 0xed,
+  GET_HEALTH: 0xee,
 } as const;
+
+/** Alias for `LIBHMK_CMD.GET_HEALTH` (`0xEE`, LeiifaMLv2 v2.11+ live board health telemetry). */
+export const CMD_GET_HEALTH = LIBHMK_CMD.GET_HEALTH;
 
 /** RGB indicator flag bits (`src/libhmk.rs` v2.09+). */
 export const RGB_IND_FLAGS = {

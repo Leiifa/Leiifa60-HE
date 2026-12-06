@@ -64,6 +64,13 @@ void hid_send_reports(void);
 void hid_task(void);
 
 /**
+ * @brief Check whether any HID report is queued waiting to be transmitted
+ *
+ * @return true if a report is pending transmission
+ */
+bool hid_has_pending_reports(void);
+
+/**
  * @brief Get the last HID keyboard LED bitmask reported by the host
  *
  * Bit 0: Num Lock, Bit 1: Caps Lock (0x02), Bit 2: Scroll Lock.

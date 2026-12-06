@@ -106,12 +106,18 @@ extern const rgb_led_hw_t rgb_led_hw_map[RGB_LED_COUNT];
 
 void rgb_hw_init(void);
 bool rgb_hw_is_busy(void);
+bool rgb_hw_dma_in_flight(void);
 void rgb_hw_poll_dma(void);
 bool rgb_hw_flush(const rgb_color_t frame[RGB_LED_COUNT]);
+bool rgb_hw_set_gccr(uint8_t gccr);
+bool rgb_hw_set_chip_enable(bool enable);
+bool rgb_hw_set_hw_power(bool enable);
 
 /* High-level Layered RGB Engine API */
 void rgb_init(void);
 void rgb_task(void);
+void rgb_flush_pending_saves(void);
+bool rgb_needs_immediate_poll(void);
 void rgb_notify_key_press(uint8_t key);
 bool rgb_reset_to_default(void);
 

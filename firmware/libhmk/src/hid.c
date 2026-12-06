@@ -28,6 +28,8 @@
 // Track how many keys are currently in the 6KRO part of the report
 static uint8_t num_6kro_keys;
 static hid_nkro_kb_report_t kb_report;
+static uint8_t nkro_refcnt[NUM_NKRO_BYTES * 8];
+static uint8_t mod_refcnt[8];
 static uint8_t host_kb_leds;
 
 static uint16_t system_report;
@@ -165,6 +167,10 @@ static void hid_flush_reports(bool allow_wakeup) {
 #endif
 
 void hid_init(void) {
+  num_6kro_keys = 0U;
+  memset(&kb_report, 0, sizeof(kb_report));
+  memset(nkro_refcnt, 0, sizeof(nkro_refcnt));
+  memset(mod_refcnt, 0, sizeof(mod_refcnt));
   host_kb_leds = 0U;
 #if defined(MAD60HE_V2_RGB_ENABLED) && MAD60HE_V2_RGB_ENABLED
   rgb_notify_host_leds(host_kb_leds);
@@ -183,6 +189,11 @@ void hid_keycode_add(uint8_t keycode) {
   bool found = false;
   switch (keycode) {
   case KEYBOARD_KEYCODE_RANGE:
+    if ((uint32_t)hid_code >= M_ARRAY_SIZE(nkro_refcnt))
+      break;
+    if (nkro_refcnt[hid_code] < UINT8_MAX)
+      nkro_refcnt[hid_code]++;
+
     for (uint32_t i = 0; i < num_6kro_keys; i++) {
       if (kb_report.keycodes[i] == hid_code) {
         found = true;
@@ -197,14 +208,18 @@ void hid_keycode_add(uint8_t keycode) {
           kb_report.keycodes[i] = kb_report.keycodes[i + 1];
         num_6kro_keys--;
       }
-      kb_report.keycodes[num_6kro_keys++] = hid_code;
+      kb_report.keycodes[num_6kro_keys++] = (uint8_t)hid_code;
     }
-    kb_report.bitmap[hid_code / 8] |= 1 << (hid_code & 7);
+    kb_report.bitmap[hid_code / 8U] |= (uint8_t)(1U << (hid_code & 7U));
     break;
 
-  case MODIFIER_KEYCODE_RANGE:
-    kb_report.modifiers |= hid_code;
+  case MODIFIER_KEYCODE_RANGE: {
+    const uint32_t bit = (uint32_t)__builtin_ctz((unsigned int)hid_code);
+    if (bit < M_ARRAY_SIZE(mod_refcnt) && mod_refcnt[bit] < UINT8_MAX)
+      mod_refcnt[bit]++;
+    kb_report.modifiers |= (uint8_t)hid_code;
     break;
+  }
 
   case SYSTEM_KEYCODE_RANGE:
     system_report = hid_code;
@@ -215,7 +230,7 @@ void hid_keycode_add(uint8_t keycode) {
     break;
 
   case MOUSE_KEYCODE_RANGE:
-    mouse_report.buttons |= hid_code;
+    mouse_report.buttons |= (uint8_t)hid_code;
     break;
 
   default:
@@ -232,6 +247,13 @@ void hid_keycode_remove(uint8_t keycode) {
 
   switch (keycode) {
   case KEYBOARD_KEYCODE_RANGE:
+    if ((uint32_t)hid_code >= M_ARRAY_SIZE(nkro_refcnt))
+      break;
+    if (nkro_refcnt[hid_code] > 0U)
+      nkro_refcnt[hid_code]--;
+    if (nkro_refcnt[hid_code] > 0U)
+      break;
+
     for (uint32_t i = 0; i < num_6kro_keys; i++) {
       if (kb_report.keycodes[i] == hid_code) {
         memmove(kb_report.keycodes + i, kb_report.keycodes + i + 1,
@@ -241,12 +263,20 @@ void hid_keycode_remove(uint8_t keycode) {
         break;
       }
     }
-    kb_report.bitmap[hid_code / 8] &= (uint8_t)~(1U << (hid_code & 7U));
+    kb_report.bitmap[hid_code / 8U] &= (uint8_t)~(1U << (hid_code & 7U));
     break;
 
-  case MODIFIER_KEYCODE_RANGE:
-    kb_report.modifiers &= ~hid_code;
+  case MODIFIER_KEYCODE_RANGE: {
+    const uint32_t bit = (uint32_t)__builtin_ctz((unsigned int)hid_code);
+    if (bit < M_ARRAY_SIZE(mod_refcnt)) {
+      if (mod_refcnt[bit] > 0U)
+        mod_refcnt[bit]--;
+      if (mod_refcnt[bit] > 0U)
+        break;
+    }
+    kb_report.modifiers &= (uint8_t)~hid_code;
     break;
+  }
 
   case SYSTEM_KEYCODE_RANGE:
     if (system_report == hid_code)
@@ -261,7 +291,7 @@ void hid_keycode_remove(uint8_t keycode) {
     break;
 
   case MOUSE_KEYCODE_RANGE:
-    mouse_report.buttons &= ~hid_code;
+    mouse_report.buttons &= (uint8_t)~hid_code;
     break;
 
   default:
@@ -279,6 +309,22 @@ void hid_task(void) {
 #if !defined(HID_DISABLED)
   if (should_send_reports)
     hid_flush_reports(false);
+#endif
+}
+
+bool hid_has_pending_reports(void) {
+#if !defined(HID_DISABLED)
+  if (!should_send_reports || !tud_mounted() || tud_suspended())
+    return false;
+  const bool kb_dirty =
+      memcmp(&prev_kb_report, &kb_report, sizeof(prev_kb_report)) != 0;
+  if (kb_dirty && tud_hid_n_ready(USB_ITF_KEYBOARD))
+    return true;
+  if (hid_aux_is_dirty() && tud_hid_n_ready(USB_ITF_HID))
+    return true;
+  return false;
+#else
+  return false;
 #endif
 }
 

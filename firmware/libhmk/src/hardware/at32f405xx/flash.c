@@ -48,10 +48,11 @@ bool flash_erase(uint32_t sector) {
 }
 
 bool flash_read(uint32_t addr, void *buf, uint32_t len) {
-  if (addr + len * 4 > FLASH_SIZE)
+  if ((addr & 3U) != 0U || len > ((uint32_t)FLASH_SIZE / 4U) ||
+      addr > ((uint32_t)FLASH_SIZE - len * 4U))
     return false;
 
-  memcpy(buf, (void *)(FLASH_BASE + addr), len * 4);
+  memcpy(buf, (void *)(FLASH_BASE + addr), len * 4U);
 
   return true;
 }
@@ -67,7 +68,8 @@ bool flash_write(uint32_t addr, const void *buf, uint32_t len) {
   if (addr < WL_BASE_ADDRESS)
     return false;
 #endif
-  if (addr + len * 4 > FLASH_SIZE)
+  if ((addr & 3U) != 0U || len > ((uint32_t)FLASH_SIZE / 4U) ||
+      addr > ((uint32_t)FLASH_SIZE - len * 4U))
     return false;
 
   const uint32_t *buf32 = buf;

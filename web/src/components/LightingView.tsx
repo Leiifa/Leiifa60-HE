@@ -166,7 +166,7 @@ function PercentSliderRow({
   const pct = Math.round((valueByte / 255) * 100);
   const maxPct = Math.round((maxByte / 255) * 100);
   return (
-    <div className="flex items-center gap-2.5 w-full">
+    <div className="flex items-center gap-2.5 w-full min-w-0">
       {label && <span className="w-12 shrink-0 text-[11.5px] text-body">{label}</span>}
       <input
         type="range"
@@ -176,7 +176,7 @@ function PercentSliderRow({
         disabled={disabled}
         aria-label={ariaLabel}
         onChange={(e) => onChangeByte(Number(e.target.value))}
-        className="flex-1 accent-[var(--accent)] cursor-pointer disabled:opacity-40"
+        className="flex-1 min-w-0 w-0 accent-[var(--accent)] cursor-pointer disabled:opacity-40"
       />
       <div
         className={`flex items-center justify-between w-[62px] ${
@@ -1512,10 +1512,10 @@ export function LightingView() {
                 <div className="md:col-span-2 lg:col-span-2 flex flex-col items-center justify-center gap-2 rounded-xl border border-[#1E2430] bg-[#0E1118] p-6 text-center">
                   <StatusPill tone="warn">LeiifaMLv2 v2.09+ Required</StatusPill>
                   <p className="text-[13.5px] font-semibold text-ink">
-                    Upgrade to LeiifaMLv2 v2.10 to enable Caps Lock & Fn Indicators
+                    Upgrade to LeiifaMLv2 v2.11 to enable Caps Lock & Fn Indicators
                   </p>
                   <p className="text-[12px] text-muted max-w-md">
-                    Open the top-level Firmware tab to update to LeiifaMLv2 v2.10. Your existing lighting layers and profiles stay intact.
+                    Open the top-level Firmware tab to update to LeiifaMLv2 v2.11. Your existing lighting layers and profiles stay intact.
                   </p>
                 </div>
               )
@@ -1523,7 +1523,7 @@ export function LightingView() {
               /* Effect Selection + Effect Parameters */
               <div className="md:col-span-2 lg:col-span-2 min-w-0 grid grid-cols-1 md:grid-cols-2 gap-3.5">
                 {/* Effect Selection */}
-                <div className="flex flex-col gap-2">
+                <div className="flex flex-col gap-2 min-w-0">
                   <CapsLabel>Effect Selection</CapsLabel>
                   <div className="flex-1 rounded-xl border border-[#1E2430] bg-[#0E1118] p-3">
                     {studioSel.kind === 'base' ? (
@@ -1622,7 +1622,7 @@ export function LightingView() {
                 </div>
 
                 {/* Effect Parameters */}
-                <div className="flex flex-col gap-2">
+                <div className="flex flex-col gap-2 min-w-0">
                   <CapsLabel>Effect Parameters</CapsLabel>
                   <div className="flex flex-col gap-3 flex-1 rounded-xl border border-[#1E2430] bg-[#0E1118] p-3">
                     {studioSel.kind === 'base' ? (

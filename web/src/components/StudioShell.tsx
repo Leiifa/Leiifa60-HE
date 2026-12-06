@@ -120,7 +120,7 @@ export function StudioShell() {
 
   const isDemo = source === 'demo';
   const isCustomLatest = Boolean(
-    (draft && detectCustomReleaseVersion(draft).isLatestV209) ||
+    (draft && detectCustomReleaseVersion(draft).isLatest) ||
       draft?.versionString.toLowerCase() === manifest.custom.version.toLowerCase(),
   );
 

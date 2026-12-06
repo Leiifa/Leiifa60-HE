@@ -373,7 +373,7 @@ export function HelpView() {
                 >
                   Firmware Hub
                 </button>{' '}
-                to reflash LeiifaMLv2 v2.10 or your verified Stock HE 1.01 image.
+                to reflash LeiifaMLv2 v2.11 or your verified Stock HE 1.01 image.
               </p>
               <p>
                 <strong className="text-ink">Tier 2: Hardware BOOT0 DFU (2E3C:DF11)</strong> ·{' '}

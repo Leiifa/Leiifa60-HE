@@ -201,6 +201,9 @@ static bool command_process(void) {
   // Also accept stock DuckBread IAP reboot command (96 96 96 98) on Raw HID
   if (in_buf[0] == 0x96 && in_buf[1] == 0x96 && in_buf[2] == 0x96 &&
       in_buf[3] == 0x98) {
+#if defined(MAD60HE_V2_RGB_ENABLED) && MAD60HE_V2_RGB_ENABLED
+    rgb_flush_pending_saves();
+#endif
     board_enter_bootloader();
     return true;
   }
@@ -213,10 +216,16 @@ static bool command_process(void) {
     break;
   }
   case COMMAND_REBOOT: {
+#if defined(MAD60HE_V2_RGB_ENABLED) && MAD60HE_V2_RGB_ENABLED
+    rgb_flush_pending_saves();
+#endif
     board_reset();
     break;
   }
   case COMMAND_BOOTLOADER: {
+#if defined(MAD60HE_V2_RGB_ENABLED) && MAD60HE_V2_RGB_ENABLED
+    rgb_flush_pending_saves();
+#endif
     board_enter_bootloader();
     break;
   }
@@ -260,6 +269,9 @@ static bool command_process(void) {
                    in->calibration.initial_bottom_out_threshold >= 300U &&
                    in->calibration.initial_bottom_out_threshold <= 3000U);
     success = EECONFIG_WRITE(calibration, &in->calibration);
+    if (success) {
+      matrix_refresh_bottom_out_ram();
+    }
     break;
   }
   case COMMAND_GET_PROFILE: {
@@ -594,6 +606,12 @@ static bool command_process(void) {
     success = switch_types_set(in->switch_types);
     break;
   }
+  case COMMAND_GET_HEALTH: {
+    analog_health_t health;
+    analog_get_health(&health);
+    memcpy(&out->health, &health, sizeof(health));
+    break;
+  }
   default: {
     // Unknown command
     success = false;
@@ -633,4 +651,11 @@ void command_task(void) {
     }
 #endif
   }
+}
+
+bool command_has_pending(void) {
+  if (command_request_pending)
+    return true;
+  return command_response_pending && tud_mounted() && !tud_suspended() &&
+         tud_hid_n_ready(USB_ITF_RAW_HID);
 }

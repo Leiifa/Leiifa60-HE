@@ -123,3 +123,44 @@ uint16_t analog_read(uint8_t key);
  * @return Completed full-board ADC frame count
  */
 uint32_t analog_frame_count(void);
+
+/**
+ * @brief Board analog health and die-temperature telemetry snapshot
+ */
+typedef struct __attribute__((packed)) {
+  uint16_t vdda_mv;
+  uint16_t pb0_adc;
+  uint16_t pa4_adc;
+  int16_t temp_deci_c;
+  uint16_t sysclk_mhz;
+  uint8_t brownout_active;
+  uint8_t reserved;
+  uint32_t frame_seq;
+} analog_health_t;
+
+/**
+ * @brief Populate the latest analog health & die-temperature snapshot
+ *
+ * @param out Destination health struct
+ *
+ * @return None
+ */
+void analog_get_health(analog_health_t *out);
+
+/**
+ * @brief Return whether hysteresis-debounced rail brownout is currently active
+ *
+ * @return true if brownout condition is latched active
+ */
+bool analog_is_brownout(void);
+
+/**
+ * @brief Transition ADC/TMR3 scanning between active, low-rate wake, and off
+ *
+ * @param suspended True when USB is suspended, false when active
+ * @param low_rate_wake When suspended, true to run ~25 Hz wake scan, false to
+ *                      fully stop ADC1/TMR3/DMA
+ *
+ * @return None
+ */
+void analog_set_suspended(bool suspended, bool low_rate_wake);

@@ -23,6 +23,7 @@
 #include "matrix.h"
 
 static advanced_key_state_t ak_states[NUM_ADVANCED_KEYS];
+static bool has_tickable_ak = false;
 
 static void advanced_key_null_bind_reset_state(ak_state_null_bind_t *state) {
   state->is_pressed[0] = state->is_pressed[1] = false;
@@ -250,14 +251,17 @@ static void advanced_key_toggle(const advanced_key_event_t *event) {
 
   switch (event->type) {
   case AK_EVENT_TYPE_PRESS:
-    layout_register(event->key, toggle->keycode);
-    state->is_toggled = !state->is_toggled;
-    if (state->is_toggled) {
+    if (!state->is_toggled) {
+      layout_register(event->key, toggle->keycode);
+      state->is_toggled = true;
       state->since = timer_read();
       state->stage = TOGGLE_STAGE_TOGGLE;
-    } else
-      // If the key is toggled off, we use the normal key behavior.
+    } else {
+      // Already toggled ON (key already registered): switch to normal behavior
+      // so the upcoming release unregisters it cleanly once.
+      state->is_toggled = false;
       state->stage = TOGGLE_STAGE_NORMAL;
+    }
     break;
 
   case AK_EVENT_TYPE_RELEASE:
@@ -278,17 +282,23 @@ static void advanced_key_macro_reset_state(ak_state_macro_t *state) {
   state->num_active_keycodes = 0;
 }
 
+static bool advanced_key_macro_has_active_keycode(const ak_state_macro_t *state,
+                                                  uint8_t keycode) {
+  for (uint32_t i = 0; i < state->num_active_keycodes; i++) {
+    if (state->active_keycodes[i] == keycode)
+      return true;
+  }
+  return false;
+}
+
 static void advanced_key_macro_add_active_keycode(ak_state_macro_t *state,
                                                   uint8_t keycode) {
   if (keycode == KC_NO ||
       state->num_active_keycodes >= MAX_MACRO_ACTIVE_KEYCODES)
     return;
 
-  for (uint32_t i = 0; i < state->num_active_keycodes; i++) {
-    if (state->active_keycodes[i] == keycode)
-      // Keycode is already active
-      return;
-  }
+  if (advanced_key_macro_has_active_keycode(state, keycode))
+    return;
 
   state->active_keycodes[state->num_active_keycodes] = keycode;
   state->num_active_keycodes++;
@@ -326,19 +336,25 @@ static void advanced_key_macro_run_step(ak_state_macro_t *state, uint8_t key,
 
   switch (node->action) {
   case MACRO_ACTION_PRESS:
-    layout_register(key, node->keycode);
-    advanced_key_macro_add_active_keycode(state, node->keycode);
+    if (!advanced_key_macro_has_active_keycode(state, node->keycode)) {
+      layout_register(key, node->keycode);
+      advanced_key_macro_add_active_keycode(state, node->keycode);
+    }
     break;
 
   case MACRO_ACTION_TAP:
-    layout_register(key, node->keycode);
-    advanced_key_macro_add_active_keycode(state, node->keycode);
+    if (!advanced_key_macro_has_active_keycode(state, node->keycode)) {
+      layout_register(key, node->keycode);
+      advanced_key_macro_add_active_keycode(state, node->keycode);
+    }
     state->deferred_tap_ticks = CURRENT_PROFILE.tick_rate;
     break;
 
   case MACRO_ACTION_RELEASE:
-    layout_unregister(key, node->keycode);
-    advanced_key_macro_remove_active_keycode(state, node->keycode);
+    if (advanced_key_macro_has_active_keycode(state, node->keycode)) {
+      layout_unregister(key, node->keycode);
+      advanced_key_macro_remove_active_keycode(state, node->keycode);
+    }
     break;
 
   default:
@@ -367,6 +383,7 @@ static void advanced_key_macro(const advanced_key_event_t *event) {
 
 static void advanced_key_reset_states(void) {
   memset(ak_states, 0, sizeof(ak_states));
+  has_tickable_ak = false;
 
   for (uint32_t i = 0; i < NUM_ADVANCED_KEYS; i++) {
     const advanced_key_t *ak = &CURRENT_PROFILE.advanced_keys[i];
@@ -383,14 +400,17 @@ static void advanced_key_reset_states(void) {
 
     case AK_TYPE_TAP_HOLD:
       advanced_key_tap_hold_reset_state(&state->tap_hold);
+      has_tickable_ak = true;
       break;
 
     case AK_TYPE_TOGGLE:
       advanced_key_toggle_reset_state(&state->toggle);
+      has_tickable_ak = true;
       break;
 
     case AK_TYPE_MACRO:
       advanced_key_macro_reset_state(&state->macro);
+      has_tickable_ak = true;
       break;
 
     default:
@@ -485,6 +505,9 @@ void advanced_key_process(const advanced_key_event_t *event) {
 }
 
 void advanced_key_tick(bool has_non_tap_hold_press) {
+  if (!has_tickable_ak)
+    return;
+
   for (uint32_t i = 0; i < NUM_ADVANCED_KEYS; i++) {
     const advanced_key_t *ak = &CURRENT_PROFILE.advanced_keys[i];
     advanced_key_state_t *state = &ak_states[i];

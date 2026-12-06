@@ -35,12 +35,11 @@
  * Real Tachyon Mode (SPI3 @ 6.75 MHz in-spec + low-priority DMA1_CHANNEL2) */
 #define MAD60HE_V2_RGB_ENABLED 1
 
-/* In-spec 71.5-cycle ADC sample time (2.65 us @ 27 MHz) + active-only 61-key
- * per-mux ADC sequences + 19 us deterministic RC settling: eliminates ADC1
- * internal S/H capacitor charge carryover between consecutive channels in
- * ADC1->osq (which caused +7..+11 cnt ghosting on Esc->Q, 1->3, 2->4, F->H,
- * 5->U, 6->9, 7->I, P->Fn at 28.5 cycles) by >1000x while running ~2.93 kHz
- * full-board scan + true 8 kHz USB HS. */
+/* 168 MHz @ 1.2V, 28.0 MHz exact ADC (ADC_DIV_6): in-spec 71.5-cycle sample
+ * time (2.55 us) + active-only 61-key per-mux ADC sequences + 19 us hardware
+ * TMR3_TRGOUT RC settling eliminates ADC1 internal S/H capacitor charge
+ * carryover between consecutive channels in ADC1->osq by >1000x while running
+ * ~3.0 kHz tear-free double-buffered scan + true 8 kHz USB HS. */
 #define ADC_NUM_SAMPLE_CYCLES ADC_SAMPLETIME_71_5
 
 /* Adaptive Q4 EMA thresholds (ADC counts) & rest/bottom-out stability tuning:
@@ -61,8 +60,10 @@
 #define MATRIX_DRIFT_UP_LIMIT 14U
 #define MATRIX_DRIFT_DOWN_LIMIT 14U
 
-/* Per-key Type 3 Hall curve bitmask (Geonworks Raptor HE V2, 3.4 mm):
+/* Default per-key Type 3 Hall curve bitmask (Geonworks Raptor HE V2, 3.4 mm)
+ * used as fallback; runtime per-key switch types come from
+ * `switch_types_raptor_mask()`:
  * - Key 37: L (Row 2, Col 9, KC_L)
  * - Key 39: ' (Row 2, Col 11, KC_QUOT)
- * All other 59 keys use the default MAD60 512 Type 4 Wanci curve. */
+ * All other 59 keys default to the MAD60 512 Type 4 Wanci curve. */
 #define MATRIX_RAPTOR_KEY_MASK ((1ULL << 37) | (1ULL << 39))

@@ -18,11 +18,16 @@
 #include "at32f402_405.h"
 #include "hardware/hardware.h"
 
-void crc32_init(void) { crm_periph_clock_enable(CRM_CRC_PERIPH_CLOCK, TRUE); }
+void crc32_init(void) {
+  // Keep CRM_CRC_PERIPH_CLOCK gated until crc32_compute() needs it
+}
 
 uint32_t crc32_compute(const void *buf, uint32_t len, uint32_t crc) {
   const uint8_t *buf8 = buf;
   uint32_t k = 0;
+
+  crm_periph_clock_enable(CRM_CRC_PERIPH_CLOCK, TRUE);
+  __DSB();
 
   crc_data_reset();
   crc_one_word_calculate(crc);
@@ -32,5 +37,6 @@ uint32_t crc32_compute(const void *buf, uint32_t len, uint32_t crc) {
     crc = crc_one_word_calculate(k);
   }
 
+  crm_periph_clock_enable(CRM_CRC_PERIPH_CLOCK, FALSE);
   return crc;
 }

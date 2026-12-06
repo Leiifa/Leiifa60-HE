@@ -217,6 +217,8 @@ export function cloneLibhmkStatus(st: LibhmkStatus): LibhmkStatus {
       : null,
     keyCal: st.keyCal ? st.keyCal.map((c) => ({ ...c })) : null,
     switchTypes: st.switchTypes ? [...st.switchTypes] : null,
+    health: st.health ? { ...st.health } : null,
+    measuredScanHz: st.measuredScanHz ?? null,
   };
 }
 

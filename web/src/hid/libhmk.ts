@@ -151,21 +151,36 @@ export interface AnalogKeySample {
   mm: number;
 }
 
+export interface BoardHealth {
+  vddaMv: number;
+  pb0Adc: number;
+  pa4Adc: number;
+  tempDeciC: number;
+  sysclkMhz: number;
+  brownoutActive: boolean;
+  frameSeq: number;
+}
+
+export interface BoardHealthMeasurement {
+  health: BoardHealth;
+  scanHz: number | null;
+}
+
 export interface CustomReleaseInfo {
-  /** Detected MAD60 HE V2 Custom firmware release string (e.g. `'v2.10'`, `'v2.09'`, `'v2.04–v2.08'`, `'v2.00–v2.03'`). */
+  /** Detected MAD60 HE V2 Custom firmware release string (e.g. `'v2.11'`, `'v2.10'`, `'v2.09'`, `'v2.04–v2.08'`, `'v2.00–v2.03'`). */
   readonly releaseVersion: string;
   /** Raw upstream `libhmk` HID protocol version from `CMD_FIRMWARE_VERSION (0x00)` (e.g. `'v1.08'`). */
   readonly protocolVersion: string;
   /** True when the board supports v2.09+ `0xEA` Caps/Fn RGB Indicators (backward-compatible flag). */
   readonly isLatestV209: boolean;
-  /** True when the board supports the latest v2.10+ `0xEC` onboard switch types. */
+  /** True when the board supports the latest v2.11+ `0xEE` live Board Health telemetry. */
   readonly isLatest: boolean;
 }
 
 export interface LibhmkStatus {
   /** Raw `u16` `libhmk` HID protocol version returned by `CMD_FIRMWARE_VERSION (0x00)` (e.g. `0x0108`). */
   version: number;
-  /** Detected MAD60 HE V2 Custom release string (e.g. `'v2.10'`). */
+  /** Detected MAD60 HE V2 Custom release string (e.g. `'v2.11'`). */
   versionString: string;
   /** Formatted upstream `libhmk` HID protocol version (e.g. `'v1.08'`). */
   protocolVersion: string;
@@ -191,6 +206,10 @@ export interface LibhmkStatus {
   keyCal: LibhmkKeyCalInfo[] | null;
   /** Onboard 61-key physical switch type IDs (`3..9`) on Custom Firmware v2.10+ (`0xEC`), or `null` on `< v2.10`. */
   switchTypes: number[] | null;
+  /** Live MCU & PCB analog health snapshot on Custom Firmware v2.11+ (`0xEE`), or `null` on `<= v2.10`. Read-only telemetry. */
+  health?: BoardHealth | null;
+  /** Live measured Hall-effect scan rate in Hz computed from `0xEE` `frameSeq` delta. Read-only telemetry. */
+  measuredScanHz?: number | null;
 }
 
 export const RGB_BASE_MODES: readonly { id: number; name: string }[] = [
@@ -238,7 +257,8 @@ export function formatLibhmkVersion(version: number): string {
  * On real hardware, `CMD_FIRMWARE_VERSION (0x00)` returns the upstream `libhmk`
  * HID protocol version (`0x0108` -> `'v1.08'`), NOT the MAD60 HE V2 release tag.
  * Feature probing distinguishes releases cleanly:
- * - `0xEC` (`switchTypes !== null`): `v2.10+` (Latest)
+ * - `0xEE` (`health !== null`): `v2.11+` (Latest)
+ * - `0xEC` (`switchTypes !== null`): `v2.10`
  * - `0xEA` (`indicators !== null`): `v2.09`
  * - `0xE9` (`keyCal !== null`): `v2.04–v2.08`
  * - `0xE0` (`rgb !== null`): `v2.00–v2.03`
@@ -251,23 +271,32 @@ export function detectCustomReleaseVersion(
     keyCal: unknown;
     indicators: unknown;
     switchTypes?: unknown;
+    health?: unknown;
   },
   flashedReleaseHint?: string | null,
 ): CustomReleaseInfo {
   const protocolVersion = formatLibhmkVersion(status.version);
   const hint = typeof flashedReleaseHint === 'string' && flashedReleaseHint.trim() ? flashedReleaseHint.trim() : null;
 
-  if (status.switchTypes !== null && status.switchTypes !== undefined) {
+  if (status.health !== null && status.health !== undefined) {
     return {
-      releaseVersion: hint ?? 'v2.10',
+      releaseVersion: hint ?? 'v2.11',
       protocolVersion,
       isLatestV209: true,
       isLatest: true,
     };
   }
+  if (status.switchTypes !== null && status.switchTypes !== undefined) {
+    return {
+      releaseVersion: 'v2.10',
+      protocolVersion,
+      isLatestV209: true,
+      isLatest: false,
+    };
+  }
   if (status.indicators !== null && status.indicators !== undefined) {
     return {
-      releaseVersion: hint ?? 'v2.09',
+      releaseVersion: 'v2.09',
       protocolVersion,
       isLatestV209: true,
       isLatest: false,
@@ -588,6 +617,34 @@ export function decodeSwitchTypesReply(reply: Uint8Array): number[] {
   return out;
 }
 
+/**
+ * Decodes a `0xEE` (`CMD_GET_HEALTH`) Raw HID reply (`[0xEE, analog_health_t (16 B LE)]`)
+ * matching `decode_health_reply()` in `src/libhmk.rs` 100%.
+ */
+export function decodeHealthReply(rep: Uint8Array): BoardHealth {
+  if (rep.length < 17) {
+    throw new Error(`Short CMD_GET_HEALTH reply (${rep.length} < 17)`);
+  }
+  if (rep[0] !== LIBHMK_CMD.GET_HEALTH) {
+    throw new Error(
+      `Unexpected CMD_GET_HEALTH opcode 0x${rep[0].toString(16).padStart(2, '0').toUpperCase()}`,
+    );
+  }
+  const rawTemp = readU16Le(rep, 7);
+  const tempDeciC = rawTemp >= 0x8000 ? rawTemp - 0x10000 : rawTemp;
+  const frameSeq =
+    ((rep[13] | (rep[14] << 8) | (rep[15] << 16) | (rep[16] << 24)) >>> 0);
+  return {
+    vddaMv: readU16Le(rep, 1),
+    pb0Adc: readU16Le(rep, 3),
+    pa4Adc: readU16Le(rep, 5),
+    tempDeciC,
+    sysclkMhz: readU16Le(rep, 9),
+    brownoutActive: rep[11] !== 0,
+    frameSeq,
+  };
+}
+
 export function getLibhmkMetadata(): LibhmkMetadata {
   return {
     numProfiles: LIBHMK_LIMITS.NUM_PROFILES,
@@ -823,6 +880,36 @@ export class LibhmkClient implements LibhmkWriteTarget {
     return rep ? decodeSwitchTypesReply(rep) : null;
   }
 
+  /**
+   * Read v2.11+ live MCU & PCB analog health snapshot (`0xEE`).
+   * Returns `null` cleanly when older firmware (`<= v2.10`) replies with `CMD_UNKNOWN (0xFF)`.
+   */
+  async getHealth(): Promise<BoardHealth | null> {
+    const rep = await this.xferOpt([LIBHMK_CMD.GET_HEALTH], 'get_health');
+    return rep ? decodeHealthReply(rep) : null;
+  }
+
+  /**
+   * Sample `0xEE` health twice over `windowMs` (clamped to `50..=2000` ms)
+   * under `withExclusiveLock` to compute the live MCU analog scan rate in Hz
+   * from `((h2.frameSeq - h1.frameSeq) >>> 0) / dtSec`.
+   */
+  async measureHealth(windowMs = 200): Promise<BoardHealthMeasurement | null> {
+    const clampedMs = Math.max(50, Math.min(2000, Math.round(windowMs)));
+    return await this.queue.withExclusiveLock(async () => {
+      const h1 = await this.getHealth();
+      if (!h1) return null;
+      const t1 = performance.now();
+      await new Promise<void>((resolve) => setTimeout(resolve, clampedMs));
+      const h2 = await this.getHealth();
+      if (!h2) return null;
+      const dtSec = (performance.now() - t1) / 1000;
+      const df = (h2.frameSeq - h1.frameSeq) >>> 0;
+      const scanHz = dtSec > 0.01 && df > 0 ? df / dtSec : null;
+      return { health: h2, scanHz };
+    });
+  }
+
   async getKeyCalibration(): Promise<LibhmkKeyCalInfo[] | null> {
     const out: LibhmkKeyCalInfo[] = [];
     for (const [offset, count] of KEY_CAL_CHUNKS) {
@@ -881,8 +968,9 @@ export class LibhmkClient implements LibhmkWriteTarget {
       }
       const keyCal = await this.getKeyCalibration();
       const switchTypes = await this.getSwitchTypes();
+      const health = await this.getHealth();
       const detected = detectCustomReleaseVersion(
-        { version, rgb, keyCal, indicators, switchTypes },
+        { version, rgb, keyCal, indicators, switchTypes, health },
         options?.flashedReleaseHint,
       );
 
@@ -905,6 +993,8 @@ export class LibhmkClient implements LibhmkWriteTarget {
         indicators,
         keyCal,
         switchTypes,
+        health,
+        measuredScanHz: null,
       };
     });
   }

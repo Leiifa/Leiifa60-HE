@@ -645,7 +645,9 @@ export function backupProfileToStatus(
   const indicators = backup.rgb_indicators ? fromBackupRgbIndicators(backup.rgb_indicators) : null;
   const keyCal = fallbackStatus?.keyCal ? fallbackStatus.keyCal.map((c) => ({ ...c })) : null;
   const switchTypes = fallbackStatus?.switchTypes ? [...fallbackStatus.switchTypes] : null;
-  const detected = detectCustomReleaseVersion({ version, rgb, keyCal, indicators, switchTypes });
+  const health = fallbackStatus?.health ? { ...fallbackStatus.health } : null;
+  const measuredScanHz = fallbackStatus?.measuredScanHz ?? null;
+  const detected = detectCustomReleaseVersion({ version, rgb, keyCal, indicators, switchTypes, health });
   return {
     version,
     versionString: fallbackStatus?.versionString ?? detected.releaseVersion,
@@ -665,6 +667,8 @@ export function backupProfileToStatus(
     indicators,
     keyCal,
     switchTypes,
+    health,
+    measuredScanHz,
   };
 }
 
@@ -782,6 +786,7 @@ export async function restoreFullBackup(
         indicators = await client.getRgbIndicators();
       }
       const switchTypes = await client.getSwitchTypes();
+      const health = await client.getHealth();
       const profiles: LibhmkStatus[] = [];
       for (let p = 0; p < LIBHMK_LIMITS.NUM_PROFILES; p++) {
         const keymaps: number[][] = [];
@@ -794,6 +799,7 @@ export async function restoreFullBackup(
           keyCal: null,
           indicators,
           switchTypes,
+          health,
         });
         profiles.push({
           version: firmwareVersion,
@@ -814,6 +820,8 @@ export async function restoreFullBackup(
           indicators,
           keyCal: null,
           switchTypes: switchTypes ? [...switchTypes] : null,
+          health: health ? { ...health } : null,
+          measuredScanHz: null,
         });
       }
       return {

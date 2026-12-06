@@ -27,12 +27,12 @@
 static void board_clock_init(void) {
   // Reset the CRM
   crm_reset();
-  // Configure flash PSR register with 6 wait states for 216MHz system clock
-  flash_psr_set(FLASH_WAIT_CYCLE_6);
+  // Configure flash PSR register with 5 wait states for 168MHz system clock
+  flash_psr_set(FLASH_WAIT_CYCLE_5);
   // Enable PWC peripheral clock
   crm_periph_clock_enable(CRM_PWC_PERIPH_CLOCK, TRUE);
-  // Set power LDO output voltage to 1.3V to support 216MHz system clock
-  pwc_ldo_output_voltage_set(PWC_LDO_OUTPUT_1V3);
+  // Set power LDO output voltage to 1.2V to support 168MHz system clock (up to 192MHz)
+  pwc_ldo_output_voltage_set(PWC_LDO_OUTPUT_1V2);
   // Set clock source to HSE
   crm_clock_source_enable(CRM_CLOCK_SOURCE_HEXT, TRUE);
 
@@ -40,10 +40,10 @@ static void board_clock_init(void) {
   while (crm_hext_stable_wait() == ERROR)
     ;
 
-  // Configure PLL to 216MHz, assuming HSE is 12MHz
-  crm_pll_config(CRM_PLL_SOURCE_HEXT, 72, 1, CRM_PLL_FP_4);
-  // Configure PLLU to 48MHz for USB FS
-  crm_pllu_div_set(CRM_PLL_FU_18);
+  // Configure PLL to 168MHz, assuming HSE is 12MHz (VCO = 12 * 56 / 1 = 672MHz, /4 = 168MHz)
+  crm_pll_config(CRM_PLL_SOURCE_HEXT, 56, 1, CRM_PLL_FP_4);
+  // Configure PLLU to exact 48.000MHz (672MHz / 14) for USB
+  crm_pllu_div_set(CRM_PLL_FU_14);
   // Enable PLL as system clock source
   crm_clock_source_enable(CRM_CLOCK_SOURCE_PLL, TRUE);
 
@@ -157,10 +157,10 @@ static void board_usb_init(void) {
   // Ignore USB FS VBUS sensing
   otg_global->gccfg_bit.vbusig = TRUE;
 #if defined(BOARD_USB_FS)
-  // Set NVIC priority for USB FS interrupt (priority 1, below 150 ns TMR6 ADC trigger)
+  // Set NVIC priority for USB FS interrupt (priority 1)
   NVIC_SetPriority(OTGFS1_IRQn, 1);
 #elif defined(BOARD_USB_HS)
-  // Set NVIC priority for USB HS interrupt (priority 1, below 150 ns TMR6 ADC trigger)
+  // Set NVIC priority for USB HS interrupt (priority 1)
   NVIC_SetPriority(OTGHS_IRQn, 1);
 #endif
 }
@@ -362,6 +362,65 @@ void BusFault_Handler(void) { mad60_reboot_to_duckbread(); }
 
 __attribute__((section(".text.mad60_boot_safe")))
 void UsageFault_Handler(void) { mad60_reboot_to_duckbread(); }
+
+static void board_park_unused_gpios(void) {
+  gpio_init_type gpio_init_struct;
+
+  crm_periph_clock_enable(CRM_GPIOA_PERIPH_CLOCK, TRUE);
+  crm_periph_clock_enable(CRM_GPIOB_PERIPH_CLOCK, TRUE);
+  crm_periph_clock_enable(CRM_GPIOC_PERIPH_CLOCK, TRUE);
+
+  gpio_default_para_init(&gpio_init_struct);
+  gpio_init_struct.gpio_mode = GPIO_MODE_ANALOG;
+  gpio_init_struct.gpio_pull = GPIO_PULL_NONE;
+
+  // Strictly verified-unused GPIOA pins (never touch PA0..PA7 ADC, PA13/PA14 SWD)
+  gpio_init_struct.gpio_pins =
+      (uint32_t)(GPIO_PINS_8 | GPIO_PINS_9 | GPIO_PINS_10 | GPIO_PINS_11 |
+                 GPIO_PINS_12 | GPIO_PINS_15);
+  gpio_init(GPIOA, &gpio_init_struct);
+
+  // Strictly verified-unused GPIOB pins (never touch PB0/PB1 ADC, PB3..PB5 mux, PB14/PB15 USB HS)
+  gpio_init_struct.gpio_pins =
+      (uint32_t)(GPIO_PINS_2 | GPIO_PINS_6 | GPIO_PINS_7 | GPIO_PINS_8 |
+                 GPIO_PINS_9 | GPIO_PINS_10 | GPIO_PINS_11 | GPIO_PINS_12 |
+                 GPIO_PINS_13);
+  gpio_init(GPIOB, &gpio_init_struct);
+
+  // Strictly verified-unused GPIOC pins (never touch PC5 ADC, PC8..PC12 RGB SPI3/SDB/CS;
+  // never touch GPIOD or GPIOF crystal/BOOT0)
+  gpio_init_struct.gpio_pins =
+      (uint32_t)(GPIO_PINS_0 | GPIO_PINS_1 | GPIO_PINS_2 | GPIO_PINS_3 |
+                 GPIO_PINS_4 | GPIO_PINS_6 | GPIO_PINS_7 | GPIO_PINS_13 |
+                 GPIO_PINS_14 | GPIO_PINS_15);
+  gpio_init(GPIOC, &gpio_init_struct);
+}
+
+static void mad60_usb_disconnect_wait_30ms(void) {
+  board_watchdog_feed();
+  tud_disconnect();
+
+  // ~30 ms wait so host sees clean USB soft-disconnect before MCU reset,
+  // without touching DWT TRCENA/CYCCNT.
+  const uint32_t systick_active_mask =
+      SysTick_CTRL_ENABLE_Msk | SysTick_CTRL_TICKINT_Msk;
+  if ((SysTick->CTRL & systick_active_mask) == systick_active_mask &&
+      __get_PRIMASK() == 0UL) {
+    const uint32_t start = timer_read();
+    uint32_t guard = system_core_clock / 10UL;
+    while (timer_elapsed(start) < 30U && guard > 0UL) {
+      board_watchdog_feed();
+      guard--;
+    }
+  } else {
+    for (volatile uint32_t i = 0UL; i < (system_core_clock / 200UL); i++) {
+      if ((i & 0xFFFFUL) == 0UL) {
+        board_watchdog_feed();
+      }
+    }
+  }
+  board_watchdog_feed();
+}
 #endif
 
 void board_init(void) {
@@ -396,12 +455,10 @@ void board_init(void) {
   nvic_priority_group_config(NVIC_PRIORITY_GROUP_4);
 
   board_clock_init();
+#if defined(MAD60HE_V2_SAFE_BOOT)
+  board_park_unused_gpios();
+#endif
   board_usb_init();
-
-  // Enable cycle counter
-  CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
-  DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
-  DWT->CYCCNT = 0;
 
 #if defined(MAD60HE_V2_SAFE_BOOT)
   // Unmask interrupts only after VTOR, WDT, clocks, and USB base setup complete
@@ -419,22 +476,16 @@ void board_error_handler(void) {
 #endif
 }
 
-void board_reset(void) { NVIC_SystemReset(); }
+void board_reset(void) {
+#if defined(MAD60HE_V2_SAFE_BOOT)
+  mad60_usb_disconnect_wait_30ms();
+#endif
+  NVIC_SystemReset();
+}
 
 void board_enter_bootloader(void) {
 #if defined(MAD60HE_V2_SAFE_BOOT)
-  board_watchdog_feed();
-  tud_disconnect();
-  // ~30 ms busy-wait so host sees clean USB soft-disconnect before MCU reset
-  if ((DWT->CTRL & DWT_CTRL_CYCCNTENA_Msk) != 0UL) {
-    const uint32_t start = DWT->CYCCNT;
-    const uint32_t ticks = (system_core_clock / 1000UL) * 30UL;
-    while ((uint32_t)(DWT->CYCCNT - start) < ticks)
-      ;
-  } else {
-    for (volatile uint32_t i = 0UL; i < (system_core_clock / 200UL); i++)
-      ;
-  }
+  mad60_usb_disconnect_wait_30ms();
   mad60_reboot_to_duckbread();
 #else
   // Set the bootloader flag
@@ -456,7 +507,21 @@ uint32_t board_serial(char *buf) {
   return 24;
 }
 
-uint32_t board_cycle_count(void) { return DWT->CYCCNT; }
+uint32_t board_cycle_count(void) {
+  if ((CoreDebug->DEMCR & CoreDebug_DEMCR_TRCENA_Msk) == 0UL ||
+      (DWT->CTRL & DWT_CTRL_CYCCNTENA_Msk) == 0UL) {
+    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+    DWT->CYCCNT = 0UL;
+    DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+  }
+  return DWT->CYCCNT;
+}
+
+void board_sleep_wfi(void) {
+  SCB->SCR &= ~SCB_SCR_SLEEPDEEP_Msk;
+  __DSB();
+  __WFI();
+}
 
 //--------------------------------------------------------------------+
 // Interrupt Handlers
@@ -488,6 +553,8 @@ void OTGHS_IRQHandler(void) {
   }
   tud_int_handler(1);
 }
+
+bool board_usb_remote_wakeup_enabled(void) { return usb_remote_wakeup_enabled; }
 
 bool board_usb_remote_wakeup(void) {
   if (!tud_suspended() || !usb_remote_wakeup_enabled)

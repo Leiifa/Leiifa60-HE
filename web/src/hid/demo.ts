@@ -2,8 +2,9 @@
  * Interactive Demo Mode controller for visitors without a plugged-in keyboard.
  *
  * Supports seamless switching between:
- * - `'custom'`     — Custom libhmk v2.10 (4 realistic profiles, 61-key live press-depth
- *                    physics driven by physical keyboard keydown/keyup or on-screen clicks)
+ * - `'custom'`     — Custom libhmk v2.11 (4 realistic profiles, live Board Health telemetry,
+ *                    61-key live press-depth physics driven by physical keyboard keydown/keyup
+ *                    or on-screen clicks)
  * - `'stock'`      — Stock HE 1.01 (373B:1122) with realistic `stock-default.json` backup
  * - `'bootloader'` — DuckBread IAP Bootloader (373B:210D) recovery preview
  */
@@ -22,6 +23,8 @@ import {
   getLibhmkMetadata,
   mmToDistFor,
   type AnalogKeySample,
+  type BoardHealth,
+  type BoardHealthMeasurement,
   type LibhmkActuation,
   type LibhmkAdvancedKey,
   type LibhmkGamepadOptions,
@@ -265,9 +268,21 @@ function makeEmptyMacros(): LibhmkMacroNode[] {
   }));
 }
 
+function makeDefaultDemoHealth(frameSeq = 124_800): BoardHealth {
+  return {
+    vddaMv: 3308,
+    pb0Adc: 2048,
+    pa4Adc: 1990,
+    tempDeciC: 358,
+    sysclkMhz: 168,
+    brownoutActive: false,
+    frameSeq,
+  };
+}
+
 function buildDemoProfileStatus(profileIndex: number): LibhmkStatus {
   const profile = Math.max(0, Math.min(3, profileIndex));
-  // Real Custom v2.10 hardware reports libhmk HID protocol 0x0108 ('v1.08') on CMD 0x00
+  // Real Custom v2.11 hardware reports libhmk HID protocol 0x0108 ('v1.08') on CMD 0x00
   const version = 0x0108;
   const DEFAULT_TRAVEL_MM = 3.5;
   const actuation: LibhmkActuation[] = Array.from({ length: LIBHMK_LIMITS.NUM_KEYS }, () => ({
@@ -449,7 +464,8 @@ function buildDemoProfileStatus(profileIndex: number): LibhmkStatus {
   const indicators = defaultIndicators();
   const keyCal = makeDefaultKeyCal();
   const switchTypes = new Array<number>(LIBHMK_LIMITS.NUM_KEYS).fill(LIBHMK_LIMITS.SWITCH_TYPE_DEFAULT);
-  const detected = detectCustomReleaseVersion({ version, rgb, keyCal, indicators, switchTypes });
+  const health = makeDefaultDemoHealth();
+  const detected = detectCustomReleaseVersion({ version, rgb, keyCal, indicators, switchTypes, health });
 
   return {
     version,
@@ -474,6 +490,8 @@ function buildDemoProfileStatus(profileIndex: number): LibhmkStatus {
     indicators,
     keyCal,
     switchTypes,
+    health,
+    measuredScanHz: 3015,
   };
 }
 
@@ -541,6 +559,8 @@ export class DemoController implements LibhmkWriteTarget {
   private loopTimer: ReturnType<typeof setInterval> | null = null;
   private detachKeyboard: (() => void) | null = null;
 
+  private demoHealthTick = 0;
+
   constructor(initialMode: ConnectableMode = 'custom') {
     this.mode = initialMode;
     this.profiles = [0, 1, 2, 3].map((p) => buildDemoProfileStatus(p));
@@ -550,7 +570,7 @@ export class DemoController implements LibhmkWriteTarget {
   getState(): DemoModeState {
     const productName =
       this.mode === 'custom'
-        ? 'MAD60 HE V2 · LeiifaMLv2 v2.10 (Demo)'
+        ? 'MAD60 HE V2 · LeiifaMLv2 v2.11 (Demo)'
         : this.mode === 'stock'
           ? 'MAD60 HE V2 · Stock HE 1.01 (Demo)'
           : 'DuckBread IAP Bootloader 373B:210D (Demo)';
@@ -620,6 +640,8 @@ export class DemoController implements LibhmkWriteTarget {
         : null;
       p.keyCal = cur.keyCal ? cur.keyCal.map((c) => ({ ...c })) : null;
       p.switchTypes = cur.switchTypes ? [...cur.switchTypes] : null;
+      p.health = cur.health ? { ...cur.health } : null;
+      p.measuredScanHz = cur.measuredScanHz ?? null;
     }
   }
 
@@ -644,6 +666,10 @@ export class DemoController implements LibhmkWriteTarget {
     fresh.switchTypes = this.profiles[this.customProfile].switchTypes
       ? [...this.profiles[this.customProfile].switchTypes!]
       : null;
+    fresh.health = this.profiles[this.customProfile].health
+      ? { ...this.profiles[this.customProfile].health! }
+      : null;
+    fresh.measuredScanHz = this.profiles[this.customProfile].measuredScanHz ?? null;
     this.profiles[p] = fresh;
     this.syncGlobalAcrossProfiles();
     this.emitState();
@@ -809,6 +835,39 @@ export class DemoController implements LibhmkWriteTarget {
     this.profiles[this.customProfile].switchTypes = types.map(sanitizeSwitchType);
     this.syncGlobalAcrossProfiles();
     this.emitState();
+  }
+
+  /** Simulates `0xEE` (`CMD_GET_HEALTH`) single-shot telemetry read in Demo Mode. */
+  async getHealth(): Promise<BoardHealth | null> {
+    const cur = this.profiles[this.customProfile].health;
+    return cur ? { ...cur } : null;
+  }
+
+  /** Simulates `0xEE` 2-sample Board Health & live scan Hz measurement in Demo Mode. */
+  async measureHealth(windowMs = 200): Promise<BoardHealthMeasurement> {
+    const clampedMs = Math.max(50, Math.min(2000, Math.round(windowMs)));
+    await new Promise<void>((resolve) => setTimeout(resolve, Math.min(clampedMs, 180)));
+    this.demoHealthTick += 1;
+    const prev = this.profiles[this.customProfile].health ?? makeDefaultDemoHealth();
+    // Subtle deterministic oscillation around 35.8 °C, 3308 mV, ~3015 Hz
+    const tempOffset = [0, 1, 2, 1, 0, -1][this.demoHealthTick % 6];
+    const mvOffset = [0, -2, 2, 4, -3, 1][this.demoHealthTick % 6];
+    const hzOffset = [0, 4, -3, 6, -5, 2][this.demoHealthTick % 6];
+    const scanHz = 3015 + hzOffset;
+    const nextHealth: BoardHealth = {
+      vddaMv: 3308 + mvOffset,
+      pb0Adc: 2048,
+      pa4Adc: 1990,
+      tempDeciC: 358 + tempOffset,
+      sysclkMhz: 168,
+      brownoutActive: false,
+      frameSeq: (prev.frameSeq + Math.round(scanHz * (clampedMs / 1000))) >>> 0,
+    };
+    this.profiles[this.customProfile].health = nextHealth;
+    this.profiles[this.customProfile].measuredScanHz = scanHz;
+    this.syncGlobalAcrossProfiles();
+    this.emitState();
+    return { health: { ...nextHealth }, scanHz };
   }
 
   async applyRgbPreset(presetId: number): Promise<void> {

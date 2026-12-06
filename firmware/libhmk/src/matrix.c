@@ -19,6 +19,10 @@
 #include "eeconfig.h"
 #include "hardware/hardware.h"
 #include "lib/bitmap.h"
+#if defined(MAD60HE_V2_RGB_ENABLED) && MAD60HE_V2_RGB_ENABLED
+#include "rgb_engine.h"
+#endif
+#include "switch_types.h"
 #include "tusb.h"
 
 __attribute__((always_inline)) static inline uint16_t
@@ -61,6 +65,8 @@ static uint16_t adc_cal_rest_value[NUM_KEYS];
 static uint32_t last_scan_frame = 0U;
 // Timestamp (ms) of last gentle idle rest-drift update
 static uint32_t last_drift_ms = 0U;
+// True whenever any key currently has active travel (distance >= 10)
+static bool active_travel_any = false;
 
 // Bitmap for tracking which keys have Rapid Trigger disabled
 static bitmap_t rapid_trigger_disabled[] = MAKE_BITMAP(NUM_KEYS);
@@ -74,6 +80,21 @@ void matrix_reset_bottom_out_ram(void) {
         (uint32_t)key_matrix[i].adc_rest_value + (uint32_t)init_bot,
         (uint32_t)ADC_MAX_VALUE);
   }
+}
+
+void matrix_refresh_bottom_out_ram(void) {
+  for (uint32_t i = 0U; i < NUM_KEYS; i++) {
+    const uint16_t min_bot =
+        matrix_bottom_out_value((uint8_t)i, key_matrix[i].adc_rest_value);
+    key_matrix[i].adc_bottom_out_value =
+        (uint16_t)M_MAX(key_matrix[i].adc_bottom_out_value, min_bot);
+  }
+}
+
+bool matrix_has_active_travel(void) { return active_travel_any; }
+
+bool matrix_has_new_frame(void) {
+  return analog_frame_count() != last_scan_frame;
 }
 
 void matrix_recalibrate(bool reset_bottom_out_threshold) {
@@ -108,6 +129,9 @@ void matrix_recalibrate(bool reset_bottom_out_threshold) {
 #if defined(MAD60HE_V2_SAFE_BOOT)
     board_watchdog_feed();
 #endif
+#if defined(MAD60HE_V2_RGB_ENABLED) && MAD60HE_V2_RGB_ENABLED
+    rgb_hw_poll_dma();
+#endif
     if (tud_inited())
       tud_task();
     analog_task();
@@ -126,11 +150,13 @@ void matrix_recalibrate(bool reset_bottom_out_threshold) {
     frames++;
   }
 
+  const uint32_t max_cal_rest =
+      M_MIN((uint32_t)init_rest + 400U, (uint32_t)ADC_MAX_VALUE);
   for (uint32_t i = 0U; i < NUM_KEYS; i++) {
     uint16_t rest = init_rest;
     if (frames > 0U) {
       const uint32_t mean = (sum[i] + (frames >> 1)) / frames;
-      if (mean < (uint32_t)rest) {
+      if (mean < max_cal_rest) {
         rest = (uint16_t)mean;
       }
     }
@@ -142,14 +168,15 @@ void matrix_recalibrate(bool reset_bottom_out_threshold) {
         matrix_bottom_out_value((uint8_t)i, rest);
   }
 
+  active_travel_any = false;
   last_scan_frame = analog_frame_count();
   last_drift_ms = timer_read();
 }
 
-bool matrix_scan(void) {
-  // Pace 1:1 to completed full-board ADC sweeps (~4.1 kHz) so the adaptive
-  // EMA filter actually operates at the ADC rate instead of collapsing in the
-  // main while(1) loop!
+__attribute__((optimize("O2"))) bool matrix_scan(void) {
+  // Pace 1:1 to completed full-board ADC sweeps (~3.0 kHz tear-free scan) so
+  // the adaptive EMA filter actually operates at the ADC rate instead of
+  // collapsing in the main while(1) loop!
   const uint32_t cur_frame = analog_frame_count();
   if (cur_frame == last_scan_frame)
     return false;
@@ -160,6 +187,11 @@ bool matrix_scan(void) {
   if (do_drift)
     last_drift_ms = now_ms;
 
+#if defined(MATRIX_RAPTOR_KEY_MASK)
+  const uint64_t raptor_mask = switch_types_raptor_mask();
+#endif
+  bool any_travel = false;
+
   for (uint32_t i = 0U; i < NUM_KEYS; i++) {
     const uint16_t raw = matrix_analog_read((uint8_t)i);
     const int32_t target_q4 = (int32_t)raw << 4;
@@ -168,9 +200,9 @@ bool matrix_scan(void) {
     const uint32_t abs_err_q4 = (uint32_t)(err_q4 < 0 ? -err_q4 : err_q4);
 
     // Rounded symmetric adaptive EMA:
-    // - Fast keypresses (|d| >= 16 cnt): alpha = 1/2 (near-zero lag)
-    // - Medium motion  (|d| >=  6 cnt): alpha = 1/4
-    // - Quiet / rest   (|d| <   6 cnt): alpha = 1/16 (4x noise suppression)
+    // - Fast keypresses (|d| >= MATRIX_FAST_DELTA_COUNTS, 24 cnt): alpha = 1/2
+    // - Medium motion   (|d| >= MATRIX_MED_DELTA_COUNTS,  12 cnt): alpha = 1/4
+    // - Quiet / rest    (|d| <  MATRIX_MED_DELTA_COUNTS,  12 cnt): alpha = 1/16
     int32_t step_q4;
     if (abs_err_q4 >= (MATRIX_FAST_DELTA_COUNTS << 4)) {
       step_q4 = (err_q4 >= 0) ? ((err_q4 + 1) >> 1) : -((-err_q4 + 1) >> 1);
@@ -285,13 +317,17 @@ bool matrix_scan(void) {
       }
 #if defined(MATRIX_RAPTOR_KEY_MASK)
       const uint8_t *const lut =
-          (i < 64U && (((MATRIX_RAPTOR_KEY_MASK >> i) & 1ULL) != 0ULL))
+          (i < 64U && (((raptor_mask >> i) & 1ULL) != 0ULL))
               ? distance_lut_raptor
               : distance_lut;
       key_matrix[i].distance = lut[idx];
 #else
       key_matrix[i].distance = distance_lut[idx];
 #endif
+    }
+
+    if (key_matrix[i].distance >= 10U) {
+      any_travel = true;
     }
 
     const uint8_t act =
@@ -367,6 +403,7 @@ bool matrix_scan(void) {
     }
   }
 
+  active_travel_any = any_travel;
   return true;
 }
 
@@ -402,6 +439,9 @@ bool matrix_reset_keys_bottom_out(const uint8_t *keys, uint8_t count) {
 #if defined(MAD60HE_V2_SAFE_BOOT)
     board_watchdog_feed();
 #endif
+#if defined(MAD60HE_V2_RGB_ENABLED) && MAD60HE_V2_RGB_ENABLED
+    rgb_hw_poll_dma();
+#endif
     if (tud_inited())
       tud_task();
     analog_task();
@@ -421,12 +461,14 @@ bool matrix_reset_keys_bottom_out(const uint8_t *keys, uint8_t count) {
   }
 
   const uint16_t init_rest = matrix_safe_initial_rest();
+  const uint32_t max_cal_rest =
+      M_MIN((uint32_t)init_rest + 400U, (uint32_t)ADC_MAX_VALUE);
   for (uint32_t j = 0U; j < count; j++) {
     const uint8_t k = keys[j];
     uint16_t rest = init_rest;
     if (frames > 0U) {
       const uint32_t mean = (sum[j] + (frames >> 1)) / frames;
-      if (mean < (uint32_t)rest) {
+      if (mean < max_cal_rest) {
         rest = (uint16_t)mean;
       }
     } else {

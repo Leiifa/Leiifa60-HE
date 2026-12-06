@@ -50,6 +50,17 @@ _Static_assert(SWITCH_TYPES_WL_ADDR + sizeof(switch_types_persist_t) <=
                "SWT1 persistent block exceeds WL_VIRTUAL_SIZE");
 
 static uint8_t switch_types_ram[NUM_KEYS];
+static uint64_t raptor_curve_mask = 0ULL;
+
+static void switch_types_rebuild_curve_mask(void) {
+  uint64_t mask = 0ULL;
+  for (uint32_t i = 0U; i < NUM_KEYS; i++) {
+    if (switch_types_ram[i] == 3U || switch_types_ram[i] == 9U) {
+      mask |= (1ULL << i);
+    }
+  }
+  raptor_curve_mask = mask;
+}
 
 static inline uint8_t switch_type_sanitize(uint8_t id) {
   return (id >= SWITCH_TYPE_MIN && id <= SWITCH_TYPE_MAX)
@@ -93,10 +104,12 @@ void switch_types_init(void) {
     /* Fresh upgrade from <= v2.09: keep default [4; 61] in RAM with zero flash write */
     switch_types_set_defaults_ram();
   }
+  switch_types_rebuild_curve_mask();
 }
 
 bool switch_types_reset(void) {
   switch_types_set_defaults_ram();
+  switch_types_rebuild_curve_mask();
   return switch_types_save_now();
 }
 
@@ -114,5 +127,8 @@ bool switch_types_set(const uint8_t in[NUM_KEYS]) {
     next[i] = switch_type_sanitize(in[i]);
   }
   memcpy(switch_types_ram, next, sizeof(switch_types_ram));
+  switch_types_rebuild_curve_mask();
   return switch_types_save_now();
 }
+
+uint64_t switch_types_raptor_mask(void) { return raptor_curve_mask; }

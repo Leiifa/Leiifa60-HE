@@ -43,6 +43,25 @@ pub const SRAM_MIN_MSP: u32 = 0x2000_0400;
 pub const SRAM_END_96K: u32 = 0x2001_8000;
 pub const SRAM_CUSTOM_TOP: u32 = 0x2001_7FF0;
 
+/// Verified Custom `libhmk` v2.11 firmware embedded into the binary for portable flashing.
+pub const EMBEDDED_CUSTOM_IAP: &[u8] =
+    include_bytes!("../firmware/builds/mad60he-v2-stage4-rgb-iap.bin");
+
+pub const GITHUB_RELEASES_URL: &str = "https://github.com/Leiifa/Leiifa60-HE/releases/latest";
+#[cfg(windows)]
+const GITHUB_RELEASES_API_URL: &str =
+    "https://api.github.com/repos/Leiifa/Leiifa60-HE/releases/latest";
+#[cfg(windows)]
+const MAX_HTTP_RESPONSE_BYTES: usize = 256 * 1024;
+#[cfg(windows)]
+const HTTP_TIMEOUT_MS: i32 = 8_000;
+const ALLOWED_GITHUB_HOSTS: &[&str] = &[
+    "api.github.com",
+    "github.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+];
+
 #[cfg(windows)]
 mod win_guard {
     #[repr(C)]
@@ -151,6 +170,62 @@ impl UsbMode {
     }
 }
 
+/// Where a resolved verified firmware image came from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FirmwareSource {
+    Embedded,
+    AppStorage(PathBuf),
+    Workspace(PathBuf),
+}
+
+impl FirmwareSource {
+    pub fn short_label(&self) -> &'static str {
+        match self {
+            Self::Embedded => "Built into app",
+            Self::AppStorage(_) => "Saved in app",
+            Self::Workspace(_) => "Local folder",
+        }
+    }
+}
+
+/// A verified firmware image paired with where it was resolved from.
+#[derive(Clone, Debug)]
+pub struct FirmwareCandidate {
+    pub parsed: ParsedIap,
+    pub source: FirmwareSource,
+}
+
+fn decode_bcd_byte(b: u8) -> u16 {
+    let hi = b >> 4;
+    let lo = b & 0x0F;
+    if hi <= 9 && lo <= 9 {
+        (hi as u16) * 10 + (lo as u16)
+    } else {
+        b as u16
+    }
+}
+
+/// Decode `IapFileInfo` BCD `(ver_major, ver_minor)` into a sortable `(major, minor)` pair
+/// (e.g. `0x02, 0x11 -> (2, 11)`, `0x02, 0x09 -> (2, 9)`, `0x02, 0x10 -> (2, 10)`).
+pub fn bcd_version_key(major: u8, minor: u8) -> (u16, u16) {
+    (decode_bcd_byte(major), decode_bcd_byte(minor))
+}
+
+/// Parse a release version tag such as `"v2.11"`, `"2.11"`, or `"v2.10.1"` into `(major, minor)`.
+pub fn parse_version_tag(tag: &str) -> Option<(u16, u16)> {
+    let s = tag.trim().trim_start_matches(['v', 'V']);
+    let mut parts = s.split('.');
+    let maj_str = parts.next()?;
+    let min_raw = parts.next()?;
+    let min_digits: String = min_raw.chars().take_while(|c| c.is_ascii_digit()).collect();
+    if maj_str.is_empty() || min_digits.is_empty() {
+        return None;
+    }
+    let maj = maj_str.parse::<u16>().ok()?;
+    let min = min_digits.parse::<u16>().ok()?;
+    Some((maj, min))
+}
+
 /// Which firmware image slot in the Safe 3-Way Firmware Switcher.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FirmwareSlot {
@@ -181,18 +256,31 @@ impl FirmwareSlot {
         Some(base.join("Leiifa60-HE").join("firmware").join(file))
     }
 
-    /// Verify a user-selected `.bin` offline for this slot and copy it into the app's
-    /// local firmware storage (`%APPDATA%\Leiifa60-HE\firmware\`).
-    pub fn import_verified(self, src: &Path) -> Result<(PathBuf, ParsedIap)> {
-        let parsed = parse_and_verify_file(src, self.is_custom())?;
+    /// Verify raw `.bin` bytes offline for this slot and persist them to
+    /// `%APPDATA%\Leiifa60-HE\firmware\`. Invalid or tampered images are rejected
+    /// before touching disk.
+    pub fn import_verified_bytes(self, bytes: &[u8]) -> Result<(PathBuf, ParsedIap)> {
         let dst = self
             .app_storage_path()
             .ok_or_else(|| anyhow!("Could not locate %APPDATA% folder to store firmware"))?;
+        let parsed = parse_and_verify_bytes(bytes, self.is_custom(), dst.clone())?;
         if let Some(parent) = dst.parent() {
             fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
         }
-        fs::copy(src, &dst).with_context(|| format!("copy {} to {}", src.display(), dst.display()))?;
+        let tmp = dst.with_extension("bin.tmp");
+        fs::write(&tmp, bytes).with_context(|| format!("write {}", tmp.display()))?;
+        if fs::rename(&tmp, &dst).is_err() {
+            fs::write(&dst, bytes).with_context(|| format!("write {}", dst.display()))?;
+            let _ = fs::remove_file(&tmp);
+        }
         Ok((dst, parsed))
+    }
+
+    /// Verify a user-selected `.bin` offline for this slot and copy it into the app's
+    /// local firmware storage (`%APPDATA%\Leiifa60-HE\firmware\`).
+    pub fn import_verified(self, src: &Path) -> Result<(PathBuf, ParsedIap)> {
+        let bytes = fs::read(src).with_context(|| format!("reading {}", src.display()))?;
+        self.import_verified_bytes(&bytes)
     }
 
     /// Default relative path inside the repository workspace.
@@ -203,14 +291,7 @@ impl FirmwareSlot {
         }
     }
 
-    /// Locate the firmware file: checks user-imported `%APPDATA%\Leiifa60-HE\firmware\`
-    /// first, then falls back to workspace/exe-relative paths.
-    pub fn locate(self) -> Option<PathBuf> {
-        if let Some(app_p) = self.app_storage_path()
-            && app_p.is_file()
-        {
-            return Some(app_p);
-        }
+    fn locate_workspace(self) -> Option<PathBuf> {
         let rel = Path::new(self.default_rel_path());
         if rel.is_file() {
             return Some(rel.to_path_buf());
@@ -224,6 +305,94 @@ impl FirmwareSlot {
             }
         }
         None
+    }
+
+    /// Locate the firmware file: checks user-imported `%APPDATA%\Leiifa60-HE\firmware\`
+    /// first, then falls back to workspace/exe-relative paths.
+    pub fn locate(self) -> Option<PathBuf> {
+        if let Some(app_p) = self.app_storage_path()
+            && app_p.is_file()
+        {
+            return Some(app_p);
+        }
+        self.locate_workspace()
+    }
+
+    /// Resolve the best verified firmware candidate for this slot.
+    ///
+    /// - `StockHe101`: checks `%APPDATA%` then workspace/exe-relative (never embedded).
+    /// - `CustomLibhmk`: checks embedded v2.11, `%APPDATA%`, and workspace/exe-relative,
+    ///   picking the highest verified `bcd_version_key` (on exact version tie, prefers
+    ///   `Embedded` over `Workspace` over `AppStorage` so an upgraded `.exe` cleanly
+    ///   supersedes a same-version cached file).
+    pub fn resolve_best(self) -> Option<FirmwareCandidate> {
+        if !self.is_custom() {
+            if let Some(app_p) = self.app_storage_path()
+                && app_p.is_file()
+                && let Ok(parsed) = parse_and_verify_file(&app_p, false)
+            {
+                return Some(FirmwareCandidate {
+                    parsed,
+                    source: FirmwareSource::AppStorage(app_p),
+                });
+            }
+            if let Some(ws_p) = self.locate_workspace()
+                && let Ok(parsed) = parse_and_verify_file(&ws_p, false)
+            {
+                return Some(FirmwareCandidate {
+                    parsed,
+                    source: FirmwareSource::Workspace(ws_p),
+                });
+            }
+            return None;
+        }
+
+        let mut candidates: Vec<(u8, FirmwareCandidate)> = Vec::new();
+        if let Ok(parsed) = parse_and_verify_bytes(
+            EMBEDDED_CUSTOM_IAP,
+            true,
+            PathBuf::from("embedded:mad60he-v2-stage4-rgb-iap.bin"),
+        ) {
+            candidates.push((
+                2,
+                FirmwareCandidate {
+                    parsed,
+                    source: FirmwareSource::Embedded,
+                },
+            ));
+        }
+        if let Some(ws_p) = self.locate_workspace()
+            && let Ok(parsed) = parse_and_verify_file(&ws_p, true)
+        {
+            candidates.push((
+                1,
+                FirmwareCandidate {
+                    parsed,
+                    source: FirmwareSource::Workspace(ws_p),
+                },
+            ));
+        }
+        if let Some(app_p) = self.app_storage_path()
+            && app_p.is_file()
+            && let Ok(parsed) = parse_and_verify_file(&app_p, true)
+        {
+            candidates.push((
+                0,
+                FirmwareCandidate {
+                    parsed,
+                    source: FirmwareSource::AppStorage(app_p),
+                },
+            ));
+        }
+        candidates
+            .into_iter()
+            .max_by_key(|(prio, cand)| {
+                (
+                    bcd_version_key(cand.parsed.ver_major, cand.parsed.ver_minor),
+                    *prio,
+                )
+            })
+            .map(|(_, cand)| cand)
     }
 }
 
@@ -309,7 +478,10 @@ pub fn crc32_ieee(data: &[u8]) -> u32 {
 }
 
 /// Parse and verify an `IapFileInfo` `.bin` container in memory.
-pub fn parse_and_verify_bytes(raw: &[u8], path: PathBuf, is_custom: bool) -> Result<ParsedIap> {
+pub fn parse_and_verify_bytes(bytes: &[u8], custom: bool, label: PathBuf) -> Result<ParsedIap> {
+    let raw = bytes;
+    let is_custom = custom;
+    let path = label;
     if raw.len() < 18 {
         bail!("file too small ({} bytes < 18)", raw.len());
     }
@@ -430,9 +602,373 @@ pub fn parse_and_verify_bytes(raw: &[u8], path: PathBuf, is_custom: bool) -> Res
 }
 
 /// Read and verify an `IapFileInfo` `.bin` file on disk.
-pub fn parse_and_verify_file(path: &Path, is_custom: bool) -> Result<ParsedIap> {
+pub fn parse_and_verify_file(path: &Path, custom: bool) -> Result<ParsedIap> {
     let raw = fs::read(path).with_context(|| format!("reading {}", path.display()))?;
-    parse_and_verify_bytes(&raw, path.to_path_buf(), is_custom)
+    parse_and_verify_bytes(&raw, custom, path.to_path_buf())
+}
+
+/// Summary of the latest GitHub release for `Leiifa/Leiifa60-HE`.
+#[derive(Clone, Debug)]
+pub struct ReleaseCheck {
+    pub tag: String,
+    pub release_url: String,
+    pub firmware_asset_name: Option<String>,
+    pub firmware_asset_url: Option<String>,
+    pub release_version: Option<(u16, u16)>,
+    pub summary: String,
+}
+
+/// Parse a GitHub Releases API JSON response into [`ReleaseCheck`].
+pub fn parse_github_release_json(json: &str) -> Result<ReleaseCheck> {
+    let v: serde_json::Value =
+        serde_json::from_str(json).context("parsing GitHub release JSON")?;
+    let tag = v
+        .get("tag_name")
+        .and_then(|x| x.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| anyhow!("GitHub release response missing tag_name"))?
+        .to_string();
+    let release_url = v
+        .get("html_url")
+        .and_then(|x| x.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(GITHUB_RELEASES_URL)
+        .to_string();
+
+    let mut preferred: Option<(String, String)> = None;
+    let mut fallback: Option<(String, String)> = None;
+    if let Some(assets) = v.get("assets").and_then(|x| x.as_array()) {
+        for asset in assets {
+            let Some(name) = asset.get("name").and_then(|x| x.as_str()) else {
+                continue;
+            };
+            let Some(url) = asset.get("browser_download_url").and_then(|x| x.as_str()) else {
+                continue;
+            };
+            let lower = name.to_ascii_lowercase();
+            if lower.ends_with("-iap.bin") {
+                if lower.contains("stage4-rgb") && preferred.is_none() {
+                    preferred = Some((name.to_string(), url.to_string()));
+                } else if fallback.is_none() {
+                    fallback = Some((name.to_string(), url.to_string()));
+                }
+            }
+        }
+    }
+    let (firmware_asset_name, firmware_asset_url) = match preferred.or(fallback) {
+        Some((n, u)) => (Some(n), Some(u)),
+        None => (None, None),
+    };
+
+    let release_version = parse_version_tag(&tag);
+    let summary = v
+        .get("body")
+        .and_then(|x| x.as_str())
+        .and_then(|b| b.lines().map(str::trim).find(|l| !l.is_empty()))
+        .unwrap_or("Latest GitHub release")
+        .to_string();
+
+    Ok(ReleaseCheck {
+        tag,
+        release_url,
+        firmware_asset_name,
+        firmware_asset_url,
+        release_version,
+        summary,
+    })
+}
+
+fn parse_allowed_https_url(url: &str) -> Result<(String, u16, String)> {
+    let rest = url
+        .strip_prefix("https://")
+        .ok_or_else(|| anyhow!("URL must start with https://"))?;
+    if rest.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        bail!("URL contains invalid whitespace or control characters");
+    }
+    let (authority, path_raw) = match rest.find('/') {
+        Some(idx) => (&rest[..idx], &rest[idx..]),
+        None => (rest, "/"),
+    };
+    if authority.is_empty() || authority.contains('@') {
+        bail!("invalid HTTPS host authority");
+    }
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((h, p)) => (h, p.parse::<u16>().context("invalid HTTPS port")?),
+        None => (authority, 443),
+    };
+    if !ALLOWED_GITHUB_HOSTS
+        .iter()
+        .any(|allowed| host.eq_ignore_ascii_case(allowed))
+    {
+        bail!("refused to connect to untrusted host {host:?}");
+    }
+    let path = path_raw.split('#').next().unwrap_or("/");
+    Ok((host.to_string(), port, path.to_string()))
+}
+
+#[cfg(windows)]
+mod win_http {
+    use super::*;
+    use core::ffi::c_void;
+
+    type HInternet = *mut c_void;
+
+    const WINHTTP_ACCESS_TYPE_DEFAULT_PROXY: u32 = 0;
+    const WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY: u32 = 4;
+    const WINHTTP_FLAG_SECURE: u32 = 0x0080_0000;
+    const WINHTTP_QUERY_STATUS_CODE: u32 = 19;
+    const WINHTTP_QUERY_FLAG_NUMBER: u32 = 0x2000_0000;
+
+    #[link(name = "winhttp")]
+    unsafe extern "system" {
+        fn WinHttpOpen(
+            psz_agent_w: *const u16,
+            dw_access_type: u32,
+            psz_proxy_w: *const u16,
+            psz_proxy_bypass_w: *const u16,
+            dw_flags: u32,
+        ) -> HInternet;
+        fn WinHttpSetTimeouts(
+            h_internet: HInternet,
+            n_resolve_timeout: i32,
+            n_connect_timeout: i32,
+            n_send_timeout: i32,
+            n_receive_timeout: i32,
+        ) -> i32;
+        fn WinHttpConnect(
+            h_session: HInternet,
+            pswz_server_name: *const u16,
+            n_server_port: u16,
+            dw_reserved: u32,
+        ) -> HInternet;
+        fn WinHttpOpenRequest(
+            h_connect: HInternet,
+            pwsz_verb: *const u16,
+            pwsz_object_name: *const u16,
+            pwsz_version: *const u16,
+            pwsz_referrer: *const u16,
+            ppwsz_accept_types: *const *const u16,
+            dw_flags: u32,
+        ) -> HInternet;
+        fn WinHttpSendRequest(
+            h_request: HInternet,
+            lpsz_headers: *const u16,
+            dw_headers_length: u32,
+            lp_optional: *const c_void,
+            dw_optional_length: u32,
+            dw_total_length: u32,
+            dw_context: usize,
+        ) -> i32;
+        fn WinHttpReceiveResponse(h_request: HInternet, lp_reserved: *mut c_void) -> i32;
+        fn WinHttpQueryHeaders(
+            h_request: HInternet,
+            dw_info_level: u32,
+            pwsz_name: *const u16,
+            lp_buffer: *mut c_void,
+            lpdw_buffer_length: *mut u32,
+            lpdw_index: *mut u32,
+        ) -> i32;
+        fn WinHttpReadData(
+            h_request: HInternet,
+            lp_buffer: *mut c_void,
+            dw_number_of_bytes_to_read: u32,
+            lpdw_number_of_bytes_read: *mut u32,
+        ) -> i32;
+        fn WinHttpCloseHandle(h_internet: HInternet) -> i32;
+    }
+
+    struct Handle(HInternet);
+
+    impl Drop for Handle {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe {
+                    WinHttpCloseHandle(self.0);
+                }
+            }
+        }
+    }
+
+    fn to_wide_null(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(core::iter::once(0)).collect()
+    }
+
+    pub fn https_get(url: &str, extra_headers: Option<&str>) -> Result<Vec<u8>> {
+        let (host, port, path) = parse_allowed_https_url(url)?;
+        let agent = to_wide_null("Leiifa60-HE");
+        let raw_session = unsafe {
+            let h = WinHttpOpen(
+                agent.as_ptr(),
+                WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                core::ptr::null(),
+                core::ptr::null(),
+                0,
+            );
+            if h.is_null() {
+                WinHttpOpen(
+                    agent.as_ptr(),
+                    WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+                    core::ptr::null(),
+                    core::ptr::null(),
+                    0,
+                )
+            } else {
+                h
+            }
+        };
+        if raw_session.is_null() {
+            bail!(
+                "WinHttpOpen failed ({})",
+                std::io::Error::last_os_error()
+            );
+        }
+        let session = Handle(raw_session);
+        unsafe {
+            WinHttpSetTimeouts(
+                session.0,
+                HTTP_TIMEOUT_MS,
+                HTTP_TIMEOUT_MS,
+                HTTP_TIMEOUT_MS,
+                HTTP_TIMEOUT_MS,
+            );
+        }
+
+        let host_w = to_wide_null(&host);
+        let raw_conn = unsafe { WinHttpConnect(session.0, host_w.as_ptr(), port, 0) };
+        if raw_conn.is_null() {
+            bail!(
+                "WinHttpConnect({host}) failed ({})",
+                std::io::Error::last_os_error()
+            );
+        }
+        let conn = Handle(raw_conn);
+
+        let verb_w = to_wide_null("GET");
+        let path_w = to_wide_null(&path);
+        let raw_req = unsafe {
+            WinHttpOpenRequest(
+                conn.0,
+                verb_w.as_ptr(),
+                path_w.as_ptr(),
+                core::ptr::null(),
+                core::ptr::null(),
+                core::ptr::null(),
+                WINHTTP_FLAG_SECURE,
+            )
+        };
+        if raw_req.is_null() {
+            bail!(
+                "WinHttpOpenRequest failed ({})",
+                std::io::Error::last_os_error()
+            );
+        }
+        let req = Handle(raw_req);
+
+        let headers_w = extra_headers.map(to_wide_null);
+        let (hdr_ptr, hdr_len) = match &headers_w {
+            Some(w) => (w.as_ptr(), (w.len() - 1) as u32),
+            None => (core::ptr::null(), 0),
+        };
+        if unsafe { WinHttpSendRequest(req.0, hdr_ptr, hdr_len, core::ptr::null(), 0, 0, 0) } == 0 {
+            bail!(
+                "HTTPS request to {host} failed ({})",
+                std::io::Error::last_os_error()
+            );
+        }
+        if unsafe { WinHttpReceiveResponse(req.0, core::ptr::null_mut()) } == 0 {
+            bail!(
+                "HTTPS response from {host} failed ({})",
+                std::io::Error::last_os_error()
+            );
+        }
+
+        let mut status_code: u32 = 0;
+        let mut status_len = core::mem::size_of::<u32>() as u32;
+        if unsafe {
+            WinHttpQueryHeaders(
+                req.0,
+                WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                core::ptr::null(),
+                (&mut status_code as *mut u32).cast(),
+                &mut status_len,
+                core::ptr::null_mut(),
+            )
+        } == 0
+        {
+            bail!(
+                "WinHttpQueryHeaders failed ({})",
+                std::io::Error::last_os_error()
+            );
+        }
+        if status_code != 200 {
+            bail!("GitHub returned HTTP {status_code}");
+        }
+
+        let mut out = Vec::new();
+        let mut buf = [0u8; 8192];
+        loop {
+            let mut n_read: u32 = 0;
+            if unsafe {
+                WinHttpReadData(
+                    req.0,
+                    buf.as_mut_ptr().cast(),
+                    buf.len() as u32,
+                    &mut n_read,
+                )
+            } == 0
+            {
+                bail!(
+                    "WinHttpReadData failed ({})",
+                    std::io::Error::last_os_error()
+                );
+            }
+            if n_read == 0 {
+                break;
+            }
+            let n = n_read as usize;
+            if out.len().saturating_add(n) > MAX_HTTP_RESPONSE_BYTES {
+                bail!("download exceeded 256 KB safety limit");
+            }
+            out.extend_from_slice(&buf[..n]);
+        }
+        Ok(out)
+    }
+}
+
+/// Query GitHub Releases API for the latest `Leiifa/Leiifa60-HE` release.
+pub fn check_latest_github_release() -> Result<ReleaseCheck> {
+    #[cfg(windows)]
+    {
+        let body = win_http::https_get(
+            GITHUB_RELEASES_API_URL,
+            Some("Accept: application/vnd.github+json\r\n"),
+        )?;
+        let json = String::from_utf8(body).context("GitHub release response is not valid UTF-8")?;
+        parse_github_release_json(&json)
+    }
+    #[cfg(not(windows))]
+    {
+        bail!("Online update check is supported on Windows")
+    }
+}
+
+/// Download a custom firmware `.bin` asset from an allowed GitHub HTTPS URL,
+/// verify its `IapFileInfo` checksum + Cortex-M4 vectors + Page-0 `MD60` CRC32,
+/// and import it into `%APPDATA%\Leiifa60-HE\firmware\custom.bin`.
+pub fn download_and_import_custom_firmware(url: &str) -> Result<(PathBuf, ParsedIap)> {
+    let _ = parse_allowed_https_url(url)?;
+    #[cfg(windows)]
+    {
+        let bytes = win_http::https_get(url, Some("Accept: application/octet-stream\r\n"))?;
+        FirmwareSlot::CustomLibhmk.import_verified_bytes(&bytes)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = url;
+        bail!("Online update check is supported on Windows")
+    }
 }
 
 fn or_check(pkt: &[u8; 64]) -> u8 {
@@ -630,20 +1166,20 @@ mod tests {
 
     #[test]
     fn valid_synthetic_custom_passes() {
-        let parsed = parse_and_verify_bytes(&make_synthetic_custom(false, false), PathBuf::from("test.bin"), true).unwrap();
+        let parsed = parse_and_verify_bytes(&make_synthetic_custom(false, false), true, PathBuf::from("test.bin")).unwrap();
         assert_eq!(parsed.page_count(), 2);
         assert!(parsed.page0_crc32.is_some());
     }
 
     #[test]
     fn rejects_corrupt_page0_crc() {
-        let err = parse_and_verify_bytes(&make_synthetic_custom(true, false), PathBuf::from("test.bin"), true).unwrap_err();
+        let err = parse_and_verify_bytes(&make_synthetic_custom(true, false), true, PathBuf::from("test.bin")).unwrap_err();
         assert!(format!("{err:#}").contains("MD60 Page-0 self-CRC32 mismatch"));
     }
 
     #[test]
     fn rejects_infinite_loop_hardfault() {
-        let err = parse_and_verify_bytes(&make_synthetic_custom(false, true), PathBuf::from("test.bin"), true).unwrap_err();
+        let err = parse_and_verify_bytes(&make_synthetic_custom(false, true), true, PathBuf::from("test.bin")).unwrap_err();
         assert!(format!("{err:#}").contains("infinite loop"));
     }
 
@@ -657,7 +1193,7 @@ mod tests {
             let v = if i == 1 { APP_BASE + 0x201 } else { APP_BASE + 0x51 };
             payload[8 + i * 4..12 + i * 4].copy_from_slice(&v.to_le_bytes());
         }
-        let err = parse_and_verify_bytes(&pack_iap_container(&payload), PathBuf::from("odd.bin"), true).unwrap_err();
+        let err = parse_and_verify_bytes(&pack_iap_container(&payload), true, PathBuf::from("odd.bin")).unwrap_err();
         assert!(format!("{err:#}").contains("extends past payload end"));
     }
 
@@ -671,5 +1207,87 @@ mod tests {
             let parsed = parse_and_verify_file(&p, true).expect("custom Stage 4 image valid");
             assert!(parsed.page0_crc32.is_some());
         }
+    }
+
+    #[test]
+    fn embedded_custom_firmware_passes_full_verification() {
+        let parsed = parse_and_verify_bytes(
+            EMBEDDED_CUSTOM_IAP,
+            true,
+            PathBuf::from("embedded:mad60he-v2-stage4-rgb-iap.bin"),
+        )
+        .expect("embedded v2.11 custom firmware must pass full verification");
+        assert_eq!(parsed.ver_major, 0x02);
+        assert_eq!(parsed.ver_minor, 0x11);
+        assert_eq!(parsed.version_string(), "2.11");
+        assert_eq!(bcd_version_key(parsed.ver_major, parsed.ver_minor), (2, 11));
+        assert!(parsed.page0_crc32.is_some());
+    }
+
+    #[test]
+    fn bcd_version_and_tag_parsing() {
+        assert_eq!(bcd_version_key(0x02, 0x09), (2, 9));
+        assert_eq!(bcd_version_key(0x02, 0x10), (2, 10));
+        assert_eq!(bcd_version_key(0x02, 0x11), (2, 11));
+        assert!(bcd_version_key(0x02, 0x11) > bcd_version_key(0x02, 0x10));
+        assert!(bcd_version_key(0x02, 0x10) > bcd_version_key(0x02, 0x09));
+
+        assert_eq!(parse_version_tag("v2.11"), Some((2, 11)));
+        assert_eq!(parse_version_tag("2.11"), Some((2, 11)));
+        assert_eq!(parse_version_tag("v2.10.1"), Some((2, 10)));
+        assert_eq!(parse_version_tag("V2.09-beta"), Some((2, 9)));
+        assert_eq!(parse_version_tag(""), None);
+        assert_eq!(parse_version_tag("v2"), None);
+        assert_eq!(parse_version_tag("latest"), None);
+    }
+
+    #[test]
+    fn parse_github_release_json_extracts_iap_asset() {
+        let sample = r#"{
+            "tag_name": "v2.12",
+            "html_url": "https://github.com/Leiifa/Leiifa60-HE/releases/tag/v2.12",
+            "body": "\nBoard Health Telemetry & Embedded Portable Firmware\nSecond line details",
+            "assets": [
+                {
+                    "name": "leiifa60-he.exe",
+                    "browser_download_url": "https://github.com/Leiifa/Leiifa60-HE/releases/download/v2.12/leiifa60-he.exe"
+                },
+                {
+                    "name": "mad60he-v2-stage4-rgb-iap.bin",
+                    "browser_download_url": "https://github.com/Leiifa/Leiifa60-HE/releases/download/v2.12/mad60he-v2-stage4-rgb-iap.bin"
+                }
+            ]
+        }"#;
+        let rc = parse_github_release_json(sample).unwrap();
+        assert_eq!(rc.tag, "v2.12");
+        assert_eq!(rc.release_url, "https://github.com/Leiifa/Leiifa60-HE/releases/tag/v2.12");
+        assert_eq!(rc.firmware_asset_name.as_deref(), Some("mad60he-v2-stage4-rgb-iap.bin"));
+        assert_eq!(
+            rc.firmware_asset_url.as_deref(),
+            Some("https://github.com/Leiifa/Leiifa60-HE/releases/download/v2.12/mad60he-v2-stage4-rgb-iap.bin")
+        );
+        assert_eq!(rc.release_version, Some((2, 12)));
+        assert_eq!(rc.summary, "Board Health Telemetry & Embedded Portable Firmware");
+
+        // Fallback to any -iap.bin asset and default release URL when html_url is omitted
+        let fallback_json = r#"{
+            "tag_name": "v2.13",
+            "assets": [
+                {
+                    "name": "custom-alt-iap.bin",
+                    "browser_download_url": "https://github.com/Leiifa/Leiifa60-HE/releases/download/v2.13/custom-alt-iap.bin"
+                }
+            ]
+        }"#;
+        let rc2 = parse_github_release_json(fallback_json).unwrap();
+        assert_eq!(rc2.release_url, GITHUB_RELEASES_URL);
+        assert_eq!(rc2.firmware_asset_name.as_deref(), Some("custom-alt-iap.bin"));
+        assert_eq!(rc2.summary, "Latest GitHub release");
+
+        // URL host allowlist checks
+        assert!(parse_allowed_https_url("https://api.github.com/repos/Leiifa/Leiifa60-HE/releases/latest").is_ok());
+        assert!(parse_allowed_https_url("https://release-assets.githubusercontent.com/a/b?x=1").is_ok());
+        assert!(parse_allowed_https_url("http://github.com/Leiifa/Leiifa60-HE").is_err());
+        assert!(parse_allowed_https_url("https://evil.example.com/firmware.bin").is_err());
     }
 }

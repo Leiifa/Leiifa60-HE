@@ -92,6 +92,10 @@ int main(void) {
 #endif
 #endif
 
+#if !(defined(MAD60HE_BRINGUP_USB_ONLY) && MAD60HE_BRINGUP_USB_ONLY)
+  bool was_suspended = false;
+#endif
+
   while (1) {
 #if defined(MAD60HE_V2_SAFE_BOOT)
     board_watchdog_feed();
@@ -128,6 +132,15 @@ int main(void) {
 #endif
 
     tud_task();
+#if !(defined(MAD60HE_BRINGUP_USB_ONLY) && MAD60HE_BRINGUP_USB_ONLY)
+    {
+      const bool is_suspended = tud_suspended();
+      if (is_suspended != was_suspended) {
+        was_suspended = is_suspended;
+        analog_set_suspended(was_suspended, board_usb_remote_wakeup_enabled());
+      }
+    }
+#endif
     hid_task();
 
     command_task();
@@ -140,6 +153,25 @@ int main(void) {
 #if defined(MAD60HE_V2_RGB_ENABLED) && MAD60HE_V2_RGB_ENABLED
     rgb_task();
 #endif
+#endif
+
+#if defined(__arm__) && defined(MAD60HE_V2_SAFE_BOOT)
+    __asm__ volatile("cpsid i" ::: "memory");
+    const bool can_sleep =
+        !tud_task_event_ready() &&
+        !command_has_pending() &&
+        !hid_has_pending_reports()
+#if !(defined(MAD60HE_BRINGUP_USB_ONLY) && MAD60HE_BRINGUP_USB_ONLY)
+        && !matrix_has_new_frame()
+#if defined(MAD60HE_V2_RGB_ENABLED) && MAD60HE_V2_RGB_ENABLED
+        && !rgb_needs_immediate_poll()
+#endif
+#endif
+        ;
+    if (can_sleep) {
+      board_sleep_wfi();
+    }
+    __asm__ volatile("cpsie i" ::: "memory");
 #endif
   }
 

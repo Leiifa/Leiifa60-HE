@@ -34,11 +34,11 @@ use madctl::features::keymap::{
 };
 use madctl::features::lighting::{self, Effect, Rgb};
 use madctl::features::performance::{self as perf, TravelLimits};
-use madctl::iap::{self, FirmwareSlot, ParsedIap, UsbMode};
+use madctl::iap::{self, FirmwareCandidate, FirmwareSlot, ParsedIap, ReleaseCheck, UsbMode};
 use madctl::libhmk::{
-    Actuation, AdvancedKey, AdvancedKeyData, GamepadOptions, LibhmkBackup, LibhmkDevice, LibhmkOptions, LibhmkStatus,
-    MacroNode, NUM_ADVANCED_KEYS, NUM_KEYS, NUM_LAYERS, RGB_LED_COUNT, RGB_MAX_LAYERS, RgbColor, RgbGlobalState,
-    RgbIndicators, RgbLayer,
+    Actuation, AdvancedKey, AdvancedKeyData, BoardHealth, GamepadOptions, LibhmkBackup, LibhmkDevice, LibhmkOptions,
+    LibhmkStatus, MacroNode, NUM_ADVANCED_KEYS, NUM_KEYS, NUM_LAYERS, RGB_LED_COUNT, RGB_MAX_LAYERS, RgbColor,
+    RgbGlobalState, RgbIndicators, RgbLayer,
 };
 use madctl::proto::{self, COLS, LiveKey, Rt};
 use madctl::switch_check::{CalProgress, SwingMeter};
@@ -364,6 +364,8 @@ pub struct SliderDrag {
     pub vertical: bool,
 }
 
+type HealthReading = Option<(BoardHealth, Option<f64>)>;
+
 pub struct Leiifa {
     worker: Worker,
     pub conn: ConnInfo,
@@ -480,10 +482,16 @@ pub struct Leiifa {
     pub libhmk_recal_needed: BTreeSet<usize>,
     libhmk_task: Option<Task<LibhmkStatus>>,
     libhmk_sw_task: Option<Task<()>>,
+    health_task: Option<Task<HealthReading>>,
+    pub health_busy: bool,
     fw_task: Option<Task<String>>,
     pub fw_progress: Arc<Mutex<Option<String>>>,
     pub fw_confirm: Option<(FirmwareSlot, ParsedIap, String)>,
     pub fw_slot_paths: [Option<PathBuf>; 2],
+    pub fw_custom_best: Option<FirmwareCandidate>,
+    pub update_check_busy: bool,
+    pub update_dl_busy: bool,
+    pub update_status: Option<Result<ReleaseCheck, String>>,
     pub custom_fw_version: Option<String>,
     cal_key_lock: Option<CalKeyLock>,
     win_active: bool,
@@ -907,8 +915,11 @@ impl Leiifa {
             libhmk_hex_editing: None, libhmk_rgb_editing: None,
             libhmk_fetch_failed: false, libhmk_confirm_action: None, libhmk_cal: None,
             libhmk_switch_types: load_libhmk_switch_types(), libhmk_recal_needed: BTreeSet::new(),
-            libhmk_task: None, libhmk_sw_task: None, fw_task: None, fw_progress: Arc::new(Mutex::new(None)),
+            libhmk_task: None, libhmk_sw_task: None, health_task: None, health_busy: false,
+            fw_task: None, fw_progress: Arc::new(Mutex::new(None)),
             fw_confirm: None, fw_slot_paths: [FirmwareSlot::StockHe101.locate(), FirmwareSlot::CustomLibhmk.locate()],
+            fw_custom_best: FirmwareSlot::CustomLibhmk.resolve_best(),
+            update_check_busy: false, update_dl_busy: false, update_status: None,
             custom_fw_version: load_custom_fw_version(), cal_key_lock: None, win_active: true,
             backups: initial_backups, backup_selected: initial_backup_sel, backup_confirm: None,
             backup_save_task: None, backup_restore_custom_task: None, backup_restore_stock_task: None,
@@ -968,14 +979,22 @@ impl Leiifa {
         self.libhmk_fetch_failed = false;
         self.libhmk_cal = None;
         self.libhmk_sw_task = None;
+        self.health_task = None;
+        self.health_busy = false;
     }
 
-    fn apply_libhmk_status(&mut self, st: LibhmkStatus, force_replace: bool, reset_ui: bool) {
+    fn apply_libhmk_status(&mut self, mut st: LibhmkStatus, force_replace: bool, reset_ui: bool) {
         if let Some(hw_sw) = st.switch_types
             && self.libhmk_switch_types != hw_sw
         {
             self.libhmk_switch_types = hw_sw;
             save_libhmk_switch_types(&self.libhmk_switch_types);
+        }
+        let prev_hz = (!reset_ui)
+            .then(|| self.libhmk.as_ref().and_then(|cur| cur.measured_scan_hz))
+            .flatten();
+        if st.measured_scan_hz.is_none() && st.health.is_some() {
+            st.measured_scan_hz = prev_hz;
         }
         let profile_changed = self.libhmk_stored.as_ref().is_some_and(|s| s.profile != st.profile);
         if reset_ui || self.libhmk_stored.is_none() || profile_changed {
@@ -988,10 +1007,16 @@ impl Leiifa {
         } else if !force_replace && self.libhmk_is_dirty() {
             let cal = st.key_cal;
             let sw = st.switch_types;
+            let health = st.health.take();
+            let scan_hz = st.measured_scan_hz.take();
             self.libhmk_stored = Some(st);
             if let Some(d) = self.libhmk.as_mut() {
                 d.key_cal = cal;
                 d.switch_types = sw;
+                d.health = health;
+                if scan_hz.is_some() {
+                    d.measured_scan_hz = scan_hz;
+                }
             }
         } else {
             self.libhmk_stored = Some(st.clone());
@@ -1140,6 +1165,12 @@ impl Leiifa {
                                 self.apply_libhmk_status(st, false, false);
                             }
                         }
+                        if self.libhmk.as_ref().is_some_and(|s| s.health.is_some() && s.measured_scan_hz.is_none())
+                            && !self.health_busy
+                            && !self.calibrating()
+                        {
+                            self.refresh_board_health(cx);
+                        }
                     }
                 }
                 Err(e) => {
@@ -1166,6 +1197,24 @@ impl Leiifa {
             self.libhmk_sw_task = None;
             if let Err(e) = r {
                 self.toast(true, "Could not save switch types to keyboard", vec![e], cx);
+            }
+        }
+        if let Some(r) = self.health_task.as_mut().and_then(|t| t.take()) {
+            self.health_task = None;
+            self.health_busy = false;
+            match r {
+                Ok(Some((health, scan_hz))) => {
+                    if let Some(d) = self.libhmk.as_mut() {
+                        d.health = Some(health);
+                        d.measured_scan_hz = scan_hz;
+                    }
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    if self.conn.usb_mode == UsbMode::CustomLibhmk {
+                        self.toast(true, "Could not read board health", vec![e], cx);
+                    }
+                }
             }
         }
         if let Some(r) = self.fw_task.as_mut().and_then(|t| t.take()) {
@@ -1667,9 +1716,11 @@ impl Leiifa {
     }
 
     fn swap_libhmk_draft(&mut self, mut next: LibhmkStatus) -> Option<LibhmkStatus> {
-        if let Some(cur) = self.libhmk.as_ref() {
+        if let Some(cur) = self.libhmk.as_mut() {
             next.key_cal = cur.key_cal;
             next.version = cur.version;
+            next.health = cur.health.take();
+            next.measured_scan_hz = cur.measured_scan_hz.take();
         }
         let prev = self.libhmk.replace(next);
         self.libhmk_sync_hsv_from_status();
@@ -1772,6 +1823,15 @@ impl Leiifa {
         if self.libhmk_task.is_some() || self.fw_task.is_some() { return; }
         self.libhmk_op = Some(LibhmkOp::Refresh);
         self.libhmk_task = Some(self.worker.spawn_libhmk_dev(|dev| dev.read_status()));
+    }
+
+    pub fn refresh_board_health(&mut self, cx: &mut Context<Self>) {
+        if self.health_busy || self.busy() || self.calibrating() || self.conn.usb_mode != UsbMode::CustomLibhmk {
+            return;
+        }
+        self.health_busy = true;
+        self.health_task = Some(self.worker.spawn_libhmk_dev(|dev| dev.measure_health(200)));
+        cx.notify();
     }
 
     pub fn libhmk_apply_preset(&mut self, preset_id: u8, cx: &mut Context<Self>) {
@@ -2486,7 +2546,7 @@ impl Leiifa {
 
     pub fn import_stock_firmware(&mut self, cx: &mut Context<Self>) {
         if self.busy() || self.calibrating() { return; }
-        let Some(src) = pick_firmware_bin_file() else { return };
+        let Some(src) = pick_firmware_bin_file("Select official MAD60 HE V2 Stock firmware (.bin)") else { return };
         match FirmwareSlot::StockHe101.import_verified(&src) {
             Ok((dst, parsed)) => {
                 self.refresh_fw_slot_paths();
@@ -2505,6 +2565,106 @@ impl Leiifa {
         }
     }
 
+    pub fn import_custom_firmware(&mut self, cx: &mut Context<Self>) {
+        if self.busy() || self.calibrating() || self.update_dl_busy { return; }
+        let Some(src) = pick_firmware_bin_file("Select LeiifaMLv2 custom firmware (.bin)") else { return };
+        match FirmwareSlot::CustomLibhmk.import_verified(&src) {
+            Ok((dst, parsed)) => {
+                self.refresh_fw_slot_paths();
+                self.toast(
+                    false,
+                    format!("Loaded LeiifaMLv2 v{}", parsed.version_string()),
+                    vec![
+                        format!("Verified {} pages with built-in crash recovery.", parsed.page_count()),
+                        format!("Saved locally at {}.", dst.display()),
+                    ],
+                    cx,
+                );
+                cx.notify();
+            }
+            Err(e) => self.toast(true, "Invalid LeiifaMLv2 firmware image", vec![format!("{e:#}")], cx),
+        }
+    }
+
+    pub fn check_github_updates(&mut self, cx: &mut Context<Self>) {
+        if self.update_check_busy || self.update_dl_busy { return; }
+        self.update_check_busy = true;
+        cx.notify();
+        let (tx, rx) = futures::channel::oneshot::channel();
+        std::thread::spawn(move || {
+            let res = iap::check_latest_github_release().map_err(|e| format!("{e:#}"));
+            let _ = tx.send(res);
+        });
+        cx.spawn(async move |this, cx| {
+            let res = match rx.await {
+                Ok(r) => r,
+                Err(_) => Err("Update check was interrupted.".into()),
+            };
+            let _ = this.update(cx, |s, cx| {
+                s.update_check_busy = false;
+                match &res {
+                    Ok(rel) => {
+                        let local_ver = s.fw_custom_best.as_ref()
+                            .map(|c| iap::bcd_version_key(c.parsed.ver_major, c.parsed.ver_minor));
+                        let has_newer = matches!((rel.release_version, local_ver), (Some(rv), Some(lv)) if rv > lv)
+                            || (rel.release_version.is_some() && local_ver.is_none());
+                        if has_newer {
+                            s.toast(
+                                false,
+                                format!("New release {} available on GitHub", rel.tag),
+                                vec!["Click Download & Verify .bin in General Settings → Firmware.".into()],
+                                cx,
+                            );
+                        } else {
+                            s.toast(
+                                false,
+                                format!("Up to date ({})", rel.tag),
+                                vec!["You already have the latest LeiifaMLv2 firmware.".into()],
+                                cx,
+                            );
+                        }
+                    }
+                    Err(e) => s.toast(true, "Could not check GitHub for updates", vec![e.clone()], cx),
+                }
+                s.update_status = Some(res);
+                cx.notify();
+            });
+        }).detach();
+    }
+
+    pub fn download_github_firmware(&mut self, url: String, cx: &mut Context<Self>) {
+        if self.update_dl_busy || self.busy() || self.calibrating() { return; }
+        self.update_dl_busy = true;
+        cx.notify();
+        let (tx, rx) = futures::channel::oneshot::channel();
+        std::thread::spawn(move || {
+            let res = iap::download_and_import_custom_firmware(&url).map_err(|e| format!("{e:#}"));
+            let _ = tx.send(res);
+        });
+        cx.spawn(async move |this, cx| {
+            let res = match rx.await {
+                Ok(r) => r,
+                Err(_) => Err("Firmware download was interrupted.".into()),
+            };
+            let _ = this.update(cx, |s, cx| {
+                s.update_dl_busy = false;
+                match res {
+                    Ok((_dst, parsed)) => {
+                        s.refresh_fw_slot_paths();
+                        s.toast(
+                            false,
+                            format!("Downloaded & verified LeiifaMLv2 v{}", parsed.version_string()),
+                            vec!["Click Update in General Settings → Firmware to flash your keyboard.".into()],
+                            cx,
+                        );
+                    }
+                    Err(e) => s.toast(true, "Firmware download failed", vec![e], cx),
+                }
+                cx.notify();
+            });
+        }).detach();
+    }
+
     pub fn save_stock_default_config(&mut self, cx: &mut Context<Self>) {
         if self.busy() || self.calibrating() || self.conn.usb_mode != UsbMode::StockHe101 { return; }
         let backup_path = iap::app_default_stock_backup_path();
@@ -2520,27 +2680,43 @@ impl Leiifa {
 
     pub fn ask_flash_firmware(&mut self, slot: FirmwareSlot, cx: &mut Context<Self>) {
         if self.busy() || self.calibrating() { return; }
-        let Some(path) = slot.locate() else {
-            let msg = if slot == FirmwareSlot::StockHe101 {
-                "Click \"Import Stock .bin…\" to load and verify your official MAD60 HE V2 stock firmware.".to_string()
-            } else {
-                format!("Expected {}", slot.default_rel_path())
+        let parsed = if slot == FirmwareSlot::CustomLibhmk {
+            self.fw_custom_best = FirmwareSlot::CustomLibhmk.resolve_best();
+            let Some(cand) = self.fw_custom_best.as_ref() else {
+                self.toast(
+                    true,
+                    "Firmware image not available",
+                    vec!["Click \"Load .bin…\" to load and verify a LeiifaMLv2 firmware file.".into()],
+                    cx,
+                );
+                return;
             };
-            self.toast(true, "Firmware file not found", vec![msg], cx);
-            return;
+            cand.parsed.clone()
+        } else {
+            let Some(path) = slot.locate() else {
+                self.toast(
+                    true,
+                    "Firmware file not found",
+                    vec!["Click \"Import Stock .bin…\" to load and verify your official MAD60 HE V2 stock firmware.".into()],
+                    cx,
+                );
+                return;
+            };
+            match iap::parse_and_verify_file(&path, false) {
+                Ok(p) => p,
+                Err(e) => {
+                    self.toast(true, "Firmware image failed safety verification", vec![format!("{e:#}")], cx);
+                    return;
+                }
+            }
         };
         let power = match iap::check_power_safety() {
             Ok(msg) => msg,
             Err(e) => { self.toast(true, "Power safety check failed", vec![format!("{e:#}")], cx); return; }
         };
-        match iap::parse_and_verify_file(&path, slot.is_custom()) {
-            Ok(parsed) => {
-                self.fw_confirm = Some((slot, parsed, power));
-                self.open_dialog(Dialog::FlashFirmware);
-                cx.notify();
-            }
-            Err(e) => self.toast(true, "Firmware image failed safety verification", vec![format!("{e:#}")], cx),
-        }
+        self.fw_confirm = Some((slot, parsed, power));
+        self.open_dialog(Dialog::FlashFirmware);
+        cx.notify();
     }
 
     pub fn confirm_flash_firmware(&mut self, cx: &mut Context<Self>) {
@@ -2623,6 +2799,7 @@ impl Leiifa {
 
     pub fn refresh_fw_slot_paths(&mut self) {
         self.fw_slot_paths = [FirmwareSlot::StockHe101.locate(), FirmwareSlot::CustomLibhmk.locate()];
+        self.fw_custom_best = FirmwareSlot::CustomLibhmk.resolve_best();
     }
 
     pub fn reconnect(&mut self, cx: &mut Context<Self>) {
@@ -3651,7 +3828,7 @@ impl Render for Leiifa {
 }
 
 #[cfg(windows)]
-fn pick_firmware_bin_file() -> Option<PathBuf> {
+fn pick_firmware_bin_file(dialog_title: &str) -> Option<PathBuf> {
     use std::ffi::{OsString, c_void};
     use std::os::windows::ffi::OsStringExt;
 
@@ -3669,7 +3846,7 @@ fn pick_firmware_bin_file() -> Option<PathBuf> {
     unsafe extern "system" { fn GetOpenFileNameW(lpofn: *mut OpenFileNameW) -> i32; }
 
     let filter: Vec<u16> = "Firmware Images (*.bin)\0*.bin\0All Files (*.*)\0*.*\0\0".encode_utf16().collect();
-    let title: Vec<u16> = "Select official MAD60 HE V2 Stock firmware (.bin)\0".encode_utf16().collect();
+    let title: Vec<u16> = dialog_title.encode_utf16().chain(std::iter::once(0)).collect();
     let mut file_buf = vec![0u16; 1024];
     let mut ofn = OpenFileNameW {
         l_struct_size: std::mem::size_of::<OpenFileNameW>() as u32,
@@ -3688,7 +3865,7 @@ fn pick_firmware_bin_file() -> Option<PathBuf> {
 }
 
 #[cfg(not(windows))]
-fn pick_firmware_bin_file() -> Option<PathBuf> { None }
+fn pick_firmware_bin_file(_dialog_title: &str) -> Option<PathBuf> { None }
 
 #[cfg(windows)]
 mod single_instance {
