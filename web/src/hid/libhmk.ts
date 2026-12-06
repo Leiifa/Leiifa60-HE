@@ -158,6 +158,8 @@ export interface BoardHealth {
   tempDeciC: number;
   sysclkMhz: number;
   brownoutActive: boolean;
+  /** Firmware minor revision encoded in `analog_health_t.reserved` (`0` = v2.11, `12` = v2.12, ...). */
+  fwMinor?: number;
   frameSeq: number;
 }
 
@@ -279,11 +281,23 @@ export function detectCustomReleaseVersion(
   const hint = typeof flashedReleaseHint === 'string' && flashedReleaseHint.trim() ? flashedReleaseHint.trim() : null;
 
   if (status.health !== null && status.health !== undefined) {
+    const rawFwMinor =
+      typeof status.health === 'object' &&
+      status.health !== null &&
+      'fwMinor' in status.health &&
+      typeof (status.health as { fwMinor?: unknown }).fwMinor === 'number'
+        ? (status.health as { fwMinor: number }).fwMinor
+        : 0;
+    const detected = rawFwMinor >= 12 ? `v2.${rawFwMinor}` : 'v2.11';
+    const releaseVersion = hint ?? detected;
+    const isLatest =
+      rawFwMinor >= 12 ||
+      (hint !== null && /^v?2\.(1[2-9]|[2-9]\d)/i.test(hint));
     return {
-      releaseVersion: hint ?? 'v2.11',
+      releaseVersion,
       protocolVersion,
       isLatestV209: true,
-      isLatest: true,
+      isLatest,
     };
   }
   if (status.switchTypes !== null && status.switchTypes !== undefined) {
@@ -641,6 +655,7 @@ export function decodeHealthReply(rep: Uint8Array): BoardHealth {
     tempDeciC,
     sysclkMhz: readU16Le(rep, 9),
     brownoutActive: rep[11] !== 0,
+    fwMinor: rep[12],
     frameSeq,
   };
 }

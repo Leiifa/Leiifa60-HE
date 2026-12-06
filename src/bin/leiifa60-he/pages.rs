@@ -1949,7 +1949,7 @@ fn general(app: &Leiifa, cx: &mut Cx) -> impl IntoElement {
     let device_name = if c.product.is_empty() { "MAD60 HE V2" } else { &c.product };
 
     let fw_val = if c.usb_mode == UsbMode::CustomLibhmk {
-        let ver = app.libhmk.as_ref().and_then(|s| s.detected_release_version()).map(str::to_string)
+        let ver = app.libhmk.as_ref().and_then(|s| s.detected_release_version())
             .or_else(|| app.custom_fw_version.as_ref().map(|v| format!("v{v}")))
             .or_else(|| app.libhmk.as_ref().map(|s| format!("v{}.{:02}", s.version >> 8, s.version & 0xFF)));
         match ver {
@@ -2509,12 +2509,12 @@ fn firmware_switcher_card(app: &Leiifa, cx: &mut Cx) -> Div {
     let best_ver = custom_cand.map(|c| c.parsed.version_string());
     let best_ver_key = custom_cand.map(|c| iap::bcd_version_key(c.parsed.ver_major, c.parsed.ver_minor));
     let board_ver_tag = app.libhmk.as_ref().and_then(|s| s.detected_release_version());
-    let board_ver_key = board_ver_tag.and_then(iap::parse_version_tag);
+    let board_ver_key = board_ver_tag.as_deref().and_then(iap::parse_version_tag);
     let update_ready = on_custom && matches!((board_ver_key, best_ver_key), (Some(bk), Some(lk)) if bk < lk);
     let up_to_date = on_custom && matches!((board_ver_key, best_ver_key), (Some(bk), Some(lk)) if bk >= lk);
 
     let custom_pill = if update_ready {
-        let from_tag = board_ver_tag.unwrap_or("older");
+        let from_tag = board_ver_tag.as_deref().unwrap_or("older");
         let to_ver = best_ver.as_deref().unwrap_or("");
         status_pill(format!("UPDATE READY ({from_tag} → v{to_ver})"), WARN, WARN_BG, WARN_BORDER)
     } else if up_to_date {

@@ -1512,10 +1512,10 @@ export function LightingView() {
                 <div className="md:col-span-2 lg:col-span-2 flex flex-col items-center justify-center gap-2 rounded-xl border border-[#1E2430] bg-[#0E1118] p-6 text-center">
                   <StatusPill tone="warn">LeiifaMLv2 v2.09+ Required</StatusPill>
                   <p className="text-[13.5px] font-semibold text-ink">
-                    Upgrade to LeiifaMLv2 v2.11 to enable Caps Lock & Fn Indicators
+                    Upgrade to LeiifaMLv2 v2.12 to enable Caps Lock & Fn Indicators
                   </p>
                   <p className="text-[12px] text-muted max-w-md">
-                    Open the top-level Firmware tab to update to LeiifaMLv2 v2.11. Your existing lighting layers and profiles stay intact.
+                    Open the top-level Firmware tab to update to LeiifaMLv2 v2.12. Your existing lighting layers and profiles stay intact.
                   </p>
                 </div>
               )

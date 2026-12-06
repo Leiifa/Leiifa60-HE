@@ -95,6 +95,11 @@ int main(void) {
 #if !(defined(MAD60HE_BRINGUP_USB_ONLY) && MAD60HE_BRINGUP_USB_ONLY)
   bool was_suspended = false;
 #endif
+#if defined(__arm__) && defined(MAD60HE_V2_SAFE_BOOT)
+  // Stay wide awake (0 ns wake-up delay) for 10 ms after any USB event,
+  // HID report, command, or active key travel before entering idle __WFI().
+  uint32_t last_active_ms = timer_read();
+#endif
 
   while (1) {
 #if defined(MAD60HE_V2_SAFE_BOOT)
@@ -131,6 +136,11 @@ int main(void) {
 #endif
 #endif
 
+#if defined(__arm__) && defined(MAD60HE_V2_SAFE_BOOT)
+    if (tud_task_event_ready()) {
+      last_active_ms = timer_read();
+    }
+#endif
     tud_task();
 #if !(defined(MAD60HE_BRINGUP_USB_ONLY) && MAD60HE_BRINGUP_USB_ONLY)
     {
@@ -138,6 +148,11 @@ int main(void) {
       if (is_suspended != was_suspended) {
         was_suspended = is_suspended;
         analog_set_suspended(was_suspended, board_usb_remote_wakeup_enabled());
+#if defined(__arm__) && defined(MAD60HE_V2_SAFE_BOOT)
+        if (!was_suspended) {
+          last_active_ms = timer_read();
+        }
+#endif
       }
     }
 #endif
@@ -149,6 +164,21 @@ int main(void) {
     if (matrix_scan()) {
       layout_task();
       xinput_task();
+#if defined(__arm__) && defined(MAD60HE_V2_SAFE_BOOT)
+      if (matrix_has_active_travel() || hid_has_pending_reports()) {
+        last_active_ms = timer_read();
+      }
+#endif
+    }
+    // Immediate USB turnaround after scan so incoming 8 kHz Raw HID commands
+    // never wait behind rgb_task() or main-loop wraparound.
+    if (tud_task_event_ready()) {
+#if defined(__arm__) && defined(MAD60HE_V2_SAFE_BOOT)
+      last_active_ms = timer_read();
+#endif
+      tud_task();
+      hid_task();
+      command_task();
     }
 #if defined(MAD60HE_V2_RGB_ENABLED) && MAD60HE_V2_RGB_ENABLED
     rgb_task();
@@ -156,22 +186,26 @@ int main(void) {
 #endif
 
 #if defined(__arm__) && defined(MAD60HE_V2_SAFE_BOOT)
-    __asm__ volatile("cpsid i" ::: "memory");
-    const bool can_sleep =
-        !tud_task_event_ready() &&
-        !command_has_pending() &&
-        !hid_has_pending_reports()
+    const bool allow_idle_sleep =
+        tud_suspended() || (timer_elapsed(last_active_ms) >= 10U);
+    if (allow_idle_sleep) {
+      __asm__ volatile("cpsid i" ::: "memory");
+      const bool can_sleep =
+          !tud_task_event_ready() &&
+          !command_has_pending() &&
+          !hid_has_pending_reports()
 #if !(defined(MAD60HE_BRINGUP_USB_ONLY) && MAD60HE_BRINGUP_USB_ONLY)
-        && !matrix_has_new_frame()
+          && !matrix_has_new_frame()
 #if defined(MAD60HE_V2_RGB_ENABLED) && MAD60HE_V2_RGB_ENABLED
-        && !rgb_needs_immediate_poll()
+          && !rgb_needs_immediate_poll()
 #endif
 #endif
-        ;
-    if (can_sleep) {
-      board_sleep_wfi();
+          ;
+      if (can_sleep) {
+        board_sleep_wfi();
+      }
+      __asm__ volatile("cpsie i" ::: "memory");
     }
-    __asm__ volatile("cpsie i" ::: "memory");
 #endif
   }
 

@@ -337,7 +337,9 @@ fn run_crosstalk(dev: &LibhmkDevice, secs: u64) -> Result<()> {
 
 fn run_bench(dev: &LibhmkDevice, rtt_n: usize, sweeps: usize) -> Result<()> {
     let st = dev.read_status()?;
-    let rel = st.detected_release_version().unwrap_or("v2.10");
+    let rel = st
+        .detected_release_version()
+        .unwrap_or_else(|| "v2.10".to_string());
     println!(
         "=== READ-ONLY LEIIFAMLv2 {rel} LIVE BENCHMARK (hands off keyboard!) ==="
     );

@@ -144,13 +144,13 @@ export const FALLBACK_MANIFEST: FirmwareManifest = {
     dfuPid: '0xDF11',
   },
   custom: {
-    version: 'v2.11',
+    version: 'v2.12',
     file: '/firmware/mad60he-v2-stage4-rgb-iap.bin',
-    size: 53150,
+    size: 53230,
     pages: 26,
-    sha256: 'CB3133D0057ED8E905CC07A436860D30384897508FA911836097C4859C9E6E6E',
+    sha256: 'A4F9CFDE390142CEF8394AC6228D01DF3F9986EA5C77D28C7E9427F338C88583',
     releaseNotes:
-      'LeiifaMLv2 v2.11 runs cooler and quieter at 168 MHz (1.2V) with race-free WFI CPU sleep, zero-IRQ hardware TMR3->ADC scanning, idle-zero RGB & AW20216S hardware shutdown, dynamic GCCR, live Board Health telemetry (0xEE chip temp, 3.3V rail & scan Hz), dynamic onboard switch-type Hall curves, tear-free double-buffered ADC, and Page-0 MD60 self-CRC32.',
+      'LeiifaMLv2 v2.12 fixes the upstream ADC clock divider reset bug for true in-spec 28.0 MHz / ~4.0 kHz Hall scanning (3x lower ADC switching power), adds a 10 ms active-burst grace window for 0 ns wake-up delay and tighter 8 kHz USB turnaround, cuts PC-sleep keypress wake-up latency 20x (2 ms / 500 Hz), fast-paths resting keys in matrix_scan(), enables verified rail-divider brownout protection, and embeds exact firmware version reporting in 0xEE Board Health.',
   },
   stock: {
     version: 'HE 1.01',
@@ -1143,7 +1143,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         addToast(
           'ok',
           'Connected in Stock HE 1.01 mode',
-          'Opened Firmware Hub for backup, verification, and LeiifaMLv2 v2.11 upgrade.',
+          'Opened Firmware Hub for backup, verification, and LeiifaMLv2 v2.12 upgrade.',
         );
       } else if (detectedMode === 'bootloader') {
         setDraftState(null);
@@ -1151,7 +1151,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         addToast(
           'warn',
           'Bootloader Recovery Mode (373B:210D)',
-          'Ready to flash verified LeiifaMLv2 v2.11 or user-supplied Stock HE 1.01.',
+          'Ready to flash verified LeiifaMLv2 v2.12 or user-supplied Stock HE 1.01.',
         );
       }
     },

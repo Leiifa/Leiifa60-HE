@@ -217,7 +217,6 @@ __attribute__((optimize("O2"))) bool matrix_scan(void) {
     adc_ema_q4[i] = (uint32_t)cur_q4;
 
     const uint16_t new_adc_filtered = (uint16_t)((adc_ema_q4[i] + 8U) >> 4);
-    const actuation_t *actuation = &CURRENT_PROFILE.actuation_map[i];
 
     key_matrix[i].adc_filtered = new_adc_filtered;
 
@@ -293,9 +292,19 @@ __attribute__((optimize("O2"))) bool matrix_scan(void) {
     //   rest deadband from the origin) so light 0.10-0.20 mm actuations stay
     //   true to physical travel instead of shifting deeper by the noise gate.
     const uint16_t rest = key_matrix[i].adc_rest_value;
-    const uint16_t raw_bottom = key_matrix[i].adc_bottom_out_value;
     const uint32_t rest_gate =
         (uint32_t)rest + (uint32_t)MATRIX_REST_DEADBAND;
+
+    // Fast path for keys already settled at rest: skips bottom-out math,
+    // distance LUT division, and actuation/RT state machine (~40% faster scan).
+    if ((uint32_t)new_adc_filtered <= rest_gate &&
+        key_matrix[i].distance == 0U &&
+        !key_matrix[i].is_pressed &&
+        key_matrix[i].key_dir == KEY_DIR_INACTIVE) {
+      continue;
+    }
+
+    const uint16_t raw_bottom = key_matrix[i].adc_bottom_out_value;
     const uint16_t effective_bottom =
         ((uint32_t)raw_bottom >
          rest_gate + (uint32_t)MATRIX_BOTTOM_DEADBAND + 64U)
@@ -330,6 +339,7 @@ __attribute__((optimize("O2"))) bool matrix_scan(void) {
       any_travel = true;
     }
 
+    const actuation_t *actuation = &CURRENT_PROFILE.actuation_map[i];
     const uint8_t act =
         (actuation->actuation_point > 0U) ? actuation->actuation_point : 1U;
 

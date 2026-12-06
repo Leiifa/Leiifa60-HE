@@ -73,6 +73,8 @@ pub struct BoardHealth {
     pub temp_deci_c: i16,
     pub sysclk_mhz: u16,
     pub brownout_active: bool,
+    /// Firmware minor revision encoded in `analog_health_t.reserved` (`0` = v2.11, `12` = v2.12, ...).
+    pub fw_minor: u8,
     pub frame_seq: u32,
 }
 
@@ -105,6 +107,7 @@ pub fn decode_health_reply(rep: &[u8]) -> Result<BoardHealth> {
         temp_deci_c: i16::from_le_bytes([rep[7], rep[8]]),
         sysclk_mhz: u16::from_le_bytes([rep[9], rep[10]]),
         brownout_active: rep[11] != 0,
+        fw_minor: rep[12],
         frame_seq: u32::from_le_bytes([rep[13], rep[14], rep[15], rep[16]]),
     })
 }
@@ -958,17 +961,21 @@ pub struct LibhmkStatus {
 
 impl LibhmkStatus {
     /// Detect the Custom Firmware release string from probed HID capabilities.
-    pub fn detected_release_version(&self) -> Option<&'static str> {
-        if self.health.is_some() {
-            Some("v2.11")
+    pub fn detected_release_version(&self) -> Option<String> {
+        if let Some(h) = self.health {
+            if h.fw_minor >= 12 {
+                Some(format!("v2.{}", h.fw_minor))
+            } else {
+                Some("v2.11".to_string())
+            }
         } else if self.switch_types.is_some() {
-            Some("v2.10")
+            Some("v2.10".to_string())
         } else if self.indicators.is_some() {
-            Some("v2.09")
+            Some("v2.09".to_string())
         } else if self.key_cal.is_some() {
-            Some("v2.04–v2.08")
+            Some("v2.04–v2.08".to_string())
         } else if self.rgb.is_some() {
-            Some("v2.00–v2.03")
+            Some("v2.00–v2.03".to_string())
         } else {
             None
         }
@@ -2275,11 +2282,12 @@ mod tests {
         draft.key_cal = Some([KeyCalInfo { live_span: 1200, saved_span: 1200 }; NUM_KEYS]);
         draft.health = Some(BoardHealth {
             vdda_mv: 3304,
-            pb0_adc: 2048,
-            pa4_adc: 1990,
+            pb0_adc: 2485,
+            pa4_adc: 3054,
             temp_deci_c: 375,
             sysclk_mhz: 168,
             brownout_active: false,
+            fw_minor: 12,
             frame_seq: 42_000,
         });
         draft.measured_scan_hz = Some(3015.5);
@@ -2671,9 +2679,9 @@ mod tests {
             health: None,
             measured_scan_hz: None,
         };
-        assert_eq!(st.detected_release_version(), Some("v2.10"));
+        assert_eq!(st.detected_release_version().as_deref(), Some("v2.10"));
         st.switch_types = None;
-        assert_eq!(st.detected_release_version(), Some("v2.09"));
+        assert_eq!(st.detected_release_version().as_deref(), Some("v2.09"));
     }
 
     #[test]
@@ -2740,10 +2748,14 @@ mod tests {
             health: Some(h),
             measured_scan_hz: Some(3015.0),
         };
-        assert_eq!(st.detected_release_version(), Some("v2.11"));
+        assert_eq!(st.detected_release_version().as_deref(), Some("v2.11"));
+        let mut h12 = h;
+        h12.fw_minor = 12;
+        st.health = Some(h12);
+        assert_eq!(st.detected_release_version().as_deref(), Some("v2.12"));
         st.health = None;
-        assert_eq!(st.detected_release_version(), Some("v2.10"));
+        assert_eq!(st.detected_release_version().as_deref(), Some("v2.10"));
         st.switch_types = None;
-        assert_eq!(st.detected_release_version(), Some("v2.09"));
+        assert_eq!(st.detected_release_version().as_deref(), Some("v2.09"));
     }
 }

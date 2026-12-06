@@ -314,7 +314,7 @@ export function LandingView({
 
         <div className="flex items-center gap-4 sm:gap-5 text-[12.5px]">
           <span className="font-mono text-[12px] text-faint">
-            LeiifaMLv2 v2.11 · WebHID
+            LeiifaMLv2 v2.12 · WebHID
           </span>
           <button
             type="button"

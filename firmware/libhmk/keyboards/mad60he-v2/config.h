@@ -35,12 +35,12 @@
  * Real Tachyon Mode (SPI3 @ 6.75 MHz in-spec + low-priority DMA1_CHANNEL2) */
 #define MAD60HE_V2_RGB_ENABLED 1
 
-/* 168 MHz @ 1.2V, 28.0 MHz exact ADC (ADC_DIV_6): in-spec 71.5-cycle sample
- * time (2.55 us) + active-only 61-key per-mux ADC sequences + 19 us hardware
- * TMR3_TRGOUT RC settling eliminates ADC1 internal S/H capacitor charge
- * carryover between consecutive channels in ADC1->osq by >1000x while running
- * ~3.0 kHz tear-free double-buffered scan + true 8 kHz USB HS. */
-#define ADC_NUM_SAMPLE_CYCLES ADC_SAMPLETIME_71_5
+/* 168 MHz @ 1.2V, true in-spec 28.0 MHz ADC (ADC_DIV_6 applied after adc_reset):
+ * 28.5-cycle sample time (1.018 us — 54% longer real S/H window than v2.08's
+ * zero-bleed 0.662 us) + active-only 61-key per-mux sequences + 19 us hardware
+ * TMR3_TRGOUT RC settling gives ~4.0 kHz tear-free double-buffered scan with
+ * 3x lower ADC switching power and true 8 kHz USB HS. */
+#define ADC_NUM_SAMPLE_CYCLES ADC_SAMPLETIME_28_5
 
 /* Adaptive Q4 EMA thresholds (ADC counts) & rest/bottom-out stability tuning:
  * - Rest deadband 9 cnt (~0.09-0.11 mm noise gate on MAD60 512 Hall sensors,

@@ -1050,13 +1050,13 @@ export function SettingsBackupView() {
           </CardTitle>
 
           <div className="border-t border-[#1E2430] pt-1">
-            <SpecRow label="Bundled Firmware" value="LeiifaMLv2 v2.11 (168 MHz · MD60 CRC32)" mono />
+            <SpecRow label="Bundled Firmware" value="LeiifaMLv2 v2.12 (168 MHz · MD60 CRC32)" mono />
             <SpecRow label="Factory Bootloader" value="373B:210D (Never erased)" mono />
             <SpecRow label="Stock Revert" value="Official CDN + Local Verify" last />
           </div>
 
           <p className="text-[12px] leading-relaxed text-muted">
-            Switch between LeiifaMLv2 v2.11 and verified Stock HE 1.01, save your Stock backup, or
+            Switch between LeiifaMLv2 v2.12 and verified Stock HE 1.01, save your Stock backup, or
             recover from Bootloader Mode cleanly.
           </p>
 

@@ -134,7 +134,7 @@ typedef struct __attribute__((packed)) {
   int16_t temp_deci_c;
   uint16_t sysclk_mhz;
   uint8_t brownout_active;
-  uint8_t reserved;
+  uint8_t reserved; // Firmware minor revision (0 = v2.11, 12 = v2.12, ...)
   uint32_t frame_seq;
 } analog_health_t;
 
@@ -158,8 +158,8 @@ bool analog_is_brownout(void);
  * @brief Transition ADC/TMR3 scanning between active, low-rate wake, and off
  *
  * @param suspended True when USB is suspended, false when active
- * @param low_rate_wake When suspended, true to run ~25 Hz wake scan, false to
- *                      fully stop ADC1/TMR3/DMA
+ * @param low_rate_wake When suspended, true to run 500 Hz (2 ms) wake scan,
+ *                      false to fully stop ADC1/TMR3/DMA
  *
  * @return None
  */

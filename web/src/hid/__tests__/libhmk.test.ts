@@ -794,7 +794,7 @@ describe('Browser guards & DemoController', () => {
     const demo = new DemoController('custom');
     expect(DEMO_PROFILES).toHaveLength(4);
     expect(demo.getState().mode).toBe('custom');
-    expect(demo.getStatus().versionString).toBe('v2.11');
+    expect(demo.getStatus().versionString).toBe('v2.12');
     expect(demo.getStatus().switchTypes).toHaveLength(61);
     expect(demo.getStatus().switchTypes?.[0]).toBe(4);
     expect(demo.getStatus().health).toMatchObject({
@@ -802,8 +802,9 @@ describe('Browser guards & DemoController', () => {
       tempDeciC: 358,
       sysclkMhz: 168,
       brownoutActive: false,
+      fwMinor: 12,
     });
-    expect(demo.getStatus().measuredScanHz).toBe(3015);
+    expect(demo.getStatus().measuredScanHz).toBe(4044);
     // Factory default 3.5 mm actuation gives crisp exact 0.40 mm on WASD (index 16)
     expect(displayMmFor(demo.getStatus().actuation[16].actuationPoint, 3.5).toFixed(2)).toBe('0.40');
     expect(displayMmFor(demo.getStatus().actuation[0].actuationPoint, 3.5).toFixed(2)).toBe('1.60');
@@ -833,7 +834,7 @@ describe('Browser guards & DemoController', () => {
     demo.switchMode('custom');
     expect(demo.getStatus().version).toBe(0x0108);
     expect(demo.getStatus().protocolVersion).toBe('v1.08');
-    expect(demo.getStatus().versionString).toBe('v2.11');
+    expect(demo.getStatus().versionString).toBe('v2.12');
     demo.start({ attachKeyboard: false, intervalMs: 10 });
     expect(demo.setKeyPressedByCode('KeyW', true)).toBe(16);
     await new Promise((r) => setTimeout(r, 45));
@@ -857,7 +858,7 @@ describe('Browser guards & DemoController', () => {
       frameSeq: 120000,
     };
 
-    // Real v2.11 board: CMD 0x00 returns 0x0108, 0xEE health present -> 'v2.11' Latest
+    // Real v2.11 board (fwMinor=0): CMD 0x00 returns 0x0108, 0xEE health present -> 'v2.11' (update available)
     expect(
       detectCustomReleaseVersion({
         version: 0x0108,
@@ -865,10 +866,27 @@ describe('Browser guards & DemoController', () => {
         keyCal: [{ liveSpan: 1200, savedSpan: 1200 }],
         indicators: { flags: 0x3f },
         switchTypes: new Array(61).fill(4),
-        health: sampleHealth,
+        health: { ...sampleHealth, fwMinor: 0 },
       }),
     ).toEqual({
       releaseVersion: 'v2.11',
+      protocolVersion: 'v1.08',
+      isLatestV209: true,
+      isLatest: false,
+    });
+
+    // Real v2.12 board (fwMinor=12): CMD 0x00 returns 0x0108, 0xEE health present -> 'v2.12' Latest
+    expect(
+      detectCustomReleaseVersion({
+        version: 0x0108,
+        rgb: { brightness: 166 },
+        keyCal: [{ liveSpan: 1200, savedSpan: 1200 }],
+        indicators: { flags: 0x3f },
+        switchTypes: new Array(61).fill(4),
+        health: { ...sampleHealth, fwMinor: 12 },
+      }),
+    ).toEqual({
+      releaseVersion: 'v2.12',
       protocolVersion: 'v1.08',
       isLatestV209: true,
       isLatest: true,
@@ -1056,6 +1074,7 @@ describe('Browser guards & DemoController', () => {
       tempDeciC: number;
       sysclkMhz: number;
       brownout: number;
+      fwMinor?: number;
       frameSeq: number;
     }): Uint8Array => {
       const rep = new Uint8Array(64);
@@ -1067,28 +1086,30 @@ describe('Browser guards & DemoController', () => {
       dv.setInt16(7, opts.tempDeciC, true);
       dv.setUint16(9, opts.sysclkMhz, true);
       rep[11] = opts.brownout;
-      rep[12] = 0; // reserved
+      rep[12] = opts.fwMinor ?? 0; // reserved / fwMinor
       dv.setUint32(13, opts.frameSeq >>> 0, true);
       return rep;
     };
 
-    // Normal v2.11 telemetry packet
+    // Normal v2.12 telemetry packet
     const normalRep = buildHealthPacket({
       vddaMv: 3302,
-      pb0Adc: 2048,
-      pa4Adc: 1987,
+      pb0Adc: 2485,
+      pa4Adc: 3054,
       tempDeciC: 384, // 38.4 °C
       sysclkMhz: 168,
       brownout: 0,
+      fwMinor: 12,
       frameSeq: 0x12345678,
     });
     expect(decodeHealthReply(normalRep)).toEqual({
       vddaMv: 3302,
-      pb0Adc: 2048,
-      pa4Adc: 1987,
+      pb0Adc: 2485,
+      pa4Adc: 3054,
       tempDeciC: 384,
       sysclkMhz: 168,
       brownoutActive: false,
+      fwMinor: 12,
       frameSeq: 0x12345678,
     });
 
@@ -1109,6 +1130,7 @@ describe('Browser guards & DemoController', () => {
       tempDeciC: -55,
       sysclkMhz: 168,
       brownoutActive: true,
+      fwMinor: 0,
       frameSeq: 0xfffffffe,
     });
 

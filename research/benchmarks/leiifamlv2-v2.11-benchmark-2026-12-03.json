@@ -1,0 +1,44 @@
+{
+  "firmware": "LeiifaMLv2 v2.11",
+  "full_61_sweep_400": {
+    "mean_us": 1216.6,
+    "p50_us": 1247.0,
+    "p95_us": 1258.3,
+    "p99_us": 1265.3,
+    "sweeps_per_sec_p50": 801.9
+  },
+  "high_polling_8khz": true,
+  "indicators_0xea": true,
+  "proto_version": "0x0108",
+  "rest_sensor_noise_400": {
+    "adc_rest_range": [
+      933.3,
+      1075.3
+    ],
+    "max_sd_cnt": 0.7,
+    "max_sd_key": "\\ (27)",
+    "max_spread_cnt": 5,
+    "max_spread_key": "Right Ctrl (59)",
+    "mean_sd_cnt": 0.457,
+    "mean_sd_um": 1.31,
+    "mean_spread_cnt": 1.9,
+    "nonzero_dist_keys": [],
+    "saved_span_mean": 1216.0,
+    "saved_span_min_max": [
+      1025,
+      1370
+    ]
+  },
+  "rgb_brightness": 166,
+  "switch_types_onboard_0xec": true,
+  "tachyon_mode": true,
+  "usb_rtt_500": {
+    "max_us": 538.8,
+    "mean_us": 405.59,
+    "min_us": 342.3,
+    "p50_us": 376.6,
+    "p95_us": 505.5,
+    "p99_us": 513.6,
+    "sd_us": 54.42
+  }
+}

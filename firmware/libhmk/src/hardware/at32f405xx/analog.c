@@ -286,9 +286,11 @@ void analog_init(void) {
   crm_periph_clock_enable(CRM_TMR3_PERIPH_CLOCK, TRUE);
 #endif
 
-  // Initialize the ADC peripheral (168 MHz / 6 = 28.000 MHz exact in-spec max)
-  adc_clock_div_set(ADC_DIV_6);
+  // Initialize the ADC peripheral: reset FIRST, then set clock divider!
+  // adc_reset(ADC1) resets ADCCOM->cctrl back to ADC_DIV_2, so applying
+  // ADC_DIV_6 afterward gives exact in-spec 168 MHz / 6 = 28.000 MHz ADCCLK.
   adc_reset(ADC1);
+  adc_clock_div_set(ADC_DIV_6);
   adc_base_default_para_init(&adc_base_struct);
   adc_base_struct.sequence_mode = TRUE;
   adc_base_struct.repeat_mode = FALSE;
@@ -522,7 +524,7 @@ void analog_get_health(analog_health_t *out) {
   out->temp_deci_c = temp_deci_c;
   out->sysclk_mhz = (uint16_t)(system_core_clock / 1000000UL);
   out->brownout_active = (valid && brownout) ? 1U : 0U;
-  out->reserved = 0U;
+  out->reserved = 12U;
   out->frame_seq = adc_frame_seq;
 }
 
@@ -553,7 +555,7 @@ void analog_set_suspended(bool suspended, bool low_rate_wake) {
   // If ADC1/DMA was running, allow any already-started sequence (<= 36 us) to
   // drain so leftover DMA requests cannot corrupt the next armed buffer.
   if (DMA1_CHANNEL1->ctrl_bit.chen != 0U && ADC1->ctrl2_bit.adcen != 0U) {
-    for (volatile uint32_t w = 0U; w < 2000U; w++) {
+    for (volatile uint32_t w = 0U; w < 4000U; w++) {
       if ((DMA1->sts & DMA1_FDT1_FLAG) != 0UL) {
         break;
       }
@@ -577,10 +579,11 @@ void analog_set_suspended(bool suspended, bool low_rate_wake) {
   }
 
   if (target_mode == ANALOG_MODE_SUSPEND_WAKE) {
-    // 1 MHz tick, 5000 ticks = 5 ms per mux state -> 40 ms full sweep (25 Hz)
-    analog_tmr3_reconfig(4999U, tmr3_wake_div);
+    // 1 MHz tick, 250 ticks = 0.25 ms per mux state -> 2.0 ms full sweep (500 Hz)
+    // Cuts PC-sleep keypress wake-up latency 20x vs 25 Hz while keeping ADC duty ~4.4%.
+    analog_tmr3_reconfig(249U, tmr3_wake_div);
   } else {
-    // Full-speed 19 us mux settling -> ~3.0 kHz full-board sweep
+    // Full-speed 19 us mux settling + 28.5-cyc @ 28 MHz -> ~4.0 kHz full-board sweep
     analog_tmr3_reconfig(tmr3_normal_pr, 0U);
   }
 
@@ -618,10 +621,10 @@ __attribute__((optimize("O2"))) void DMA1_Channel1_IRQHandler(void) {
       const uint16_t pb0 = adc_buffer[2];
       const uint16_t pa4 = adc_buffer[3];
 
-      // Gate active brownout RGB dimming on internal VREFINT (VDDA ~3.07..3.72 V).
-      // PB0/PA4 raw ADC readings are exposed via COMMAND_GET_HEALTH (0xEE) for
-      // live PCB verification before gating dimming on external divider pins.
-      const bool out_of_range = (vref < 1320U || vref > 1600U);
+      // Gate active brownout RGB dimming on internal VREFINT (VDDA ~3.07..3.72 V)
+      // plus verified PCB rail sense dividers (nominal PB0 ~2485, PA4 ~3054).
+      const bool out_of_range =
+          (vref < 1320U || vref > 1600U || pb0 < 2000U || pa4 < 2100U);
       bool next_brownout = health_brownout;
       if (out_of_range) {
         brownout_ok_streak = 0U;
@@ -686,7 +689,7 @@ __attribute__((optimize("O2"))) void DMA1_Channel1_IRQHandler(void) {
       const uint32_t seq = adc_frame_seq + 1U;
       adc_frame_seq = seq;
 
-      // Run decimated 4-channel health scan once at boot and every 512 sweeps (~5.8 Hz)
+      // Run decimated 4-channel health scan once at boot and every 512 sweeps (~7.9 Hz)
       if (analog_mode == ANALOG_MODE_ACTIVE &&
           ((seq & 0x1FFU) == 0U || !health_valid)) {
         in_health_scan = true;

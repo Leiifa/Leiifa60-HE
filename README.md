@@ -5,7 +5,7 @@ An open-source firmware (**LeiifaMLv2**) and configurator for the **MADLIONS MAD
 Use it straight in your browser with no install, or download the offline Windows app. No account required, no background bloat, and no tracking.
 
 <p align="center">
-  <a href="https://github.com/Leiifa/Leiifa60-HE/releases/latest/download/Leiifa60-HE-v2.11-Windows-x64.zip">
+  <a href="https://github.com/Leiifa/Leiifa60-HE/releases/latest/download/Leiifa60-HE-v2.12-Windows-x64.zip">
     <img src="https://img.shields.io/badge/Download%20Desktop%20App-Windows%20(.zip)-F3D660?style=for-the-badge&logo=windows&logoColor=1A1A1A" alt="Download Desktop App for Windows (ZIP)" />
   </a>
   <a href="https://leiifa.pages.dev">
@@ -31,11 +31,11 @@ Use it straight in your browser with no install, or download the offline Windows
 ## Pick how you want to use it
 
 - **Web App ([leiifa.pages.dev](https://leiifa.pages.dev))** *(Windows, Linux, and macOS)*: Open it in Chrome, Edge, Brave, or Opera and plug in your keyboard. Nothing to install, full feature parity with the desktop app, and you can try Demo Mode even without plugging the board in.
-- **Windows Desktop App ([Download `Leiifa60-HE-v2.11-Windows-x64.zip`](https://github.com/Leiifa/Leiifa60-HE/releases/latest/download/Leiifa60-HE-v2.11-Windows-x64.zip))** *(Windows 10/11 64-bit)*: A portable `.zip` bundle that runs 100% offline with the desktop app (which now embeds the verified `LeiifaMLv2 v2.11` firmware directly inside `leiifa60-he.exe`), built-in help guides, and an optional on-demand GitHub update checker. No installer, no account, and no browser tabs needed.
+- **Windows Desktop App ([Download `Leiifa60-HE-v2.12-Windows-x64.zip`](https://github.com/Leiifa/Leiifa60-HE/releases/latest/download/Leiifa60-HE-v2.12-Windows-x64.zip))** *(Windows 10/11 64-bit)*: A portable `.zip` bundle that runs 100% offline with the desktop app (which embeds the verified `LeiifaMLv2 v2.12` firmware directly inside `leiifa60-he.exe`), built-in help guides, and an optional on-demand GitHub update checker. No installer, no account, and no browser tabs needed.
 
 *(Using Linux or macOS? The native desktop app is Windows-only right now, so use the **[Web App](https://leiifa.pages.dev)** in any Chromium browser instead.)*
 
-Both the desktop app and the web app work with the **LeiifaMLv2 v2.11** firmware and stay in sync automatically because your profiles, lighting, and switch types live right on the keyboard.
+Both the desktop app and the web app work with the **LeiifaMLv2 v2.12** firmware and stay in sync automatically because your profiles, lighting, and switch types live right on the keyboard.
 
 ---
 
@@ -51,7 +51,7 @@ Your $50 keyboard is sitting on a genuinely great chipset (a fast 196 MHz Cortex
 
 ---
 
-## Stock Firmware vs. LeiifaMLv2 (v2.11)
+## Stock Firmware vs. LeiifaMLv2 (v2.12)
 
 All MAD60 HE V2 numbers below were measured directly on hardware (`research/benchmarks/*.json`). Wooting 60HE specs are included for reference.
 
@@ -59,13 +59,13 @@ All MAD60 HE V2 numbers below were measured directly on hardware (`research/benc
   <img src="docs/screenshots/benchmark-comparison.svg" alt="MAD60 HE V2 Hardware Benchmarks: Stock HE 1.01 vs LeiifaMLv2" width="100%" />
 </p>
 
-| Capability | Stock (`HE 1.01`) | LeiifaMLv2 (`v2.11`) | Wooting 60HE+ (`v1`) | Wooting 60HE (`v2`) |
+| Capability | Stock (`HE 1.01`) | LeiifaMLv2 (`v2.12`) | Wooting 60HE+ (`v1`) | Wooting 60HE (`v2`) |
 | :--- | :--- | :--- | :--- | :--- |
-| **Hall Scan Pipeline** | `4,000 Hz` (ADC overclocked) | **`~3,015 Hz` tear-free** (`28 MHz` in-spec, `0/61` ghosts, hardware `TMR3` trigger) | `1,000 Hz` | `8,000 Hz` |
-| **USB Polling Rate** | `8,000 Hz` (2:1 repeat) | **`8,000 Hz`** native HS (`0` timer IRQs preempting USB) | `1,000 Hz` | `8,000 Hz` |
-| **USB Jitter / Max Spike** | `190.6 us` / `4,215 us` | **`10.9-18.8 us`** / **`470-721 us`** | N/A | N/A |
-| **Thermal & Power** | 100% busy loop, RGB always on | **`1.2V` `168 MHz` + `__WFI()` sleep**, idle-zero RGB, hardware LED shutdown, live die temp `°C` | Standard | Standard |
-| **Filter Delay / Rest Noise** | `1,000 us` + deadband | **Adaptive EMA**, zero ghosting, `1.47 um` rest noise | Zero deadband | Zero deadband |
+| **Hall Scan Pipeline** | `4,000 Hz` (ADC overclocked) | **`~4,044 Hz` tear-free** (`28 MHz` true in-spec ADC, `0/61` ghosts, hardware `TMR3` trigger) | `1,000 Hz` | `8,000 Hz` |
+| **USB Polling Rate** | `8,000 Hz` (2:1 repeat) | **`8,000 Hz`** native HS (`0` timer IRQs, `0 ns` active-burst wake-up delay) | `1,000 Hz` | `8,000 Hz` |
+| **USB Jitter / Max Spike** | `190.6 us` / `4,215 us` | **`10.9-18.8 us`** / **`470-539 us`** | N/A | N/A |
+| **Thermal & Power** | 100% busy loop, RGB always on | **`1.2V` `168 MHz` + `__WFI()` sleep** (`10 ms` grace, `2 ms` PC-sleep wake), idle-zero RGB, hardware LED shutdown, live die temp `°C` | Standard | Standard |
+| **Filter Delay / Rest Noise** | `1,000 us` + deadband | **Adaptive EMA**, zero ghosting, `1.31 um` rest noise (`0.46 cnt` mean SD) | Zero deadband | Zero deadband |
 | **Full 61-Key Readout** | `130.4 /s` (`7.74 ms` p50) | **`889.3 /s`** (`1.12 ms` p50) | N/A | N/A |
 | **Actuation Range** | `0.10-3.50 mm` (app cap) | **`0.10-4.00 mm`** (`0.01 mm` steps) | `0.10-4.00 mm` | `0.10-4.00 mm` |
 | **Mixed-Switch Storage** | Stock only (types 10/11 broken) | **Saved onboard + dynamic Hall curves** (3.4 / 3.5 / 4.0 mm) | Onboard | Onboard |
@@ -138,30 +138,30 @@ New to this? Follow the steps below for whichever version you want to use.
 
 ### Option 2: Windows Desktop App (100% Offline)
 
-1. **Download the ZIP**: Click the yellow **Download Desktop App** button at the top of this page (or grab **`Leiifa60-HE-v2.11-Windows-x64.zip`** from the **[Latest Release](https://github.com/Leiifa/Leiifa60-HE/releases/latest)**; you can ignore GitHub's `Source code` files).
+1. **Download the ZIP**: Click the yellow **Download Desktop App** button at the top of this page (or grab **`Leiifa60-HE-v2.12-Windows-x64.zip`** from the **[Latest Release](https://github.com/Leiifa/Leiifa60-HE/releases/latest)**; you can ignore GitHub's `Source code` files).
 2. **Extract the ZIP**: Right-click the downloaded `.zip` file, click **Extract All...**, and extract it to a normal folder (like your Desktop or Documents).
-   *Tip: `LeiifaMLv2 v2.11` is now embedded directly inside `leiifa60-he.exe`, so you can even move `leiifa60-he.exe` anywhere on your PC and it will still be able to flash and check for updates.*
+   *Tip: `LeiifaMLv2 v2.12` is embedded directly inside `leiifa60-he.exe`, so you can even move `leiifa60-he.exe` anywhere on your PC and it will still be able to flash and check for updates.*
 3. **Close browser tabs using the keyboard**: Close `hub.f.gg` or `leiifa.pages.dev` so the desktop app has clean USB access.
 4. **Plug in your MAD60 HE V2** with a USB cable.
-5. **Launch the app**: Open the extracted `Leiifa60-HE-v2.11` folder and double-click **`leiifa60-he.exe`**.
+5. **Launch the app**: Open the extracted `Leiifa60-HE-v2.12` folder and double-click **`leiifa60-he.exe`**.
    - If Windows shows a blue **"Windows protected your PC"** popup, click **More info**, then click **Run anyway**. This happens only because the app is free and indie-built without a paid signing certificate.
 6. **Check your connection**: Your keyboard status will appear under **MAD60 HE V2** in the left sidebar.
 
-### Upgrading from Stock (`HE 1.01`) to LeiifaMLv2 (`v2.11`)
+### Upgrading from Stock (`HE 1.01`) to LeiifaMLv2 (`v2.12`)
 
 If your keyboard is still on the factory MADLIONS firmware (`HE 1.01`), you can upgrade in about 10 seconds inside either app:
 
 1. Open **Setup** in the left sidebar, then click **Firmware**.
 2. **Save a backup of your Stock settings**: Click the backup button to save `stock-default.json`.
    *(If you think you might ever want to revert to factory Stock firmware later, also keep a copy of the official MADLIONS/ATK Stock `.bin`.)*
-3. **Click Upgrade to LeiifaMLv2 v2.11**: You do not need to download a separate `.bin` file. Both the Web App and `leiifa60-he.exe` already include the verified `LeiifaMLv2 v2.11` firmware and check it automatically before flashing.
+3. **Click Upgrade to LeiifaMLv2 v2.12**: You do not need to download a separate `.bin` file. Both the Web App and `leiifa60-he.exe` already include the verified `LeiifaMLv2 v2.12` firmware and check it automatically before flashing.
 4. **Wait about 10 seconds without unplugging**:
-   - **On the Web App**: Your keyboard briefly switches USB modes (`Stock` -> `Bootloader` -> `LeiifaMLv2 v2.11`), so Chrome will ask you to pick the keyboard in the popup when it enters Bootloader mode and once more after it restarts. Just pick it and click **Connect** each time.
+   - **On the Web App**: Your keyboard briefly switches USB modes (`Stock` -> `Bootloader` -> `LeiifaMLv2 v2.12`), so Chrome will ask you to pick the keyboard in the popup when it enters Bootloader mode and once more after it restarts. Just pick it and click **Connect** each time.
    - **On the Windows Desktop App**: It reconnects on its own.
 5. **Customize and Save**: Set your actuation point, Rapid Trigger, lighting, or mixed switch types (3.4 mm / 3.5 mm / 4.0 mm), then click **Save** in the top-right corner to write your changes to the keyboard. You can also check **General Settings -> Board Health** (or run `madctl health`) to see live chip temperature, 3.3 V rail voltage, and live scan rate.
 
 **What if I unplug the cable by accident mid-flash?**
-Your keyboard is still safe. The original 32 KB factory recovery bootloader is never touched. If an update gets interrupted, the board simply stays in recovery mode (`373B:210D`) where you can reconnect in either app and flash `LeiifaMLv2 v2.11` again.
+Your keyboard is still safe. The original 32 KB factory recovery bootloader is never touched. If an update gets interrupted, the board simply stays in recovery mode (`373B:210D`) where you can reconnect in either app and flash `LeiifaMLv2 v2.12` again.
 
 ---
 
@@ -199,7 +199,7 @@ python setup.py -k mad60he-v2   # generates platformio.ini (gitignored)
 pio run -e mad60he-v2
 ```
 
-A pre-verified **LeiifaMLv2 v2.11** IAP image is already included at `firmware/builds/mad60he-v2-stage4-rgb-iap.bin`, embedded inside `leiifa60-he.exe`, and bundled into `web/public/firmware/`.
+A pre-verified **LeiifaMLv2 v2.12** IAP image is already included at `firmware/builds/mad60he-v2-stage4-rgb-iap.bin`, embedded inside `leiifa60-he.exe`, and bundled into `web/public/firmware/`.
 
 ---
 
@@ -210,7 +210,7 @@ A pre-verified **LeiifaMLv2 v2.11** IAP image is already included at `firmware/b
 ├── web/                  # Browser WebHID studio hosted at leiifa.pages.dev
 ├── firmware/
 │   ├── libhmk/           # LeiifaMLv2 AT32F405 Hall-effect & layered RGB firmware
-│   └── builds/           # Pre-verified LeiifaMLv2 v2.11 IAP firmware binary
+│   └── builds/           # Pre-verified LeiifaMLv2 v2.12 IAP firmware binary
 ├── docs/                 # Plain-English guides, roadmap, and screenshots
 ├── research/             # Hardware notes, pinouts, and benchmark results
 └── tools/                # Offline firmware verifier and calibration scripts

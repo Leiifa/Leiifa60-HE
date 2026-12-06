@@ -271,11 +271,12 @@ function makeEmptyMacros(): LibhmkMacroNode[] {
 function makeDefaultDemoHealth(frameSeq = 124_800): BoardHealth {
   return {
     vddaMv: 3308,
-    pb0Adc: 2048,
-    pa4Adc: 1990,
+    pb0Adc: 2485,
+    pa4Adc: 3054,
     tempDeciC: 358,
     sysclkMhz: 168,
     brownoutActive: false,
+    fwMinor: 12,
     frameSeq,
   };
 }
@@ -491,7 +492,7 @@ function buildDemoProfileStatus(profileIndex: number): LibhmkStatus {
     keyCal,
     switchTypes,
     health,
-    measuredScanHz: 3015,
+    measuredScanHz: 4044,
   };
 }
 
@@ -570,7 +571,7 @@ export class DemoController implements LibhmkWriteTarget {
   getState(): DemoModeState {
     const productName =
       this.mode === 'custom'
-        ? 'MAD60 HE V2 · LeiifaMLv2 v2.11 (Demo)'
+        ? 'MAD60 HE V2 · LeiifaMLv2 v2.12 (Demo)'
         : this.mode === 'stock'
           ? 'MAD60 HE V2 · Stock HE 1.01 (Demo)'
           : 'DuckBread IAP Bootloader 373B:210D (Demo)';
@@ -853,14 +854,15 @@ export class DemoController implements LibhmkWriteTarget {
     const tempOffset = [0, 1, 2, 1, 0, -1][this.demoHealthTick % 6];
     const mvOffset = [0, -2, 2, 4, -3, 1][this.demoHealthTick % 6];
     const hzOffset = [0, 4, -3, 6, -5, 2][this.demoHealthTick % 6];
-    const scanHz = 3015 + hzOffset;
+    const scanHz = 4044 + hzOffset;
     const nextHealth: BoardHealth = {
       vddaMv: 3308 + mvOffset,
-      pb0Adc: 2048,
-      pa4Adc: 1990,
+      pb0Adc: 2485,
+      pa4Adc: 3054,
       tempDeciC: 358 + tempOffset,
       sysclkMhz: 168,
       brownoutActive: false,
+      fwMinor: 12,
       frameSeq: (prev.frameSeq + Math.round(scanHz * (clampedMs / 1000))) >>> 0,
     };
     this.profiles[this.customProfile].health = nextHealth;
