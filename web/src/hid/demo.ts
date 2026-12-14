@@ -492,7 +492,7 @@ function buildDemoProfileStatus(profileIndex: number): LibhmkStatus {
     keyCal,
     switchTypes,
     health,
-    measuredScanHz: 4044,
+    measuredScanHz: 8028,
   };
 }
 
@@ -853,7 +853,7 @@ export class DemoController implements LibhmkWriteTarget {
     const tempOffset = [0, 1, 2, 1, 0, -1][this.demoHealthTick % 6];
     const mvOffset = [0, -2, 2, 4, -3, 1][this.demoHealthTick % 6];
     const hzOffset = [0, 4, -3, 6, -5, 2][this.demoHealthTick % 6];
-    const scanHz = 4044 + hzOffset;
+    const scanHz = 8028 + hzOffset;
     const nextHealth: BoardHealth = {
       vddaMv: 3308 + mvOffset,
       pb0Adc: 2485,

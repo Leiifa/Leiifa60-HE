@@ -535,7 +535,7 @@ export function LandingView({
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-x-6 gap-y-3 text-[12px] leading-[1.5]">
             <div>
               <div className="font-mono font-medium text-ink">
-                4,044 Hz Hall scan
+                8,028 Hz Hall scan
               </div>
               <div className="text-muted">
                 0.10-4.00 mm actuation · Continuous Rapid Trigger

@@ -816,7 +816,7 @@ describe('Browser guards & DemoController', () => {
       brownoutActive: false,
       fwMinor: 13,
     });
-    expect(demo.getStatus().measuredScanHz).toBe(4044);
+    expect(demo.getStatus().measuredScanHz).toBe(8028);
     // Factory default 3.5 mm actuation gives crisp exact 0.40 mm on WASD (index 16)
     expect(displayMmFor(demo.getStatus().actuation[16].actuationPoint, 3.5).toFixed(2)).toBe('0.40');
     expect(displayMmFor(demo.getStatus().actuation[0].actuationPoint, 3.5).toFixed(2)).toBe('1.60');

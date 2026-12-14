@@ -417,7 +417,7 @@ export function ActuationView() {
           </div>
 
           <p className="mt-auto border-t border-line-subtle pt-3 text-[11.5px] text-muted">
-            LeiifaMLv2 scans all 61 key sensors at 4,044 Hz across full switch travel.
+            LeiifaMLv2 scans all 61 key sensors at 8,028 Hz across full switch travel.
           </p>
         </Card>
 

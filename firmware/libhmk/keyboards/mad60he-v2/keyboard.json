@@ -21,7 +21,7 @@
   },
   "analog": {
     "invert_adc": true,
-    "delay": 19,
+    "delay": 2,
     "mux": {
       "select": [
         "B3",

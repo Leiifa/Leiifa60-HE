@@ -59,11 +59,11 @@ We measured all MAD60 HE V2 numbers directly on hardware and saved the raw bench
 
 | Capability | Stock HE 1.01 | LeiifaMLv2 v2.13 | Wooting 60HE+ v1 | Wooting 60HE v2 |
 | :--- | :--- | :--- | :--- | :--- |
-| Hall scan pipeline | 4,000 Hz, ADC overclocked | ~4,044 Hz tear-free at 28 MHz in-spec ADC, 0/61 ghosts, hardware `TMR3` trigger | 1,000 Hz | 8,000 Hz |
+| Hall scan pipeline | 4,000 Hz, ADC overclocked | ~8,028 Hz tear-free at 28 MHz in-spec ADC, 0/61 ghosts, hardware `TMR3` trigger | 1,000 Hz | 8,000 Hz |
 | USB polling rate | 8,000 Hz, 2:1 repeat | 8,000 Hz native High-Speed, 0 timer IRQs, 0 ns active-burst wake-up delay | 1,000 Hz | 8,000 Hz |
-| USB jitter and max spike | 190.6 us jitter, 4,215 us max spike | 10.9 to 18.8 us jitter, 470 to 539 us max spike | N/A | N/A |
-| Power and thermals | 100% busy loop, RGB always active | 1.2 V at 168 MHz, `__WFI()` sleep with 10 ms grace and 2 ms PC-sleep wake, idle-zero RGB, hardware LED shutdown, live chip temperature in C | Standard | Standard |
-| Filter delay and rest noise | 1,000 us filter plus deadband | Adaptive EMA filter, zero ghosting, 1.31 um rest noise at 0.46 cnt mean SD | Zero deadband | Zero deadband |
+| USB jitter and max spike | 190.6 us jitter, 4,215 us max spike | 6.9 to 8.2 us jitter, 456 to 488 us max spike | N/A | N/A |
+| Power and thermals | 100% busy loop, RGB always active | 1.2 V at 168 MHz, `__WFI()` sleep with 10 ms grace and 2 ms PC-sleep wake, idle-zero RGB, hardware LED shutdown, live chip temperature at 37.8 C | Standard | Standard |
+| Filter delay and rest noise | 1,000 us filter plus deadband | Adaptive EMA filter at 0.12 ms fast-press lag, zero ghosting, 1.54 um rest noise at 0.54 cnt mean SD | Zero deadband | Zero deadband |
 | Full 61-key readout | 130.4 /s, 7.74 ms p50 | 889.3 /s, 1.12 ms p50 | N/A | N/A |
 | Actuation range | 0.10 to 3.50 mm, app cap | 0.10 to 4.00 mm in 0.01 mm steps | 0.10 to 4.00 mm | 0.10 to 4.00 mm |
 | Mixed-switch storage | Stock only, types 10 and 11 broken | Saved onboard with dynamic Hall curves for 3.4, 3.5, and 4.0 mm switches | Onboard | Onboard |

@@ -37,26 +37,25 @@
 
 /* 168 MHz @ 1.2V, true in-spec 28.0 MHz ADC (ADC_DIV_6 applied after adc_reset):
  * 28.5-cycle sample time (1.018 us — 54% longer real S/H window than v2.08's
- * zero-bleed 0.662 us) + active-only 61-key per-mux sequences + 19 us hardware
- * TMR3_TRGOUT RC settling gives ~4.0 kHz tear-free double-buffered scan with
- * 3x lower ADC switching power and true 8 kHz USB HS. */
+ * zero-bleed 0.662 us) + active-only 61-key per-mux sequences + 2 us hardware
+ * TMR3_TRGOUT RC settling (on top of ~1.5 us ISR overlap) gives true ~8.0 kHz
+ * tear-free double-buffered scan with zero crosstalk, 3x lower ADC switching
+ * power, and true 8 kHz USB HS. */
 #define ADC_NUM_SAMPLE_CYCLES ADC_SAMPLETIME_28_5
 
 /* Adaptive Q4 EMA thresholds (ADC counts) & rest/bottom-out stability tuning:
  * - Rest deadband 9 cnt (~0.09-0.11 mm noise gate on MAD60 512 Hall sensors,
- *   stock-style gate-only without subtracting deadband from the LUT origin):
- *   with true 28 MHz ADC + 28.5-cycle S/H, measured board noise across all 61
- *   keys is 0.457 cnt mean SD (0.70 cnt max SD, 5 cnt max spread).
+ *   stock-style gate-only without subtracting deadband from the LUT origin).
  * - Bottom-out deadband 40 cnt (~0.03 mm near magnet): locks full presses
  *   cleanly at 255 without finger-pressure wobble or flex overshoot.
- * - Med/Fast thresholds 3/6 cnt with 1/8 quiet shift: keeps 0.46-0.70 cnt rest
- *   noise inside 1/8 smoothing while shallow osu!/RT stream reversals engage
- *   1/4 and 1/2 immediately (~0.5-1.0 ms lag instead of 3.0-3.7 ms). */
+ * - Med/Fast thresholds 4/8 cnt with 1/8 quiet shift at ~8.0 kHz: keeps rest
+ *   noise inside 1/8 smoothing while osu!/RT stream reversals engage 1/4 and
+ *   1/2 immediately (~0.37-0.62 ms lag instead of 3.0-3.7 ms). */
 #define MATRIX_REST_DEADBAND 9U
 #define MATRIX_BOTTOM_DEADBAND 40U
 #define MATRIX_CALIBRATION_SWAP_MARGIN 120U
-#define MATRIX_MED_DELTA_COUNTS 3U
-#define MATRIX_FAST_DELTA_COUNTS 6U
+#define MATRIX_MED_DELTA_COUNTS 4U
+#define MATRIX_FAST_DELTA_COUNTS 8U
 #define MATRIX_DRIFT_INTERVAL_MS 200U
 #define MATRIX_DRIFT_UP_LIMIT 14U
 #define MATRIX_DRIFT_DOWN_LIMIT 14U

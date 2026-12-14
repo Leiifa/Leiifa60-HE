@@ -149,18 +149,12 @@ _Static_assert(M_ARRAY_SIZE(desc_strings) == STR_ID_COUNT,
 
 #define BOS_TOTAL_LEN (TUD_BOS_DESC_LEN + TUD_BOS_MICROSOFT_OS_DESC_LEN)
 
-// BOS descriptor when XInput is enabled (advertises MS OS 2.0 XUSB20)
+// BOS descriptor
 static const uint8_t desc_bos[] = {
     // Total length of the BOS descriptor
     TUD_BOS_DESCRIPTOR(BOS_TOTAL_LEN, 1),
     // Microsoft OS 2.0 descriptor
     TUD_BOS_MS_OS_20_DESCRIPTOR(MS_OS_20_DESC_LEN, MS_OS_20_VENDOR_CODE),
-};
-
-// Empty USB 2.1 BOS descriptor when XInput is disabled (avoids advertising
-// MS OS 2.0 XUSB20 for a non-existent interface without STALLing BOS).
-static const uint8_t desc_bos_empty[] = {
-    TUD_BOS_DESCRIPTOR(TUD_BOS_DESC_LEN, 0),
 };
 
 // Microsoft OS 2.0 descriptor
@@ -384,9 +378,7 @@ const uint16_t *tud_descriptor_string_cb(uint8_t index, uint16_t langid) {
   return desc_str;
 }
 
-const uint8_t *tud_descriptor_bos_cb(void) {
-  return eeconfig->options.xinput_enabled ? desc_bos : desc_bos_empty;
-}
+const uint8_t *tud_descriptor_bos_cb(void) { return desc_bos; }
 
 bool tud_vendor_control_xfer_cb(uint8_t rhport, uint8_t stage,
                                 const tusb_control_request_t *request) {
@@ -394,8 +386,7 @@ bool tud_vendor_control_xfer_cb(uint8_t rhport, uint8_t stage,
     // Nothing to do for other stages
     return true;
 
-  if (eeconfig->options.xinput_enabled &&
-      request->bmRequestType_bit.type == TUSB_REQ_TYPE_VENDOR &&
+  if (request->bmRequestType_bit.type == TUSB_REQ_TYPE_VENDOR &&
       request->bRequest == MS_OS_20_VENDOR_CODE) {
     switch (request->wIndex) {
     case 0x07:

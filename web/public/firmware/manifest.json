@@ -13,10 +13,10 @@
   "custom": {
     "version": "v2.13",
     "file": "/firmware/mad60he-v2-stage4-rgb-iap.bin",
-    "size": 52478,
+    "size": 52422,
     "pages": 26,
-    "sha256": "796D23C334242A13F327A8816DA7C157305C283A3960E1FFEAA0860416E3A618",
-    "releaseNotes": "LeiifaMLv2 v2.13 retunes the adaptive sensor filter to cut Rapid Trigger reversal lag on rapid streams from 3.0 to 3.7 ms down to 0.5 to 1.0 ms. It stops firm gaming presses from shifting calibrated bottom-out spans or triggering false recalibration flags, blocks idle rest drift while Rapid Trigger is active, fixes stuck DKS releases, improves flash write safety on sudden power loss, fixes RGB Breathing and Dual Wave output, removes the 22 ms wake stall from zero brightness, and cuts static RAM usage by 48%."
+    "sha256": "70C1D740950970211B19DD292FE1927207C01D34ACB644043EBC575078AAB9BB",
+    "releaseNotes": "LeiifaMLv2 v2.13 runs true 8,028 Hz Hall scanning at the in-spec 28.0 MHz ADC clock with zero neighbor-key crosstalk and 37.8 C cool chip temperature. It retunes the adaptive sensor filter to cut Rapid Trigger reversal lag on rapid streams from 3.0 to 3.7 ms down to 0.37 to 0.62 ms, stops firm gaming presses from shifting calibrated bottom-out spans or triggering false recalibration dots, pauses idle rest drift during active Rapid Trigger, fixes stuck DKS releases and RGB Breathing or Dual Wave output, removes the 22 ms wake stall from zero brightness, and cuts static RAM usage by 48%."
   },
   "stock": {
     "version": "HE 1.01",

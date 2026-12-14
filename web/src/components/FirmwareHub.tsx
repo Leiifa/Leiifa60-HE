@@ -491,7 +491,7 @@ export function FirmwareHub() {
                 <div>
                   <div className="text-[11px] text-muted">Performance</div>
                   <div className="mt-0.5 font-medium text-ink">
-                    ~4.0 kHz Hall (4,044 Hz) · 8 kHz USB HS
+                    8,028 Hz Hall scan · 8 kHz USB HS
                   </div>
                 </div>
                 <div className="min-w-0">
@@ -783,7 +783,7 @@ export function FirmwareHub() {
                       if (customStatus?.health) {
                         return `${usb} · ${customStatus.health.sysclkMhz} MHz WFI`;
                       }
-                      return `${usb} · ~4.0 kHz Hall`;
+                      return `${usb} · 8.0 kHz Hall`;
                     })()}
                     mono
                     last
