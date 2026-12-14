@@ -288,7 +288,7 @@ export function SwitchesCalibrationView() {
             <>
               <CardTitle icon="rapid">Live calibration depth</CardTitle>
               <p className="text-[12px] text-muted">
-                Keys turn green after passing 70% travel. Click Finish &amp; save with your mouse
+                Press each key all the way down until it turns green. Click Finish &amp; save with your mouse
                 when done.
               </p>
               <div className="flex flex-col gap-2 rounded-lg border border-line-subtle bg-field p-3">
@@ -314,7 +314,7 @@ export function SwitchesCalibrationView() {
                         />
                         <div
                           className="absolute -top-0.5 h-3 w-[2px] bg-ink"
-                          style={{ left: '70%' }}
+                          style={{ left: '92%' }}
                         />
                       </div>
                       <span className="w-[62px] text-right font-mono text-[12px] text-ink tabular-nums">

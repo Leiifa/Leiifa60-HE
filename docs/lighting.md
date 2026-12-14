@@ -14,7 +14,7 @@ When your MAD60 HE V2 runs LeiifaMLv2 under USB ID `373B:1123`, the firmware rep
 
 ### Caps Lock and Fn layer indicators in LeiifaMLv2 v2.09 and newer
 
-LeiifaMLv2 v2.09 and newer, including v2.12, draw event-driven indicator overlays inside `render_frame()`. The firmware applies these overlays after the base and effect layers and before master brightness and gamma, so turning brightness to 0 or enabling Lights Out keeps every LED off.
+LeiifaMLv2 v2.09 and newer, including v2.13, draw event-driven indicator overlays inside `render_frame()`. The firmware applies these overlays after the base and effect layers and before master brightness and gamma, so turning brightness to 0 or enabling Lights Out keeps every LED off.
 
 | Setting | Behavior |
 | :--- | :--- |

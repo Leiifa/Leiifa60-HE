@@ -291,8 +291,8 @@ export function detectCustomReleaseVersion(
     const detected = rawFwMinor >= 12 ? `v2.${rawFwMinor}` : 'v2.11';
     const releaseVersion = rawFwMinor >= 12 ? detected : (hint ?? detected);
     const isLatest =
-      rawFwMinor >= 12 ||
-      (hint !== null && /^v?2\.(1[2-9]|[2-9]\d)/i.test(hint));
+      rawFwMinor >= 13 ||
+      (hint !== null && /^v?2\.(1[3-9]|[2-9]\d)/i.test(hint));
     return {
       releaseVersion,
       protocolVersion,
@@ -601,7 +601,8 @@ export function decodeKeyCalChunk(reply: Uint8Array, count: number): LibhmkKeyCa
     const liveSpan = readU16Le(reply, b);
     const savedSpan = readU16Le(reply, b + 2);
     const isSaved = savedSpan > 0;
-    const isUnsavedExpansion = isSaved && liveSpan > savedSpan + 20;
+    const expansionMargin = Math.max(120, Math.round(savedSpan * 0.1));
+    const isUnsavedExpansion = isSaved && liveSpan > savedSpan + expansionMargin;
     items.push({
       liveSpan,
       savedSpan,

@@ -11,12 +11,12 @@
     "dfuPid": "0xDF11"
   },
   "custom": {
-    "version": "v2.12",
+    "version": "v2.13",
     "file": "/firmware/mad60he-v2-stage4-rgb-iap.bin",
-    "size": 53230,
+    "size": 52478,
     "pages": 26,
-    "sha256": "A4F9CFDE390142CEF8394AC6228D01DF3F9986EA5C77D28C7E9427F338C88583",
-    "releaseNotes": "LeiifaMLv2 v2.12 runs true 4.0 kHz key scanning at one-third the sensor power. A 10 ms active window removes wake delay during fast typing and improves 8 kHz USB response. Keypress wake-up from PC sleep drops to 2 ms. It also adds automatic USB power-drop protection and exact firmware version reporting in Board health."
+    "sha256": "796D23C334242A13F327A8816DA7C157305C283A3960E1FFEAA0860416E3A618",
+    "releaseNotes": "LeiifaMLv2 v2.13 retunes the adaptive sensor filter to cut Rapid Trigger reversal lag on rapid streams from 3.0 to 3.7 ms down to 0.5 to 1.0 ms. It stops firm gaming presses from shifting calibrated bottom-out spans or triggering false recalibration flags, blocks idle rest drift while Rapid Trigger is active, fixes stuck DKS releases, improves flash write safety on sudden power loss, fixes RGB Breathing and Dual Wave output, removes the 22 ms wake stall from zero brightness, and cuts static RAM usage by 48%."
   },
   "stock": {
     "version": "HE 1.01",

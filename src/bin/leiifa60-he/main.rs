@@ -1308,7 +1308,7 @@ impl Leiifa {
             if let Some(c) = &mut self.calib { c.progress.update(&l); }
             if let Some((targets, pressed)) = &mut self.libhmk_cal {
                 for (i, k) in l.iter().enumerate() {
-                    if targets.contains(&i) && k.status >= 178 { pressed.insert(i); }
+                    if targets.contains(&i) && k.status >= 235 { pressed.insert(i); }
                 }
             }
             self.live = Some(l);

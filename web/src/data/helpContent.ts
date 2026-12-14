@@ -217,7 +217,7 @@ export const HELP_POPOVERS: Readonly<Record<HelpTopicId, HelpPopover>> = {
     id: 'firmwareUpdater',
     title: 'Firmware updater',
     paragraphs: [
-      'Upgrades MAD60 HE V2 from Stock HE 1.01 to LeiifaMLv2 v2.12, updates LeiifaMLv2 builds, or reverts to your verified Stock HE 1.01 file.',
+      'Upgrades MAD60 HE V2 from Stock HE 1.01 to LeiifaMLv2 v2.13, updates LeiifaMLv2 builds, or reverts to your verified Stock HE 1.01 file.',
       'Leiifa60 HE Web checks every file locally before writing. The 32 KB factory recovery memory is never erased.',
     ],
   },
@@ -345,7 +345,7 @@ export const HELP_SECTIONS: readonly HelpGuideSection[] = [
       'Before upgrading from Stock HE 1.01, save your stock-default.json settings backup and download the official Stock HE 1.01 file from ATK if you want a quick revert path.',
       'For last-resort hardware recovery using BOOT0, unplug USB-C, hold the BOOT0 pad on the board while plugging USB-C back in, and restore with Artery ISP or madctl.',
     ],
-    tags: ['firmware', 'flash', 'iap', '210d', 'boot0', 'dfu', '2e3c', 'df11', 'recovery', 'brick', 'stock', 'v2.12', 'leiifamlv2'],
+    tags: ['firmware', 'flash', 'iap', '210d', 'boot0', 'dfu', '2e3c', 'df11', 'recovery', 'brick', 'stock', 'v2.13', 'leiifamlv2'],
   },
   {
     id: 'native-desktop-app',
@@ -354,7 +354,7 @@ export const HELP_SECTIONS: readonly HelpGuideSection[] = [
     icon: 'doc',
     summary: 'Use leiifa60-he.exe when you want offline flashing or access outside Chromium.',
     bullets: [
-      'Leiifa60 HE Web includes full LeiifaMLv2 v2.12 configuration, Stock HE 1.01 backup and restore, and verified browser flashing.',
+      'Leiifa60 HE Web includes full LeiifaMLv2 v2.13 configuration, Stock HE 1.01 backup and restore, and verified browser flashing.',
       'The native Windows app leiifa60-he.exe and the madctl CLI use the same protocol and JSON backup format while working completely offline.',
       'Every 4-profile LeiifaMLv2 backup and Stock HE 1.01 backup exported here works directly in the desktop app.',
     ],
@@ -407,7 +407,7 @@ export const HELP_FAQ: readonly HelpFaqItem[] = [
     id: 'faq-unplugged-mid-flash',
     question: 'What happens if USB unplugs or my browser tab closes mid-flash?',
     answer:
-      'The 32 KB factory recovery bootloader is never erased, and LeiifaMLv2 v2.12 runs a built-in integrity check at startup. If flashing stops halfway, MAD60 HE V2 stays in recovery mode so you can reconnect in Firmware hub and flash again.',
+      'The 32 KB factory recovery bootloader is never erased, and LeiifaMLv2 v2.13 runs a built-in integrity check at startup. If flashing stops halfway, MAD60 HE V2 stays in recovery mode so you can reconnect in Firmware hub and flash again.',
     category: 'Firmware & recovery',
     tags: ['unplug', 'brick', 'interrupt', 'recovery', '210d', 'crc32'],
   },

@@ -122,7 +122,7 @@ pub const SRAM_MIN_MSP: u32 = 0x2000_0400;
 pub const SRAM_END_96K: u32 = 0x2001_8000;
 pub const SRAM_CUSTOM_TOP: u32 = 0x2001_7FF0;
 
-/// Verified Custom `libhmk` v2.12 firmware embedded into the binary for portable flashing.
+/// Verified Custom `libhmk` v2.13 firmware embedded into the binary for portable flashing.
 pub const EMBEDDED_CUSTOM_IAP: &[u8] =
     include_bytes!("../firmware/builds/mad60he-v2-stage4-rgb-iap.bin");
 
@@ -392,7 +392,7 @@ impl FirmwareSlot {
     /// Resolve the best verified firmware candidate for this slot.
     ///
     /// - `StockHe101`: checks `%APPDATA%` then workspace/exe-relative (never embedded).
-    /// - `CustomLibhmk`: checks embedded v2.12, `%APPDATA%`, and workspace/exe-relative,
+    /// - `CustomLibhmk`: checks embedded v2.13, `%APPDATA%`, and workspace/exe-relative,
     ///   picking the highest verified `bcd_version_key` (on exact version tie, prefers
     ///   `Embedded` over `Workspace` over `AppStorage` so an upgraded `.exe` cleanly
     ///   supersedes a same-version cached file).
@@ -1383,11 +1383,11 @@ mod tests {
             true,
             PathBuf::from("embedded:mad60he-v2-stage4-rgb-iap.bin"),
         )
-        .expect("embedded v2.12 custom firmware must pass full verification");
+        .expect("embedded v2.13 custom firmware must pass full verification");
         assert_eq!(parsed.ver_major, 0x02);
-        assert_eq!(parsed.ver_minor, 0x12);
-        assert_eq!(parsed.version_string(), "2.12");
-        assert_eq!(bcd_version_key(parsed.ver_major, parsed.ver_minor), (2, 12));
+        assert_eq!(parsed.ver_minor, 0x13);
+        assert_eq!(parsed.version_string(), "2.13");
+        assert_eq!(bcd_version_key(parsed.ver_major, parsed.ver_minor), (2, 13));
         assert!(parsed.page0_crc32.is_some());
     }
 
@@ -1397,6 +1397,8 @@ mod tests {
         assert_eq!(bcd_version_key(0x02, 0x10), (2, 10));
         assert_eq!(bcd_version_key(0x02, 0x11), (2, 11));
         assert_eq!(bcd_version_key(0x02, 0x12), (2, 12));
+        assert_eq!(bcd_version_key(0x02, 0x13), (2, 13));
+        assert!(bcd_version_key(0x02, 0x13) > bcd_version_key(0x02, 0x12));
         assert!(bcd_version_key(0x02, 0x12) > bcd_version_key(0x02, 0x11));
         assert!(bcd_version_key(0x02, 0x11) > bcd_version_key(0x02, 0x10));
         assert!(bcd_version_key(0x02, 0x10) > bcd_version_key(0x02, 0x09));

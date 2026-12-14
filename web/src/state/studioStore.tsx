@@ -145,13 +145,13 @@ export const FALLBACK_MANIFEST: FirmwareManifest = {
     dfuPid: '0xDF11',
   },
   custom: {
-    version: 'v2.12',
+    version: 'v2.13',
     file: '/firmware/mad60he-v2-stage4-rgb-iap.bin',
-    size: 53230,
+    size: 52478,
     pages: 26,
-    sha256: 'A4F9CFDE390142CEF8394AC6228D01DF3F9986EA5C77D28C7E9427F338C88583',
+    sha256: '796D23C334242A13F327A8816DA7C157305C283A3960E1FFEAA0860416E3A618',
     releaseNotes:
-      'LeiifaMLv2 v2.12 fixes the upstream ADC clock divider reset bug for true in-spec 28.0 MHz / ~4.0 kHz Hall scanning (3x lower ADC switching power), adds a 10 ms active-burst grace window for 0 ns wake-up delay and tighter 8 kHz USB turnaround, cuts PC-sleep keypress wake-up latency 20x (2 ms / 500 Hz), fast-paths resting keys in matrix_scan(), enables verified rail-divider brownout protection, and embeds exact firmware version reporting in 0xEE Board Health.',
+      'LeiifaMLv2 v2.13 retunes the adaptive sensor filter to cut Rapid Trigger reversal lag on rapid streams from 3.0 to 3.7 ms down to 0.5 to 1.0 ms. It stops firm gaming presses from shifting calibrated bottom-out spans or triggering false recalibration flags, blocks idle rest drift while Rapid Trigger is active, fixes stuck DKS releases, improves flash write safety on sudden power loss, fixes RGB Breathing and Dual Wave output, removes the 22 ms wake stall from zero brightness, and cuts static RAM usage by 48%.',
   },
   stock: {
     version: 'HE 1.01',
@@ -1075,7 +1075,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       setDepthsMm(scaled);
     }
 
-    // Track keys pressed past 70% bottom-out during guided calibration
+    // Track keys pressed past 92% bottom-out during guided calibration
     const cal = calibrationRef.current;
     if (cal?.active) {
       let added = false;
@@ -1083,7 +1083,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       for (const idx of cal.targets) {
         if (!nextPressed.has(idx)) {
           const dist = samples[idx]?.distance ?? 0;
-          if (dist >= 178) {
+          if (dist >= 235) {
             nextPressed.add(idx);
             added = true;
           }
@@ -1279,7 +1279,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         addToast(
           'ok',
           'Connected in Stock HE 1.01 mode',
-          'Opened Firmware Hub for backup, verification, and LeiifaMLv2 v2.12 upgrade.',
+          'Opened Firmware Hub for backup, verification, and LeiifaMLv2 v2.13 upgrade.',
         );
       } else if (detectedMode === 'bootloader') {
         setDraftState(null);
@@ -1287,7 +1287,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         addToast(
           'warn',
           'Bootloader Recovery Mode (373B:210D)',
-          'Ready to flash verified LeiifaMLv2 v2.12 or user-supplied Stock HE 1.01.',
+          'Ready to flash verified LeiifaMLv2 v2.13 or user-supplied Stock HE 1.01.',
         );
       }
     },

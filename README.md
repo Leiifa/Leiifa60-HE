@@ -3,7 +3,7 @@
 Leiifa60 HE is an open-source firmware and configurator suite for the MADLIONS MAD60 HE V2 Hall-effect keyboard. It pairs the LeiifaMLv2 firmware with Leiifa60 HE Web in your browser and Leiifa60 HE on Windows. Neither app requires an account, tracking, or background services.
 
 <p align="center">
-  <a href="https://github.com/Leiifa/Leiifa60-HE/releases/latest/download/Leiifa60-HE-v2.12-Windows-x64.zip">
+  <a href="https://github.com/Leiifa/Leiifa60-HE/releases/latest/download/Leiifa60-HE-v2.13-Windows-x64.zip">
     <img src="https://img.shields.io/badge/Download%20Desktop%20App-Windows%20(.zip)-F3D660?style=for-the-badge&logo=windows&logoColor=1A1A1A" alt="Download Desktop App for Windows (ZIP)" />
   </a>
   <a href="https://leiifa.pages.dev">
@@ -29,11 +29,11 @@ Leiifa60 HE is an open-source firmware and configurator suite for the MADLIONS M
 ## Choose an app
 
 - **Leiifa60 HE Web runs in the browser on Windows, Linux, and macOS.** Open [leiifa.pages.dev](https://leiifa.pages.dev) in Chrome, Edge, Brave, or Opera and connect your MAD60 HE V2. It requires no installation, includes every setting available in the Windows app, and offers a Demo Mode that works without a connected keyboard.
-- **Leiifa60 HE runs offline on 64-bit Windows 10 and 11.** Download [`Leiifa60-HE-v2.12-Windows-x64.zip`](https://github.com/Leiifa/Leiifa60-HE/releases/latest/download/Leiifa60-HE-v2.12-Windows-x64.zip). The portable archive embeds the verified LeiifaMLv2 v2.12 firmware inside `leiifa60-he.exe`, includes local help guides, and checks GitHub for updates only when you request a check.
+- **Leiifa60 HE runs offline on 64-bit Windows 10 and 11.** Download [`Leiifa60-HE-v2.13-Windows-x64.zip`](https://github.com/Leiifa/Leiifa60-HE/releases/latest/download/Leiifa60-HE-v2.13-Windows-x64.zip). The portable archive embeds the verified LeiifaMLv2 v2.13 firmware inside `leiifa60-he.exe`, includes local help guides, and checks GitHub for updates only when you request a check.
 
 Linux and macOS users should use Leiifa60 HE Web in a Chromium browser because the native desktop app builds for Windows only.
 
-Both apps work with LeiifaMLv2 v2.12. They read your profiles, lighting, and switch types straight from the onboard memory on the MAD60 HE V2.
+Both apps work with LeiifaMLv2 v2.13. They read your profiles, lighting, and switch types straight from the onboard memory on the MAD60 HE V2.
 
 ---
 
@@ -49,7 +49,7 @@ The MAD60 HE V2 has a 196 MHz Cortex-M4F microcontroller and a native High-Speed
 
 ---
 
-## Stock HE 1.01 versus LeiifaMLv2 v2.12
+## Stock HE 1.01 versus LeiifaMLv2 v2.13
 
 We measured all MAD60 HE V2 numbers directly on hardware and saved the raw benchmark files in `research/benchmarks/*.json`. Published Wooting 60HE specifications appear below for reference.
 
@@ -57,7 +57,7 @@ We measured all MAD60 HE V2 numbers directly on hardware and saved the raw bench
   <img src="docs/screenshots/benchmark-comparison.svg" alt="MAD60 HE V2 Hardware Benchmarks: Stock HE 1.01 vs LeiifaMLv2" width="100%" />
 </p>
 
-| Capability | Stock HE 1.01 | LeiifaMLv2 v2.12 | Wooting 60HE+ v1 | Wooting 60HE v2 |
+| Capability | Stock HE 1.01 | LeiifaMLv2 v2.13 | Wooting 60HE+ v1 | Wooting 60HE v2 |
 | :--- | :--- | :--- | :--- | :--- |
 | Hall scan pipeline | 4,000 Hz, ADC overclocked | ~4,044 Hz tear-free at 28 MHz in-spec ADC, 0/61 ghosts, hardware `TMR3` trigger | 1,000 Hz | 8,000 Hz |
 | USB polling rate | 8,000 Hz, 2:1 repeat | 8,000 Hz native High-Speed, 0 timer IRQs, 0 ns active-burst wake-up delay | 1,000 Hz | 8,000 Hz |
@@ -136,28 +136,28 @@ In the table above, `us` means microseconds, `um` means micrometers, ADC is the 
 
 ### Leiifa60 HE on Windows
 
-1. Click the **Download Desktop App** badge at the top of this page, or download `Leiifa60-HE-v2.12-Windows-x64.zip` from the [Latest Release](https://github.com/Leiifa/Leiifa60-HE/releases/latest) page. Ignore GitHub's `Source code` archives.
-2. Right-click the `.zip` file, click **Extract All...**, and unpack it to a regular folder such as Documents or Desktop. Because LeiifaMLv2 v2.12 is embedded inside `leiifa60-he.exe`, you can move `leiifa60-he.exe` to any folder and still flash firmware or check for updates.
+1. Click the **Download Desktop App** badge at the top of this page, or download `Leiifa60-HE-v2.13-Windows-x64.zip` from the [Latest Release](https://github.com/Leiifa/Leiifa60-HE/releases/latest) page. Ignore GitHub's `Source code` archives.
+2. Right-click the `.zip` file, click **Extract All...**, and unpack it to a regular folder such as Documents or Desktop. Because LeiifaMLv2 v2.13 is embedded inside `leiifa60-he.exe`, you can move `leiifa60-he.exe` to any folder and still flash firmware or check for updates.
 3. Close `hub.f.gg` and `leiifa.pages.dev` so the desktop app has exclusive USB access.
 4. Plug in your MAD60 HE V2 with a USB cable.
-5. Open the extracted `Leiifa60-HE-v2.12` folder and launch `leiifa60-he.exe`. If Windows shows a blue "Windows protected your PC" prompt, click **More info**, then click **Run anyway**. Windows displays that prompt because this free project does not pay for a code-signing certificate.
+5. Open the extracted `Leiifa60-HE-v2.13` folder and launch `leiifa60-he.exe`. If Windows shows a blue "Windows protected your PC" prompt, click **More info**, then click **Run anyway**. Windows displays that prompt because this free project does not pay for a code-signing certificate.
 6. Confirm your keyboard status under **MAD60 HE V2** in the left sidebar.
 
-### Upgrade from Stock HE 1.01 to LeiifaMLv2 v2.12
+### Upgrade from Stock HE 1.01 to LeiifaMLv2 v2.13
 
 Upgrading a MAD60 HE V2 from Stock HE 1.01 takes about 10 seconds inside either app:
 
 1. Open **Setup** in the left sidebar, then click **Firmware**.
 2. Click the backup button to save `stock-default.json`. Keep a copy of the official MADLIONS Stock `.bin` if you want the option to revert to Stock HE 1.01 later.
-3. Click **Upgrade to LeiifaMLv2 v2.12**. You do not need to download a separate `.bin` file because both Leiifa60 HE Web and `leiifa60-he.exe` bundle and verify LeiifaMLv2 v2.12 offline.
+3. Click **Upgrade to LeiifaMLv2 v2.13**. You do not need to download a separate `.bin` file because both Leiifa60 HE Web and `leiifa60-he.exe` bundle and verify LeiifaMLv2 v2.13 offline.
 4. Wait about 10 seconds without unplugging the cable.
-   - In Leiifa60 HE Web, the keyboard switches USB modes from Stock HE 1.01 to Bootloader and then to LeiifaMLv2 v2.12. Select the keyboard in the browser popup when it enters Bootloader mode and click **Connect**. Repeat that step once more after the board restarts.
+   - In Leiifa60 HE Web, the keyboard switches USB modes from Stock HE 1.01 to Bootloader and then to LeiifaMLv2 v2.13. Select the keyboard in the browser popup when it enters Bootloader mode and click **Connect**. Repeat that step once more after the board restarts.
    - In Leiifa60 HE, the app reconnects without prompts.
 5. Set your actuation point, Rapid Trigger, lighting, or mixed 3.4, 3.5, and 4.0 mm switch types, then click **Save** in the top-right corner. Open **General Settings** and then **Board Health**, or run `madctl health`, to inspect live chip temperature, 3.3 V rail voltage, and scan rate.
 
 ### Recovering from an interrupted flash
 
-An interrupted flash does not brick the keyboard because the 32 KB factory recovery bootloader remains untouched. If the USB cable disconnects mid-update, the MAD60 HE V2 stays in recovery mode under USB ID `373B:210D`. Reconnect in either app and flash LeiifaMLv2 v2.12 again.
+An interrupted flash does not brick the keyboard because the 32 KB factory recovery bootloader remains untouched. If the USB cable disconnects mid-update, the MAD60 HE V2 stays in recovery mode under USB ID `373B:210D`. Reconnect in either app and flash LeiifaMLv2 v2.13 again.
 
 ---
 
@@ -209,7 +209,7 @@ python setup.py -k mad60he-v2   # generates gitignored platformio.ini
 pio run -e mad60he-v2
 ```
 
-The repository includes a pre-verified LeiifaMLv2 v2.12 IAP image at `firmware/builds/mad60he-v2-stage4-rgb-iap.bin`. Both `leiifa60-he.exe` and `web/public/firmware/` bundle this binary.
+The repository includes a pre-verified LeiifaMLv2 v2.13 IAP image at `firmware/builds/mad60he-v2-stage4-rgb-iap.bin`. Both `leiifa60-he.exe` and `web/public/firmware/` bundle this binary.
 
 ---
 
@@ -220,7 +220,7 @@ The repository includes a pre-verified LeiifaMLv2 v2.12 IAP image at `firmware/b
 ├── web/                  # Leiifa60 HE Web configurator hosted at leiifa.pages.dev
 ├── firmware/
 │   ├── libhmk/           # LeiifaMLv2 AT32F405 Hall-effect and layered RGB firmware
-│   └── builds/           # Pre-verified LeiifaMLv2 v2.12 IAP firmware binary
+│   └── builds/           # Pre-verified LeiifaMLv2 v2.13 IAP firmware binary
 ├── docs/                 # User guides, roadmap, and screenshots
 ├── research/             # Hardware notes, pinouts, and benchmark logs
 └── tools/                # Offline firmware verifier and calibration scripts

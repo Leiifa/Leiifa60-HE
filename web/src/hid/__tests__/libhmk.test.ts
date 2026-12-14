@@ -568,18 +568,30 @@ describe('Custom libhmk golden-byte binary decoders (exact parity with src/libhm
 
     const calRep = new Uint8Array(64);
     calRep[0] = LIBHMK_CMD.GET_KEY_CALIBRATION;
-    // Key 0: live=1380 (0x0564), saved=1225 (0x04C9) -> unsaved expansion
+    // Key 0: live=1380 (0x0564), saved=1225 (0x04C9) -> unsaved expansion (+155 > 123)
     calRep[1] = 0x64;
     calRep[2] = 0x05;
     calRep[3] = 0xc9;
     calRep[4] = 0x04;
-    const cal = decodeKeyCalChunk(calRep, 1);
+    // Key 1: live=1285 (0x0505), saved=1225 (0x04C9) -> normal gaming flex (+60 <= 123, healthy)
+    calRep[5] = 0x05;
+    calRep[6] = 0x05;
+    calRep[7] = 0xc9;
+    calRep[8] = 0x04;
+    const cal = decodeKeyCalChunk(calRep, 2);
     expect(cal[0]).toEqual({
       liveSpan: 1380,
       savedSpan: 1225,
       isSaved: true,
       isUnsavedExpansion: true,
       needsCalibration: true,
+    });
+    expect(cal[1]).toEqual({
+      liveSpan: 1285,
+      savedSpan: 1225,
+      isSaved: true,
+      isUnsavedExpansion: false,
+      needsCalibration: false,
     });
   });
 
@@ -794,7 +806,7 @@ describe('Browser guards & DemoController', () => {
     const demo = new DemoController('custom');
     expect(DEMO_PROFILES).toHaveLength(4);
     expect(demo.getState().mode).toBe('custom');
-    expect(demo.getStatus().versionString).toBe('v2.12');
+    expect(demo.getStatus().versionString).toBe('v2.13');
     expect(demo.getStatus().switchTypes).toHaveLength(61);
     expect(demo.getStatus().switchTypes?.[0]).toBe(4);
     expect(demo.getStatus().health).toMatchObject({
@@ -802,7 +814,7 @@ describe('Browser guards & DemoController', () => {
       tempDeciC: 358,
       sysclkMhz: 168,
       brownoutActive: false,
-      fwMinor: 12,
+      fwMinor: 13,
     });
     expect(demo.getStatus().measuredScanHz).toBe(4044);
     // Factory default 3.5 mm actuation gives crisp exact 0.40 mm on WASD (index 16)
@@ -834,7 +846,7 @@ describe('Browser guards & DemoController', () => {
     demo.switchMode('custom');
     expect(demo.getStatus().version).toBe(0x0108);
     expect(demo.getStatus().protocolVersion).toBe('v1.08');
-    expect(demo.getStatus().versionString).toBe('v2.12');
+    expect(demo.getStatus().versionString).toBe('v2.13');
     demo.start({ attachKeyboard: false, intervalMs: 10 });
     expect(demo.setKeyPressedByCode('KeyW', true)).toBe(16);
     await new Promise((r) => setTimeout(r, 45));
@@ -875,7 +887,7 @@ describe('Browser guards & DemoController', () => {
       isLatest: false,
     });
 
-    // Real v2.12 board (fwMinor=12): CMD 0x00 returns 0x0108, 0xEE health present -> 'v2.12' Latest
+    // Real v2.12 board (fwMinor=12): CMD 0x00 returns 0x0108, 0xEE health present -> 'v2.12' (update available)
     expect(
       detectCustomReleaseVersion({
         version: 0x0108,
@@ -889,10 +901,27 @@ describe('Browser guards & DemoController', () => {
       releaseVersion: 'v2.12',
       protocolVersion: 'v1.08',
       isLatestV209: true,
+      isLatest: false,
+    });
+
+    // Real v2.13 board (fwMinor=13): CMD 0x00 returns 0x0108, 0xEE health present -> 'v2.13' Latest
+    expect(
+      detectCustomReleaseVersion({
+        version: 0x0108,
+        rgb: { brightness: 166 },
+        keyCal: [{ liveSpan: 1200, savedSpan: 1200 }],
+        indicators: { flags: 0x3f },
+        switchTypes: new Array(61).fill(4),
+        health: { ...sampleHealth, fwMinor: 13 },
+      }),
+    ).toEqual({
+      releaseVersion: 'v2.13',
+      protocolVersion: 'v1.08',
+      isLatestV209: true,
       isLatest: true,
     });
 
-    // Hardware-reported fwMinor >= 12 ALWAYS overrides a stale localStorage hint (e.g. 'v2.11')
+    // Hardware-reported fwMinor >= 12 ALWAYS overrides a stale localStorage hint (e.g. 'v2.12')
     expect(
       detectCustomReleaseVersion(
         {
@@ -901,12 +930,12 @@ describe('Browser guards & DemoController', () => {
           keyCal: [],
           indicators: {},
           switchTypes: new Array(61).fill(4),
-          health: { ...sampleHealth, fwMinor: 12 },
+          health: { ...sampleHealth, fwMinor: 13 },
         },
-        'v2.11',
+        'v2.12',
       ),
     ).toEqual({
-      releaseVersion: 'v2.12',
+      releaseVersion: 'v2.13',
       protocolVersion: 'v1.08',
       isLatestV209: true,
       isLatest: true,
@@ -923,10 +952,10 @@ describe('Browser guards & DemoController', () => {
           switchTypes: new Array(61).fill(4),
           health: sampleHealth,
         },
-        'v2.12',
+        'v2.13',
       ),
     ).toEqual({
-      releaseVersion: 'v2.12',
+      releaseVersion: 'v2.13',
       protocolVersion: 'v1.08',
       isLatestV209: true,
       isLatest: true,

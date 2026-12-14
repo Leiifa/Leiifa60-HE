@@ -48,11 +48,11 @@ matrix_safe_initial_bottom_out(void) {
 
 __attribute__((always_inline)) static inline uint16_t
 matrix_bottom_out_value(uint8_t key, uint16_t rest_value) {
-  return (uint16_t)M_MIN(
-      (uint32_t)rest_value +
-          (uint32_t)M_MAX(matrix_safe_initial_bottom_out(),
-                          eeconfig->bottom_out_threshold[key]),
-      (uint32_t)ADC_MAX_VALUE);
+  const uint16_t saved = eeconfig->bottom_out_threshold[key];
+  const uint16_t span =
+      (saved >= 300U) ? saved : matrix_safe_initial_bottom_out();
+  return (uint16_t)M_MIN((uint32_t)rest_value + (uint32_t)span,
+                         (uint32_t)ADC_MAX_VALUE);
 }
 
 key_state_t key_matrix[NUM_KEYS];
@@ -278,17 +278,30 @@ __attribute__((optimize("O2"))) bool matrix_scan(void) {
       }
     }
 
-    // Expand bottom-out gently ONLY when the key is settled at bottom-out
-    // (abs_err < 16 cnt) so transient slam spikes cannot overshoot the peak.
-    if (new_adc_filtered >=
-            key_matrix[i].adc_bottom_out_value + MATRIX_CALIBRATION_EPSILON &&
+    // Expand bottom-out gently ONLY when settled at bottom-out (abs_err < 16).
+    // - Uncalibrated keys (saved_span == 0) and keys already mid-swap converge
+    //   at +MATRIX_CALIBRATION_EPSILON (5 cnt) to capture the true peak.
+    // - Already-calibrated keys require exceeding adc_bottom_out_value by
+    //   MATRIX_CALIBRATION_SWAP_MARGIN (120 cnt, ~0.09 mm near magnet) before
+    //   expanding, so firm gaming presses and stem/plate flex never ratchet
+    //   live_span or creep travel scaling mid-game.
+    const uint16_t saved_span = eeconfig->bottom_out_threshold[i];
+    const uint16_t cur_bot = key_matrix[i].adc_bottom_out_value;
+    const uint16_t cur_rest = key_matrix[i].adc_rest_value;
+    const uint16_t cur_live_span =
+        (cur_bot > cur_rest) ? (uint16_t)(cur_bot - cur_rest) : 0U;
+    const bool already_expanding =
+        (saved_span == 0U) || (cur_live_span > saved_span);
+    const uint16_t expand_margin =
+        already_expanding ? (uint16_t)MATRIX_CALIBRATION_EPSILON
+                          : (uint16_t)MATRIX_CALIBRATION_SWAP_MARGIN;
+    if ((uint32_t)new_adc_filtered >=
+            (uint32_t)cur_bot + (uint32_t)expand_margin &&
         abs_err_q4 < (16U << 4)) {
-      const uint16_t diff =
-          (uint16_t)(new_adc_filtered - key_matrix[i].adc_bottom_out_value);
+      const uint16_t diff = (uint16_t)(new_adc_filtered - cur_bot);
       const uint16_t step = (uint16_t)M_MAX((uint32_t)1U, (uint32_t)(diff >> 2));
       key_matrix[i].adc_bottom_out_value =
-          (uint16_t)M_MIN((uint32_t)key_matrix[i].adc_bottom_out_value + step,
-                          (uint32_t)ADC_MAX_VALUE);
+          (uint16_t)M_MIN((uint32_t)cur_bot + step, (uint32_t)ADC_MAX_VALUE);
     }
 
     // Stock-style noise-gated distance lookup:

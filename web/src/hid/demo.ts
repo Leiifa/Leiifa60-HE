@@ -276,7 +276,7 @@ function makeDefaultDemoHealth(frameSeq = 124_800): BoardHealth {
     tempDeciC: 358,
     sysclkMhz: 168,
     brownoutActive: false,
-    fwMinor: 12,
+    fwMinor: 13,
     frameSeq,
   };
 }
@@ -573,7 +573,7 @@ export class DemoController implements LibhmkWriteTarget {
   getState(): DemoModeState {
     const productName =
       this.mode === 'custom'
-        ? 'MAD60 HE V2 · LeiifaMLv2 v2.12 (Demo)'
+        ? 'MAD60 HE V2 · LeiifaMLv2 v2.13 (Demo)'
         : this.mode === 'stock'
           ? 'MAD60 HE V2 · Stock HE 1.01 (Demo)'
           : 'DuckBread IAP Bootloader 373B:210D (Demo)';
@@ -861,7 +861,7 @@ export class DemoController implements LibhmkWriteTarget {
       tempDeciC: 358 + tempOffset,
       sysclkMhz: 168,
       brownoutActive: false,
-      fwMinor: 12,
+      fwMinor: 13,
       frameSeq: (prev.frameSeq + Math.round(scanHz * (clampedMs / 1000))) >>> 0,
     };
     this.profiles[this.customProfile].health = nextHealth;

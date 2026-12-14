@@ -926,10 +926,15 @@ impl KeyCalInfo {
         self.saved_span > 0
     }
 
+    /// Minimum ADC-count expansion above `saved_span` before flagging a real
+    /// switch swap (absorbs normal gaming press-force flex and thermal drift).
+    pub const UNSAVED_EXPANSION_MIN_COUNTS: u16 = 120;
+
     /// True when the key auto-expanded in RAM (e.g. swapped to a longer/stronger switch)
-    /// beyond what is saved in flash.
+    /// significantly beyond what is saved in flash.
     pub fn is_unsaved_expansion(self) -> bool {
-        self.saved_span > 0 && self.live_span > self.saved_span.saturating_add(20)
+        let margin = (self.saved_span / 10).max(Self::UNSAVED_EXPANSION_MIN_COUNTS);
+        self.saved_span > 0 && self.live_span > self.saved_span.saturating_add(margin)
     }
 
     pub fn needs_calibration(self) -> bool {
@@ -2271,6 +2276,11 @@ mod tests {
         assert!(!clean.is_unsaved_expansion());
         assert!(!clean.needs_calibration());
 
+        let gaming_flex = KeyCalInfo { live_span: 1285, saved_span: 1225 };
+        assert!(gaming_flex.is_saved());
+        assert!(!gaming_flex.is_unsaved_expansion());
+        assert!(!gaming_flex.needs_calibration());
+
         let expanded = KeyCalInfo { live_span: 1380, saved_span: 1225 };
         assert!(expanded.is_saved());
         assert!(expanded.is_unsaved_expansion());
@@ -2783,6 +2793,10 @@ mod tests {
         h12.fw_minor = 12;
         st.health = Some(h12);
         assert_eq!(st.detected_release_version().as_deref(), Some("v2.12"));
+        let mut h13 = h;
+        h13.fw_minor = 13;
+        st.health = Some(h13);
+        assert_eq!(st.detected_release_version().as_deref(), Some("v2.13"));
         st.health = None;
         assert_eq!(st.detected_release_version().as_deref(), Some("v2.10"));
         st.switch_types = None;
