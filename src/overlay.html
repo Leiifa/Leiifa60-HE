@@ -1,0 +1,1341 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Leiifa60 HE OBS overlay</title>
+<style>
+  :root {
+    --s: 1;
+    --hud-bg: rgba(12, 14, 18, 0.92);
+    --card-bg: rgba(20, 24, 32, 0.94);
+    --panel-bg: rgba(9, 11, 15, 0.92);
+    --border: #2B3240;
+    --border-soft: rgba(43, 50, 64, 0.85);
+    --text: #F2F5FA;
+    --sub: #B2BCCB;
+    --muted: #7F899B;
+    --accent: #F3D660;
+    --accent-rgb: 243, 214, 96;
+    --accent-ink: #0B0D11;
+    --ok: #5EE38A;
+    --warn: #FFB020;
+    --err: #FF5C5C;
+  }
+
+  [data-theme="stock"] {
+    --accent: #C7CCD6;
+    --accent-rgb: 199, 204, 214;
+    --accent-ink: #0B0D11;
+  }
+
+  * {
+    box-sizing: border-box;
+    border-radius: 0;
+  }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    background: transparent;
+    overflow: hidden;
+    color: var(--text);
+    font-family: 'JetBrains Mono', 'Cascadia Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
+    user-select: none;
+  }
+
+  .hud {
+    width: 100%;
+    height: 100%;
+    background: var(--hud-bg);
+    border: 2px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    padding: calc(10px * var(--s)) calc(12px * var(--s));
+    gap: calc(8px * var(--s));
+  }
+
+  /* Header */
+  .hud-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-bottom: calc(6px * var(--s));
+    border-bottom: 2px solid var(--border);
+    gap: calc(10px * var(--s));
+    flex-shrink: 0;
+  }
+
+  .hud-brand {
+    display: flex;
+    align-items: center;
+    gap: calc(9px * var(--s));
+    min-width: 0;
+  }
+
+  .accent-bar {
+    width: calc(4px * var(--s));
+    height: calc(22px * var(--s));
+    background: var(--accent);
+    flex-shrink: 0;
+  }
+
+  .hud-label {
+    font-size: calc(20px * var(--s));
+    font-weight: 800;
+    letter-spacing: 0.03em;
+    color: var(--accent);
+    line-height: 1;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.7);
+  }
+
+  .hud-meta {
+    display: flex;
+    align-items: center;
+    gap: calc(10px * var(--s));
+    flex-shrink: 0;
+  }
+
+  .reset-flash {
+    font-size: calc(12px * var(--s));
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    color: var(--accent-ink);
+    background: var(--accent);
+    padding: calc(2px * var(--s)) calc(6px * var(--s));
+    opacity: 0;
+    transition: opacity 0.2s ease;
+  }
+
+  .reset-flash.show {
+    opacity: 1;
+  }
+
+  .total-pill {
+    font-size: calc(12px * var(--s));
+    font-weight: 700;
+    color: var(--sub);
+    background: var(--card-bg);
+    border: 1px solid var(--border);
+    padding: calc(3px * var(--s)) calc(8px * var(--s));
+    white-space: nowrap;
+  }
+
+  .total-pill strong {
+    color: var(--text);
+  }
+
+  .status-wrap {
+    display: flex;
+    align-items: center;
+    gap: calc(6px * var(--s));
+    font-size: calc(12px * var(--s));
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    color: var(--sub);
+  }
+
+  .status-dot {
+    width: calc(9px * var(--s));
+    height: calc(9px * var(--s));
+    background: var(--err);
+    display: inline-block;
+  }
+
+  .status-dot.online {
+    background: var(--ok);
+    box-shadow: 0 0 8px rgba(94, 227, 138, 0.7);
+  }
+
+  /* Compact Key Strip */
+  .compact-keys {
+    display: flex;
+    gap: calc(8px * var(--s));
+    flex-shrink: 0;
+  }
+
+  .compact-key {
+    flex: 1 1 0;
+    min-width: 0;
+    height: calc(50px * var(--s));
+    background: var(--card-bg);
+    border: 1px solid var(--border);
+    border-top: 3px solid rgba(var(--accent-rgb), 0.7);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 calc(12px * var(--s));
+    transition: background-color 0.025s linear, border-color 0.025s linear, color 0.025s linear;
+  }
+
+  .compact-key.active {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-ink);
+  }
+
+  .compact-key .k-name {
+    font-size: calc(20px * var(--s));
+    font-weight: 800;
+    line-height: 1;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .compact-key .k-count {
+    font-size: calc(14px * var(--s));
+    font-weight: 700;
+    color: var(--sub);
+    line-height: 1;
+  }
+
+  .compact-key.active .k-count {
+    color: var(--accent-ink);
+  }
+
+  /* Full 60% ANSI Grid */
+  .full-grid {
+    display: flex;
+    flex-direction: column;
+    gap: calc(4px * var(--s));
+    flex-shrink: 0;
+    background: var(--panel-bg);
+    border: 1px solid var(--border);
+    padding: calc(6px * var(--s));
+  }
+
+  .kb-row {
+    display: flex;
+    gap: calc(4px * var(--s));
+    width: 100%;
+  }
+
+  .kb-key {
+    height: calc(28px * var(--s));
+    min-width: 0;
+    background: var(--card-bg);
+    border: 1px solid var(--border-soft);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: calc(11px * var(--s));
+    font-weight: 700;
+    color: #B4BDD0;
+    overflow: hidden;
+    white-space: nowrap;
+    transition: background-color 0.025s linear, border-color 0.025s linear, color 0.025s linear;
+  }
+
+  .kb-key.watched {
+    border: 2px solid rgba(var(--accent-rgb), 0.85);
+    color: var(--accent);
+    background: rgba(var(--accent-rgb), 0.1);
+  }
+
+  .kb-key.active {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-ink);
+    font-weight: 800;
+  }
+
+  /* 2x2 Clean Metric Cards */
+  .metrics-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: calc(8px * var(--s));
+    flex-shrink: 0;
+  }
+
+  .m-card {
+    background: var(--card-bg);
+    border: 1px solid var(--border);
+    border-left: 3px solid rgba(var(--accent-rgb), 0.75);
+    padding: calc(7px * var(--s)) calc(10px * var(--s));
+    display: flex;
+    flex-direction: column;
+    gap: calc(3px * var(--s));
+    min-width: 0;
+  }
+
+  .m-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  .m-title {
+    font-size: calc(11.5px * var(--s));
+    font-weight: 800;
+    letter-spacing: 0.07em;
+    color: var(--sub);
+    white-space: nowrap;
+  }
+
+  .m-badge {
+    font-size: calc(11px * var(--s));
+    font-weight: 700;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+
+  .m-val {
+    font-size: calc(24px * var(--s));
+    font-weight: 800;
+    line-height: 1.05;
+    color: var(--accent);
+    white-space: nowrap;
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.65);
+  }
+
+  .m-sub {
+    font-size: calc(11.5px * var(--s));
+    font-weight: 600;
+    color: var(--sub);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .m-sub strong {
+    color: var(--text);
+    font-weight: 700;
+  }
+
+  /* 60fps Live Speed Graph */
+  .graph-wrap {
+    position: relative;
+    flex: 1 1 0;
+    min-height: calc(76px * var(--s));
+    background: var(--panel-bg);
+    border: 1px solid var(--border);
+    overflow: hidden;
+  }
+
+  .graph-wrap canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+
+  .graph-overlay {
+    position: absolute;
+    top: calc(5px * var(--s));
+    left: calc(8px * var(--s));
+    right: calc(8px * var(--s));
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    pointer-events: none;
+    gap: 8px;
+  }
+
+  .graph-title-wrap {
+    display: flex;
+    align-items: center;
+    gap: calc(6px * var(--s));
+  }
+
+  .graph-title {
+    font-size: calc(11px * var(--s));
+    font-weight: 800;
+    letter-spacing: 0.07em;
+    color: var(--sub);
+    text-shadow: 0 1px 3px #000;
+  }
+
+  .graph-stats {
+    font-size: calc(11.5px * var(--s));
+    font-weight: 700;
+    color: var(--text);
+    text-shadow: 0 1px 3px #000;
+    white-space: nowrap;
+  }
+
+  .graph-stats .speed-fast {
+    color: var(--ok);
+  }
+
+  .graph-stats .speed-mid {
+    color: var(--warn);
+  }
+
+  .graph-stats .speed-slow {
+    color: var(--err);
+  }
+
+  .pipeline-strip {
+    position: absolute;
+    bottom: calc(4px * var(--s));
+    left: calc(8px * var(--s));
+    right: calc(8px * var(--s));
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    pointer-events: none;
+    font-size: calc(10.5px * var(--s));
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: var(--sub);
+    text-shadow: 0 1px 3px #000;
+  }
+
+  .pipeline-strip .pipe-fw {
+    color: var(--accent);
+  }
+
+  .hidden {
+    display: none !important;
+  }
+</style>
+</head>
+<body>
+<div class="hud" id="hud" data-theme="leiifa">
+  <div class="hud-header">
+    <div class="hud-brand">
+      <div class="accent-bar"></div>
+      <div class="hud-label" id="hudLabel">LeiifaMLv2</div>
+    </div>
+    <div class="hud-meta">
+      <span class="reset-flash" id="resetFlash">RESET</span>
+      <span class="total-pill">TOTAL <strong id="totalPresses">0</strong></span>
+      <span class="status-wrap">
+        <span class="status-dot" id="statusDot"></span>
+        <span id="statusText">WAIT</span>
+      </span>
+    </div>
+  </div>
+
+  <div class="compact-keys" id="compactKeys"></div>
+  <div class="full-grid hidden" id="fullGrid"></div>
+
+  <div class="metrics-grid">
+    <!-- 1. Speed (KPS) -->
+    <div class="m-card">
+      <div class="m-top">
+        <div class="m-title">SPEED</div>
+        <div class="m-badge">KEYS / SEC</div>
+      </div>
+      <div class="m-val" id="kpsLive">0.0 KPS</div>
+      <div class="m-sub">AVG <strong id="kpsAvg">--</strong> &middot; PEAK <strong id="kpsPeak">0</strong></div>
+    </div>
+
+    <!-- 2. Rapid Trigger (Up -> Down) -->
+    <div class="m-card">
+      <div class="m-top">
+        <div class="m-title">RAPID TRIGGER</div>
+        <div class="m-badge">RE-PRESS</div>
+      </div>
+      <div class="m-val" id="rtLast">-- ms</div>
+      <div class="m-sub">BEST <strong id="rtMin">--</strong> &middot; AVG <strong id="rtAvg">--</strong></div>
+    </div>
+
+    <!-- 3. Key Hold (Down -> Up) -->
+    <div class="m-card">
+      <div class="m-top">
+        <div class="m-title">KEY HOLD</div>
+        <div class="m-badge">RELEASE SPEED</div>
+      </div>
+      <div class="m-val" id="holdLast">-- ms</div>
+      <div class="m-sub">SHORTEST <strong id="holdMin">--</strong> &middot; AVG <strong id="holdAvg">--</strong></div>
+    </div>
+
+    <!-- 4. Rhythm Consistency -->
+    <div class="m-card">
+      <div class="m-top">
+        <div class="m-title">CONSISTENCY</div>
+        <div class="m-badge" id="urBadge">UR --</div>
+      </div>
+      <div class="m-val" id="tapSd">-- ms</div>
+      <div class="m-sub">TAP AVG <strong id="tapAvg">--</strong> &middot; LAST <strong id="tapLast">--</strong></div>
+    </div>
+  </div>
+
+  <div class="graph-wrap" id="graphWrap">
+    <canvas id="graphCanvas"></canvas>
+    <div class="graph-overlay">
+      <div class="graph-title-wrap">
+        <div class="graph-title">BOARD SENSOR READOUT</div>
+      </div>
+      <div class="graph-stats" id="graphStats"><span id="graphCur">-- ms</span><span id="graphRest"> &middot; -- Hz &middot; MAX --</span></div>
+    </div>
+    <div class="pipeline-strip">
+      <span id="pipelineInfo">DETECTING FIRMWARE...</span>
+      <span id="scaleLabel">0-10 ms</span>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const SERVER_INITIAL_CONFIG = __OVERLAY_CONFIG_JSON__;
+  const IDLE_GAP_US = 500000; // Exclude idle pauses > 500ms so menu time never pollutes averages
+  const GRAPH_WINDOW_MS = 12000;
+  const SPEED_WARN_MS = 2.5;
+  const SPEED_SLOW_MS = 5.0;
+
+  // Standard 61-key 60% ANSI layout matching MAD60 HE V2 (each row sums to 15.0u)
+  const ANSI_60_ROWS = [
+    [
+      { id: 'Esc', label: 'ESC', w: 1, alt: ['`'] },
+      { id: '1', label: '1', w: 1 }, { id: '2', label: '2', w: 1 }, { id: '3', label: '3', w: 1 },
+      { id: '4', label: '4', w: 1 }, { id: '5', label: '5', w: 1 }, { id: '6', label: '6', w: 1 },
+      { id: '7', label: '7', w: 1 }, { id: '8', label: '8', w: 1 }, { id: '9', label: '9', w: 1 },
+      { id: '0', label: '0', w: 1 }, { id: '-', label: '-', w: 1 }, { id: '=', label: '=', w: 1 },
+      { id: 'Backspace', label: 'BKSP', w: 2 }
+    ],
+    [
+      { id: 'Tab', label: 'TAB', w: 1.5 },
+      { id: 'Q', label: 'Q', w: 1 }, { id: 'W', label: 'W', w: 1 }, { id: 'E', label: 'E', w: 1 },
+      { id: 'R', label: 'R', w: 1 }, { id: 'T', label: 'T', w: 1 }, { id: 'Y', label: 'Y', w: 1 },
+      { id: 'U', label: 'U', w: 1 }, { id: 'I', label: 'I', w: 1 }, { id: 'O', label: 'O', w: 1 },
+      { id: 'P', label: 'P', w: 1 }, { id: '[', label: '[', w: 1 }, { id: ']', label: ']', w: 1 },
+      { id: '\\', label: '\\', w: 1.5 }
+    ],
+    [
+      { id: 'Caps', label: 'CAPS', w: 1.75 },
+      { id: 'A', label: 'A', w: 1 }, { id: 'S', label: 'S', w: 1 }, { id: 'D', label: 'D', w: 1 },
+      { id: 'F', label: 'F', w: 1 }, { id: 'G', label: 'G', w: 1 }, { id: 'H', label: 'H', w: 1 },
+      { id: 'J', label: 'J', w: 1 }, { id: 'K', label: 'K', w: 1 }, { id: 'L', label: 'L', w: 1 },
+      { id: ';', label: ';', w: 1 }, { id: "'", label: "'", w: 1 },
+      { id: 'Enter', label: 'ENTER', w: 2.25 }
+    ],
+    [
+      { id: 'LShift', label: 'SHIFT', w: 2.25 },
+      { id: 'Z', label: 'Z', w: 1 }, { id: 'X', label: 'X', w: 1 }, { id: 'C', label: 'C', w: 1 },
+      { id: 'V', label: 'V', w: 1 }, { id: 'B', label: 'B', w: 1 }, { id: 'N', label: 'N', w: 1 },
+      { id: 'M', label: 'M', w: 1 }, { id: ',', label: ',', w: 1 }, { id: '.', label: '.', w: 1 },
+      { id: '/', label: '/', w: 1 },
+      { id: 'RShift', label: 'RSHIFT', w: 2.75 }
+    ],
+    [
+      { id: 'LCtrl', label: 'CTRL', w: 1.25 },
+      { id: 'LWin', label: 'WIN', w: 1.25 },
+      { id: 'LAlt', label: 'ALT', w: 1.25 },
+      { id: 'Space', label: 'SPACE', w: 6.25 },
+      { id: 'RAlt', label: 'RALT', w: 1.25 },
+      { id: 'Menu', label: 'MENU', w: 1.25, alt: ['RWin'] },
+      { id: 'RCtrl', label: 'RCTRL', w: 1.25 },
+      { id: 'Fn', label: 'FN', w: 1.25 }
+    ]
+  ];
+
+  const KEY_ALIASES = {
+    'space': 'Space', 'spc': 'Space', 'spacebar': 'Space',
+    'esc': 'Esc', 'escape': 'Esc',
+    'bksp': 'Backspace', 'bs': 'Backspace', 'backspace': 'Backspace',
+    'tab': 'Tab', 'enter': 'Enter', 'return': 'Enter', 'ret': 'Enter',
+    'caps': 'Caps', 'capslock': 'Caps', 'caps lock': 'Caps',
+    'lshift': 'LShift', 'shift': 'LShift', 'left shift': 'LShift',
+    'rshift': 'RShift', 'right shift': 'RShift',
+    'lctrl': 'LCtrl', 'ctrl': 'LCtrl', 'left ctrl': 'LCtrl',
+    'rctrl': 'RCtrl', 'right ctrl': 'RCtrl',
+    'lalt': 'LAlt', 'alt': 'LAlt', 'left alt': 'LAlt',
+    'ralt': 'RAlt', 'right alt': 'RAlt',
+    'lwin': 'LWin', 'win': 'LWin', 'left win': 'LWin',
+    'rwin': 'RWin', 'right win': 'RWin',
+    'menu': 'Menu', 'apps': 'Menu', 'fn': 'Fn'
+  };
+
+  function canonicalKey(raw) {
+    const trimmed = String(raw || '').trim();
+    if (!trimmed) return '';
+    const lower = trimmed.toLowerCase();
+    if (KEY_ALIASES[lower]) return KEY_ALIASES[lower];
+    if (trimmed.length === 1) return trimmed.toUpperCase();
+    return trimmed;
+  }
+
+  function parseKeysList(keysStr) {
+    const out = [];
+    const seen = new Set();
+    for (const part of String(keysStr || '').split(',')) {
+      const k = canonicalKey(part);
+      if (k && !seen.has(k)) {
+        seen.add(k);
+        out.push(k);
+      }
+    }
+    return out.length ? out : ['B', 'C'];
+  }
+
+  function shortDisplay(k) {
+    if (k === 'Space') return 'SPACE';
+    if (k === 'Backspace') return 'BKSP';
+    if (k === 'LShift') return 'LSHF';
+    if (k === 'RShift') return 'RSHF';
+    if (k === 'LCtrl') return 'LCTL';
+    if (k === 'RCtrl') return 'RCTL';
+    return k;
+  }
+
+  // DOM refs
+  const hudEl = document.getElementById('hud');
+  const hudLabelEl = document.getElementById('hudLabel');
+  const resetFlashEl = document.getElementById('resetFlash');
+  const totalPressesEl = document.getElementById('totalPresses');
+  const statusDotEl = document.getElementById('statusDot');
+  const statusTextEl = document.getElementById('statusText');
+  const compactKeysEl = document.getElementById('compactKeys');
+  const fullGridEl = document.getElementById('fullGrid');
+
+  const kpsLiveEl = document.getElementById('kpsLive');
+  const kpsAvgEl = document.getElementById('kpsAvg');
+  const kpsPeakEl = document.getElementById('kpsPeak');
+
+  const rtLastEl = document.getElementById('rtLast');
+  const rtMinEl = document.getElementById('rtMin');
+  const rtAvgEl = document.getElementById('rtAvg');
+
+  const holdLastEl = document.getElementById('holdLast');
+  const holdMinEl = document.getElementById('holdMin');
+  const holdAvgEl = document.getElementById('holdAvg');
+
+  const urBadgeEl = document.getElementById('urBadge');
+  const tapSdEl = document.getElementById('tapSd');
+  const tapAvgEl = document.getElementById('tapAvg');
+  const tapLastEl = document.getElementById('tapLast');
+
+  const graphWrapEl = document.getElementById('graphWrap');
+  const graphCurEl = document.getElementById('graphCur');
+  const graphRestEl = document.getElementById('graphRest');
+  const pipelineInfoEl = document.getElementById('pipelineInfo');
+  const scaleLabelEl = document.getElementById('scaleLabel');
+  const canvas = document.getElementById('graphCanvas');
+  const ctx = canvas.getContext('2d');
+
+  // Cached DOM writes & theme colors (zero getComputedStyle / innerHTML in rAF)
+  const domTextCache = new WeakMap();
+  function setText(el, val) {
+    if (domTextCache.get(el) !== val) {
+      domTextCache.set(el, val);
+      el.textContent = val;
+    }
+  }
+  function setClass(el, cls) {
+    if (el.className !== cls) el.className = cls;
+  }
+  let cachedAccent = '#F3D660';
+  let cachedAccentRgb = '243, 214, 96';
+  let telemetryDirty = true;
+  let graphDirty = true;
+  let rafPending = false;
+  let lastGraphDrawMs = 0;
+
+  function scheduleFrame() {
+    if (!rafPending) {
+      rafPending = true;
+      requestAnimationFrame(drawFrame);
+    }
+  }
+
+  // Config state
+  let lastServerCfg = { ...SERVER_INITIAL_CONFIG };
+  const urlParams = new URLSearchParams(window.location.search);
+  let activeCfg = {
+    label: urlParams.get('label') || SERVER_INITIAL_CONFIG.label || 'LeiifaMLv2',
+    keys: urlParams.get('keys') || SERVER_INITIAL_CONFIG.keys || 'B,C',
+    layout: (urlParams.get('layout') || SERVER_INITIAL_CONFIG.layout || 'compact').toLowerCase(),
+    theme: (urlParams.get('theme') || SERVER_INITIAL_CONFIG.theme || 'leiifa').toLowerCase(),
+    scale: urlParams.get('scale') || SERVER_INITIAL_CONFIG.scale || '1.0',
+    probe: SERVER_INITIAL_CONFIG.probe !== false
+  };
+
+  let watchedList = [];
+  let watchedSet = new Set();
+  const compactEls = new Map();
+  const fullEls = new Map();
+  const keyCounts = new Map();
+  const pressedKeys = new Set();
+
+  // Clean gameplay metrics state
+  const stats = {
+    totalPresses: 0,
+    liveDownPerfMs: [],
+    exactDownUs: [],
+    kpsPeak: 0,
+    activeTimeUs: 0,
+    activeIntervals: 0,
+    lastDownUs: null,
+
+    // Rapid Trigger (same-key Up -> Down)
+    lastUpUsByKey: new Map(),
+    rtLastMs: null,
+    rtSumUs: 0,
+    rtCount: 0,
+    rtMinUs: Infinity,
+
+    // Key Hold (same-key Down -> Up)
+    lastDownUsByKey: new Map(),
+    holdLastMs: null,
+    holdSumUs: 0,
+    holdCount: 0,
+    holdMinUs: Infinity,
+
+    // Tap Consistency (Down -> Down across active taps <= 500ms, Welford SD & UR)
+    tapLastMs: null,
+    tapCount: 0,
+    tapMean: 0,
+    tapM2: 0,
+
+    // Board Sensor Readout Monitor (4 Hz full 61-key Hall readout)
+    lagStatus: activeCfg.probe ? 'connecting' : 'paused',
+    lagHistory: [], // { t: perfMs, ms: number, hz: number, spike: boolean }
+    lagLastMs: null,
+    lagLastHz: 0,
+    lagMaxMs: 0,
+    lagSumMs: 0,
+    lagCount: 0,
+    lagSpikes: 0,
+    detectedFw: '',
+    detectedPipeline: ''
+  };
+
+  let resetFlashTimer = null;
+
+  function resetStats(flash) {
+    pressedKeys.clear();
+    for (const el of fullEls.values()) {
+      el.classList.remove('active');
+    }
+    keyCounts.clear();
+    for (const [, obj] of compactEls.entries()) {
+      obj.box.classList.remove('active');
+      obj.countEl.textContent = '0';
+    }
+    stats.totalPresses = 0;
+    stats.liveDownPerfMs.length = 0;
+    stats.exactDownUs.length = 0;
+    stats.kpsPeak = 0;
+    stats.activeTimeUs = 0;
+    stats.activeIntervals = 0;
+    stats.lastDownUs = null;
+
+    stats.lastUpUsByKey.clear();
+    stats.rtLastMs = null;
+    stats.rtSumUs = 0;
+    stats.rtCount = 0;
+    stats.rtMinUs = Infinity;
+
+    stats.lastDownUsByKey.clear();
+    stats.holdLastMs = null;
+    stats.holdSumUs = 0;
+    stats.holdCount = 0;
+    stats.holdMinUs = Infinity;
+
+    stats.tapLastMs = null;
+    stats.tapCount = 0;
+    stats.tapMean = 0;
+    stats.tapM2 = 0;
+
+    stats.lagHistory.length = 0;
+    stats.lagLastMs = null;
+    stats.lagLastHz = 0;
+    stats.lagMaxMs = 0;
+    stats.lagSumMs = 0;
+    stats.lagCount = 0;
+    stats.lagSpikes = 0;
+    telemetryDirty = true;
+    graphDirty = true;
+    renderTelemetry(performance.now());
+    scheduleFrame();
+
+    if (flash) {
+      resetFlashEl.classList.add('show');
+      clearTimeout(resetFlashTimer);
+      resetFlashTimer = setTimeout(() => resetFlashEl.classList.remove('show'), 750);
+    }
+  }
+
+  function buildFullGrid() {
+    fullGridEl.innerHTML = '';
+    fullEls.clear();
+    for (const row of ANSI_60_ROWS) {
+      const rowEl = document.createElement('div');
+      rowEl.className = 'kb-row';
+      for (const keyDef of row) {
+        const el = document.createElement('div');
+        el.className = 'kb-key';
+        el.style.flex = `${keyDef.w} 0 0`;
+        el.textContent = keyDef.label;
+        if (watchedSet.has(keyDef.id) || (keyDef.alt && keyDef.alt.some(a => watchedSet.has(a)))) {
+          el.classList.add('watched');
+        }
+        if (pressedKeys.has(keyDef.id) || (keyDef.alt && keyDef.alt.some(a => pressedKeys.has(a)))) {
+          el.classList.add('active');
+        }
+        rowEl.appendChild(el);
+        fullEls.set(keyDef.id, el);
+        if (keyDef.alt) {
+          for (const a of keyDef.alt) fullEls.set(a, el);
+        }
+      }
+      fullGridEl.appendChild(rowEl);
+    }
+  }
+
+  function buildCompactKeys() {
+    compactKeysEl.innerHTML = '';
+    compactEls.clear();
+    for (const k of watchedList) {
+      const box = document.createElement('div');
+      box.className = 'compact-key';
+      if (pressedKeys.has(k)) box.classList.add('active');
+
+      const nameEl = document.createElement('div');
+      nameEl.className = 'k-name';
+      nameEl.textContent = shortDisplay(k);
+
+      const countEl = document.createElement('div');
+      countEl.className = 'k-count';
+      countEl.textContent = String(keyCounts.get(k) || 0);
+
+      box.appendChild(nameEl);
+      box.appendChild(countEl);
+      compactKeysEl.appendChild(box);
+      compactEls.set(k, { box, countEl });
+    }
+  }
+
+  function applyConfig(cfg) {
+    const scaleNum = ['1.0', '1.25', '1.5'].includes(String(cfg.scale || '').trim())
+      ? String(cfg.scale).trim()
+      : '1.0';
+    activeCfg = {
+      label: (cfg.label && String(cfg.label).trim()) || 'LeiifaMLv2',
+      keys: (cfg.keys && String(cfg.keys).trim()) || 'B,C',
+      layout: String(cfg.layout || 'compact').toLowerCase() === 'full' ? 'full' : 'compact',
+      theme: String(cfg.theme || 'leiifa').toLowerCase() === 'stock' ? 'stock' : 'leiifa',
+      scale: scaleNum,
+      probe: cfg.probe !== false
+    };
+    if (!activeCfg.probe) {
+      stats.lagStatus = 'paused';
+    } else if (stats.lagStatus === 'paused') {
+      stats.lagStatus = 'connecting';
+    }
+
+    hudEl.setAttribute('data-theme', activeCfg.theme);
+    hudEl.style.setProperty('--s', activeCfg.scale);
+    hudLabelEl.textContent = activeCfg.label;
+
+    const styles = getComputedStyle(hudEl);
+    cachedAccent = styles.getPropertyValue('--accent').trim() || '#F3D660';
+    cachedAccentRgb = styles.getPropertyValue('--accent-rgb').trim() || '243, 214, 96';
+
+    watchedList = parseKeysList(activeCfg.keys);
+    watchedSet = new Set(watchedList);
+
+    if (activeCfg.layout === 'full') {
+      compactKeysEl.classList.add('hidden');
+      fullGridEl.classList.remove('hidden');
+      buildFullGrid();
+    } else {
+      fullGridEl.classList.add('hidden');
+      compactKeysEl.classList.remove('hidden');
+      buildCompactKeys();
+    }
+    graphDirty = true;
+    telemetryDirty = true;
+    scheduleFrame();
+  }
+
+  function fmtMs(val) {
+    if (val === null || !Number.isFinite(val)) return '--';
+    return val < 10 ? `${val.toFixed(2)} ms` : `${val.toFixed(1)} ms`;
+  }
+
+  function getActiveAvgKps() {
+    if (stats.activeTimeUs > 0 && stats.activeIntervals > 0) {
+      return stats.activeIntervals / (stats.activeTimeUs / 1_000_000);
+    }
+    return null;
+  }
+
+  function renderTelemetry(nowMs) {
+    const cutoff = nowMs - 1000;
+    while (stats.liveDownPerfMs.length && stats.liveDownPerfMs[0] < cutoff) {
+      stats.liveDownPerfMs.shift();
+    }
+    const liveKps = stats.liveDownPerfMs.length;
+    telemetryDirty = false;
+
+    setText(totalPressesEl, String(stats.totalPresses));
+    setText(kpsLiveEl, `${liveKps.toFixed(1)} KPS`);
+    const avgKps = getActiveAvgKps();
+    setText(kpsAvgEl, avgKps !== null ? avgKps.toFixed(1) : '--');
+    setText(kpsPeakEl, String(stats.kpsPeak));
+
+    setText(rtLastEl, stats.rtLastMs !== null ? fmtMs(stats.rtLastMs) : '-- ms');
+    setText(rtMinEl, stats.rtCount > 0 ? fmtMs(stats.rtMinUs / 1000) : '--');
+    setText(rtAvgEl, stats.rtCount > 0 ? fmtMs((stats.rtSumUs / stats.rtCount) / 1000) : '--');
+
+    setText(holdLastEl, stats.holdLastMs !== null ? fmtMs(stats.holdLastMs) : '-- ms');
+    setText(holdMinEl, stats.holdCount > 0 ? fmtMs(stats.holdMinUs / 1000) : '--');
+    setText(holdAvgEl, stats.holdCount > 0 ? fmtMs((stats.holdSumUs / stats.holdCount) / 1000) : '--');
+
+    if (stats.tapCount > 1) {
+      const sd = Math.sqrt(stats.tapM2 / stats.tapCount);
+      setText(tapSdEl, `\u00B1${sd.toFixed(1)} ms`);
+      setText(urBadgeEl, `UR ${Math.round(sd * 10)}`);
+    } else {
+      setText(tapSdEl, '-- ms');
+      setText(urBadgeEl, 'UR --');
+    }
+    setText(tapAvgEl, stats.tapCount > 0 ? fmtMs(stats.tapMean) : '--');
+    setText(tapLastEl, stats.tapLastMs !== null ? fmtMs(stats.tapLastMs) : '--');
+
+    return liveKps;
+  }
+
+  function handleKeyEvent(ev) {
+    const key = canonicalKey(ev.key);
+    const down = !!ev.down;
+    const tsUs = Number(ev.ts_us);
+    const nowMs = performance.now();
+
+    if (down) pressedKeys.add(key);
+    else pressedKeys.delete(key);
+
+    const fullEl = fullEls.get(key);
+    if (fullEl) fullEl.classList.toggle('active', down);
+
+    const compObj = compactEls.get(key);
+    if (compObj) compObj.box.classList.toggle('active', down);
+
+    const isTracked = watchedSet.has(key) || activeCfg.layout === 'full';
+    if (!isTracked) return;
+
+    if (down) {
+      stats.totalPresses += 1;
+      const nextCount = (keyCounts.get(key) || 0) + 1;
+      keyCounts.set(key, nextCount);
+      if (compObj) compObj.countEl.textContent = String(nextCount);
+
+      // KPS (live + exact 1s peak + active-play average excluding pauses > 500ms)
+      stats.liveDownPerfMs.push(nowMs);
+      stats.exactDownUs.push(tsUs);
+      while (stats.exactDownUs.length && tsUs - stats.exactDownUs[0] > 1_000_000) {
+        stats.exactDownUs.shift();
+      }
+      if (stats.exactDownUs.length > stats.kpsPeak) {
+        stats.kpsPeak = stats.exactDownUs.length;
+      }
+
+      if (stats.lastDownUs !== null) {
+        const dtUs = tsUs - stats.lastDownUs;
+        if (dtUs > 0 && dtUs <= IDLE_GAP_US) {
+          stats.activeTimeUs += dtUs;
+          stats.activeIntervals += 1;
+
+          // Tap rhythm consistency (Welford running mean & SD)
+          const tapMs = dtUs / 1000;
+          stats.tapLastMs = tapMs;
+          stats.tapCount += 1;
+          const delta = tapMs - stats.tapMean;
+          stats.tapMean += delta / stats.tapCount;
+          const delta2 = tapMs - stats.tapMean;
+          stats.tapM2 += delta * delta2;
+        }
+      }
+      stats.lastDownUs = tsUs;
+
+      // Rapid Trigger re-press (same-key Up -> Down)
+      const prevUp = stats.lastUpUsByKey.get(key);
+      if (prevUp !== undefined) {
+        const rtUs = tsUs - prevUp;
+        if (rtUs > 0 && rtUs <= IDLE_GAP_US) {
+          stats.rtLastMs = rtUs / 1000;
+          stats.rtSumUs += rtUs;
+          stats.rtCount += 1;
+          if (rtUs < stats.rtMinUs) stats.rtMinUs = rtUs;
+        }
+      }
+
+      stats.lastDownUsByKey.set(key, tsUs);
+    } else {
+      // Key Hold time (same-key Down -> Up)
+      const prevDown = stats.lastDownUsByKey.get(key);
+      if (prevDown !== undefined) {
+        const holdUs = tsUs - prevDown;
+        if (holdUs > 0 && holdUs <= IDLE_GAP_US) {
+          stats.holdLastMs = holdUs / 1000;
+          stats.holdSumUs += holdUs;
+          stats.holdCount += 1;
+          if (holdUs < stats.holdMinUs) stats.holdMinUs = holdUs;
+        }
+      }
+      stats.lastUpUsByKey.set(key, tsUs);
+    }
+
+    telemetryDirty = true;
+    renderTelemetry(nowMs);
+    scheduleFrame();
+  }
+
+  function handlePingEvent(ping) {
+    if (!ping || typeof ping !== 'object') return;
+    if (ping.status === 'paused') {
+      stats.lagStatus = 'paused';
+      graphDirty = true;
+      scheduleFrame();
+      return;
+    }
+    if (ping.status === 'offline') {
+      stats.lagStatus = 'offline';
+      stats.detectedFw = '';
+      stats.detectedPipeline = '';
+      graphDirty = true;
+      scheduleFrame();
+      return;
+    }
+    if (typeof ping.rtt_us !== 'number' || !Number.isFinite(ping.rtt_us)) return;
+
+    const nowMs = performance.now();
+    const ms = ping.rtt_us / 1000;
+    const hz = typeof ping.hz === 'number' ? ping.hz : (ms > 0 ? Math.round(1000 / ms) : 0);
+
+    // If hardware firmware changed (e.g. swapped Stock 1.01 <-> LeiifaMLv2), clear old curve
+    if (typeof ping.fw === 'string' && ping.fw && stats.detectedFw && ping.fw !== stats.detectedFw) {
+      stats.lagHistory.length = 0;
+      stats.lagMaxMs = 0;
+      stats.lagSumMs = 0;
+      stats.lagCount = 0;
+      stats.lagSpikes = 0;
+    }
+    if (typeof ping.fw === 'string') stats.detectedFw = ping.fw;
+    if (typeof ping.pipeline === 'string') stats.detectedPipeline = ping.pipeline;
+
+    const avgSoFar = stats.lagCount >= 4 ? (stats.lagSumMs / stats.lagCount) : null;
+    const spike = (avgSoFar !== null && ms >= avgSoFar + 1.2) || ms >= 9.0;
+
+    stats.lagStatus = 'ok';
+    stats.lagLastMs = ms;
+    stats.lagLastHz = hz;
+    stats.lagSumMs += ms;
+    stats.lagCount += 1;
+    if (ms > stats.lagMaxMs) stats.lagMaxMs = ms;
+    if (spike) stats.lagSpikes += 1;
+
+    stats.lagHistory.push({ t: nowMs, ms, hz, spike });
+    if (stats.lagHistory.length > 240) {
+      stats.lagHistory.shift();
+    }
+    graphDirty = true;
+    scheduleFrame();
+  }
+
+  // Event-driven Canvas Renderer (Board Sensor Readout Comparison Monitor, 0-10 ms fixed floor)
+  let cachedW = 0;
+  let cachedH = 0;
+  let cachedDpr = 1;
+
+  function updateCanvasSize(width, height) {
+    const dpr = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
+    const w = Math.max(1, Math.round(width));
+    const h = Math.max(1, Math.round(height));
+    if (w !== cachedW || h !== cachedH || dpr !== cachedDpr) {
+      cachedW = w;
+      cachedH = h;
+      cachedDpr = dpr;
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+      graphDirty = true;
+      scheduleFrame();
+    }
+  }
+
+  function measureCanvasContainer() {
+    const rect = graphWrapEl.getBoundingClientRect();
+    updateCanvasSize(rect.width, rect.height);
+  }
+
+  if (typeof ResizeObserver !== 'undefined') {
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        updateCanvasSize(entry.contentRect.width, entry.contentRect.height);
+      }
+    });
+    ro.observe(graphWrapEl);
+  } else {
+    window.addEventListener('resize', measureCanvasContainer);
+  }
+
+  function updateGraphHeader() {
+    if (stats.lagStatus === 'paused') {
+      setClass(graphCurEl, '');
+      setText(graphCurEl, 'MONITOR PAUSED');
+      setText(graphRestEl, '');
+      setText(pipelineInfoEl, 'USB RELEASED · PASSIVE MODE');
+    } else if (stats.lagStatus === 'offline' && stats.lagCount === 0) {
+      setClass(graphCurEl, '');
+      setText(graphCurEl, 'NO BOARD DETECTED');
+      setText(graphRestEl, '');
+      setText(pipelineInfoEl, 'WAITING FOR MAD60 HE V2...');
+    } else if (stats.lagCount > 0) {
+      const ms = stats.lagLastMs;
+      const curStr = ms < 10 ? `${ms.toFixed(2)} ms` : `${ms.toFixed(1)} ms`;
+      const maxStr = stats.lagMaxMs < 10 ? `${stats.lagMaxMs.toFixed(2)} ms` : `${stats.lagMaxMs.toFixed(1)} ms`;
+      const cls = ms >= SPEED_SLOW_MS ? 'speed-slow' : (ms >= SPEED_WARN_MS ? 'speed-mid' : 'speed-fast');
+      setClass(graphCurEl, cls);
+      setText(graphCurEl, curStr);
+      setText(graphRestEl, ` \u00B7 ${stats.lagLastHz} Hz \u00B7 MAX ${maxStr}`);
+      setText(pipelineInfoEl, stats.detectedPipeline || 'LIVE 61-KEY SENSOR READOUT');
+    } else {
+      setClass(graphCurEl, '');
+      setText(graphCurEl, '-- ms');
+      setText(graphRestEl, ' \u00B7 -- Hz \u00B7 MAX --');
+      setText(pipelineInfoEl, 'DETECTING FIRMWARE...');
+    }
+  }
+
+  function drawCanvas(now) {
+    const w = cachedW;
+    const h = cachedH;
+    if (w <= 0 || h <= 0) return;
+
+    const minTime = now - GRAPH_WINDOW_MS;
+    while (stats.lagHistory.length && stats.lagHistory[0].t < minTime - 500) {
+      stats.lagHistory.shift();
+    }
+
+    updateGraphHeader();
+
+    const accent = cachedAccent;
+    const accentRgb = cachedAccentRgb;
+
+    ctx.save();
+    ctx.scale(cachedDpr, cachedDpr);
+    ctx.clearRect(0, 0, w, h);
+
+    // Fixed 0-10.0 ms baseline scale so LeiifaMLv2 (~1.2 ms) vs Stock HE 1.01 (~7.7 ms)
+    // are visually apples-to-apples side-by-side in OBS!
+    let visMax = 10.0;
+    for (const s of stats.lagHistory) {
+      if (s.ms * 1.15 > visMax) visMax = s.ms * 1.15;
+    }
+    const niceSteps = [10.0, 15.0, 20.0, 30.0];
+    let yMax = Math.ceil(visMax / 5) * 5;
+    for (const step of niceSteps) {
+      if (visMax <= step) { yMax = step; break; }
+    }
+    setText(scaleLabelEl, `0-${yMax.toFixed(0)} ms`);
+
+    const padTop = 24;
+    const padBottom = 20;
+    const plotH = Math.max(18, h - padTop - padBottom);
+    const yFor = (val) => padTop + plotH - (Math.min(yMax, Math.max(0, val)) / yMax) * plotH;
+    const xFor = (t) => ((t - minTime) / GRAPH_WINDOW_MS) * w;
+
+    // Subtle horizontal grid
+    ctx.strokeStyle = 'rgba(43, 50, 64, 0.85)';
+    ctx.lineWidth = 1;
+    for (let i = 1; i <= 3; i++) {
+      const gy = Math.round(padTop + (plotH * i) / 4) + 0.5;
+      ctx.beginPath();
+      ctx.moveTo(0, gy);
+      ctx.lineTo(w, gy);
+      ctx.stroke();
+    }
+
+    // Determine curve color from current speed tier (fast = theme accent, slow >= 5ms = red-orange)
+    const curAvg = stats.lagCount > 0 ? (stats.lagSumMs / stats.lagCount) : 0;
+    const lineColor = curAvg >= SPEED_SLOW_MS
+      ? '#FF6B5C'
+      : (curAvg >= SPEED_WARN_MS ? '#FFB020' : accent);
+    const fillRgb = curAvg >= SPEED_SLOW_MS
+      ? '255, 107, 92'
+      : (curAvg >= SPEED_WARN_MS ? '255, 176, 32' : accentRgb);
+
+    // Dashed AVG readout reference line
+    if (stats.lagCount > 0) {
+      const ay = Math.round(yFor(curAvg)) + 0.5;
+      ctx.save();
+      ctx.strokeStyle = `rgba(${fillRgb}, 0.78)`;
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath();
+      ctx.moveTo(0, ay);
+      ctx.lineTo(w, ay);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = lineColor;
+      ctx.font = 'bold 10.5px Consolas, monospace';
+      ctx.textAlign = 'right';
+      const labelY = ay < padTop + 14 ? ay + 12 : ay - 4;
+      ctx.fillText(`AVG ${curAvg.toFixed(2)} ms`, w - 8, labelY);
+      ctx.restore();
+    }
+
+    // Center hint when paused or waiting for board
+    if (stats.lagHistory.length === 0) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(178, 188, 203, 0.72)';
+      ctx.font = 'bold 12px Consolas, monospace';
+      ctx.textAlign = 'center';
+      const msg = stats.lagStatus === 'paused'
+        ? 'MONITOR PAUSED · ENABLE IN /CONFIG'
+        : stats.lagStatus === 'offline'
+          ? 'WAITING FOR MAD60 HE V2...'
+          : 'CONNECTING TO KEYBOARD...';
+      ctx.fillText(msg, w / 2, padTop + plotH / 2 + 4);
+      ctx.restore();
+      ctx.restore();
+      return;
+    }
+
+    // Highlight sudden lag spikes in bright red
+    for (const s of stats.lagHistory) {
+      if (!s.spike) continue;
+      const x = xFor(s.t);
+      const y = yFor(s.ms);
+      ctx.fillStyle = 'rgba(255, 77, 77, 0.45)';
+      ctx.fillRect(x - 3, y, 6, padTop + plotH - y);
+    }
+
+    // Smooth filled area + bold trace line
+    if (stats.lagHistory.length >= 2) {
+      ctx.beginPath();
+      ctx.moveTo(xFor(stats.lagHistory[0].t), padTop + plotH);
+      for (const s of stats.lagHistory) {
+        ctx.lineTo(xFor(s.t), yFor(s.ms));
+      }
+      ctx.lineTo(xFor(stats.lagHistory[stats.lagHistory.length - 1].t), padTop + plotH);
+      ctx.closePath();
+      ctx.fillStyle = `rgba(${fillRgb}, 0.18)`;
+      ctx.fill();
+
+      ctx.beginPath();
+      for (let i = 0; i < stats.lagHistory.length; i++) {
+        const x = xFor(stats.lagHistory[i].t);
+        const y = yFor(stats.lagHistory[i].ms);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = lineColor;
+      ctx.lineWidth = 2.3;
+      ctx.stroke();
+    }
+
+    // Peak markers on spikes
+    let peakSpike = null;
+    for (const s of stats.lagHistory) {
+      if (!s.spike) continue;
+      const x = xFor(s.t);
+      const y = yFor(s.ms);
+      ctx.fillStyle = '#FF4D4D';
+      ctx.beginPath();
+      ctx.arc(x, y, 3.4, 0, Math.PI * 2);
+      ctx.fill();
+      if (!peakSpike || s.ms > peakSpike.ms) {
+        peakSpike = { x, y, ms: s.ms };
+      }
+    }
+    if (peakSpike) {
+      ctx.save();
+      ctx.fillStyle = '#FF8A8A';
+      ctx.font = 'bold 10.5px Consolas, monospace';
+      ctx.textAlign = peakSpike.x > w - 65 ? 'right' : 'left';
+      const tx = peakSpike.x > w - 65 ? peakSpike.x - 6 : peakSpike.x + 6;
+      ctx.fillText(`SPIKE ${peakSpike.ms.toFixed(1)}ms`, tx, Math.max(padTop + 12, peakSpike.y + 4));
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+
+  function drawFrame(now) {
+    rafPending = false;
+    const t = typeof now === 'number' ? now : performance.now();
+
+    if (telemetryDirty || stats.liveDownPerfMs.length > 0) {
+      renderTelemetry(t);
+    }
+
+    const activeInput = pressedKeys.size > 0 || stats.liveDownPerfMs.length > 0;
+    const hasScrollingGraph = stats.lagHistory.length > 0;
+    const shouldDrawGraph = graphDirty || (hasScrollingGraph && (activeInput || (t - lastGraphDrawMs >= 33)));
+
+    if (shouldDrawGraph) {
+      graphDirty = false;
+      lastGraphDrawMs = t;
+      drawCanvas(t);
+    }
+
+    // Stop spinning rAF completely when idle & settled; events wake via scheduleFrame().
+    if (stats.liveDownPerfMs.length > 0 || stats.lagHistory.length > 0 || telemetryDirty || graphDirty) {
+      scheduleFrame();
+    }
+  }
+
+  // SSE Connection with 1-second auto-reconnect
+  let evtSource = null;
+  let reconnectTimer = null;
+
+  function setConnected(online) {
+    statusDotEl.classList.toggle('online', online);
+    statusTextEl.textContent = online ? 'LIVE' : 'RETRY';
+  }
+
+  function configsEqual(a, b) {
+    return a && b &&
+      a.label === b.label &&
+      a.keys === b.keys &&
+      a.layout === b.layout &&
+      a.theme === b.theme &&
+      (a.scale || '1.0') === (b.scale || '1.0') &&
+      (a.probe !== false) === (b.probe !== false);
+  }
+
+  function connectSSE() {
+    if (evtSource) {
+      try { evtSource.close(); } catch (_) {}
+      evtSource = null;
+    }
+    evtSource = new EventSource('/events');
+    evtSource.onopen = () => setConnected(true);
+    evtSource.onmessage = (e) => {
+      if (!e.data) return;
+      let msg;
+      try { msg = JSON.parse(e.data); } catch (_) { return; }
+      if (msg.config) {
+        if (!configsEqual(msg.config, lastServerCfg)) {
+          lastServerCfg = { ...msg.config };
+          applyConfig(msg.config);
+        }
+      } else if (msg.reset) {
+        resetStats(true);
+      } else if (msg.ping) {
+        handlePingEvent(msg.ping);
+      } else if (typeof msg.key === 'string') {
+        handleKeyEvent(msg);
+      }
+    };
+    evtSource.onerror = () => {
+      setConnected(false);
+      if (evtSource) {
+        try { evtSource.close(); } catch (_) {}
+        evtSource = null;
+      }
+      clearTimeout(reconnectTimer);
+      reconnectTimer = setTimeout(connectSSE, 1000);
+    };
+  }
+
+  measureCanvasContainer();
+  applyConfig(activeCfg);
+  connectSSE();
+  scheduleFrame();
+})();
+</script>
+</body>
+</html>

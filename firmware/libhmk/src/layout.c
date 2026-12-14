@@ -189,7 +189,7 @@ void layout_load_advanced_keys(void) {
   }
 }
 
-void layout_task(void) {
+__attribute__((optimize("O2"))) void layout_task(void) {
   static advanced_key_event_t ak_event = {0};
   static uint32_t last_ak_tick = 0;
 
@@ -374,6 +374,9 @@ void layout_register(uint8_t key, uint8_t keycode) {
     break;
 
   case SP_BOOT:
+#if defined(MAD60HE_V2_RGB_ENABLED) && MAD60HE_V2_RGB_ENABLED
+    rgb_flush_pending_saves();
+#endif
     board_enter_bootloader();
     break;
 

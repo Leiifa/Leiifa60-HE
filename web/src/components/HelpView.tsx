@@ -16,10 +16,10 @@ const CATEGORIES: readonly (HelpSectionCategory | 'All')[] = [
   'All',
   'Performance',
   'Lighting',
-  'Remap & Macros',
-  'Advanced Keys',
+  'Remap & macros',
+  'Advanced keys',
   'Browser & USB',
-  'Firmware & Recovery',
+  'Firmware & recovery',
 ];
 
 const SHORTCUTS_LEFT: readonly { action: string; keys: readonly string[] }[] = [
@@ -99,8 +99,8 @@ export function HelpView() {
                 {source === 'demo' && <StatusPill tone="accent">Demo Mode</StatusPill>}
               </div>
               <p className="mt-0.5 text-[12.5px] text-muted">
-                Plain-English guide to Hall-Effect tuning, 32-Slot Advanced Keys, LeiifaMLv2 Lighting,
-                WebHID permissions, and brick-proof IAP recovery.
+                Guides for Hall-effect tuning, advanced keys, lighting, browser USB setup,
+                and firmware recovery.
               </p>
             </div>
           </div>
@@ -168,10 +168,10 @@ export function HelpView() {
       {totalMatches === 0 && (
         <Card className="py-10 text-center">
           <p className="text-[13.5px] font-medium text-ink">
-            No help topics matched “{query.trim()}”.
+            No help topics matched "{query.trim()}".
           </p>
           <p className="mt-1 text-[12.5px] text-muted">
-            Try searching for “Rapid Trigger”, “SOCD”, “Tachyon”, “udev”, or “BOOT0”.
+            Try searching for "Rapid Trigger", "SOCD", "Tachyon", "udev", or "BOOT0".
           </p>
           <div className="mt-3">
             <Button
@@ -296,7 +296,7 @@ export function HelpView() {
         {/* WebHID & Linux udev Quick Reference */}
         <Card className="flex flex-col gap-3">
           <CardTitle
-            subtitle="Zero-install browser USB communication on Windows, macOS, and Linux."
+            subtitle="Browser USB access on Windows, macOS, and Linux."
             action={
               <StatusPill tone={webHidOk ? 'ok' : 'warn'}>
                 {webHidOk ? 'WebHID Ready' : 'Unsupported Browser'}

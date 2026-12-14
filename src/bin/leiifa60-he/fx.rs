@@ -52,7 +52,7 @@ pub fn hover_animating() -> bool {
     })
 }
 
-fn set(key: &str, on: bool) {
+fn set(key: &str, on: bool) -> bool {
     let now = Instant::now();
     HOVER.with(|h| {
         let mut m = h.borrow_mut();
@@ -65,14 +65,17 @@ fn set(key: &str, on: bool) {
                 let back = Duration::from_millis(((1.0 - done) * HOVER_MS as f32) as u64);
                 *e = (on, now.checked_sub(back).unwrap_or(now));
                 ANIM_UNTIL.with(|u| u.set(Some(now + HOVER_SETTLE)));
+                true
             }
-            Some(_) => {}
-            None => {
-                m.insert(key.to_string(), (on, now));
+            Some(_) => false,
+            None if on => {
+                m.insert(key.to_string(), (true, now));
                 ANIM_UNTIL.with(|u| u.set(Some(now + HOVER_SETTLE)));
+                true
             }
+            None => false,
         }
-    });
+    })
 }
 
 fn mix(base: Option<u32>, hi: u32, t: f32) -> Hsla {
@@ -92,7 +95,8 @@ pub fn hover_bg(el: Stateful<Div>, key: impl Into<String>, base: Option<u32>, hi
     let t = if enabled { level(&key) } else { 0.0 };
     let el = if t > 0.001 || base.is_some() { el.bg(mix(base, hi, t)) } else { el };
     el.on_hover(move |on, window, _| {
-        set(&key, *on);
-        window.refresh();
+        if set(&key, *on) {
+            window.refresh();
+        }
     })
 }

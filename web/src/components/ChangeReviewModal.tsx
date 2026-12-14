@@ -21,14 +21,14 @@ export interface ChangeReviewModalProps {
 }
 
 const AREA_META: Record<DraftChangeArea, { label: string; icon: IconName }> = {
-  options: { label: 'Global Hardware Options', icon: 'settings' },
+  options: { label: 'Hardware options', icon: 'settings' },
   actuation: { label: 'Actuation & Rapid Trigger', icon: 'actuation' },
-  keymap: { label: 'Key Remap (Layers)', icon: 'remap' },
-  advanced: { label: 'Advanced Keys', icon: 'advanced' },
-  macros: { label: 'Macros (128-Node Pool)', icon: 'doc' },
-  gamepad: { label: 'Analog Gamepad', icon: 'mouse' },
-  lighting: { label: 'Layered RGB Lighting', icon: 'lighting' },
-  indicators: { label: 'Smart Indicators', icon: 'fx-reactive' },
+  keymap: { label: 'Key remap layers', icon: 'remap' },
+  advanced: { label: 'Advanced keys', icon: 'advanced' },
+  macros: { label: 'Onboard macros', icon: 'doc' },
+  gamepad: { label: 'Analog gamepad', icon: 'mouse' },
+  lighting: { label: 'Layered lighting', icon: 'lighting' },
+  indicators: { label: 'Smart indicators', icon: 'fx-reactive' },
 };
 
 export function ChangeReviewModal({
@@ -63,20 +63,20 @@ export function ChangeReviewModal({
       open={open}
       onClose={onClose}
       closable={!saving}
-      title="Review & Save Changes to Keyboard"
+      title="Review & save changes"
       maxWidthClass="max-w-[620px]"
     >
       <div className="flex flex-col gap-4">
         <div className="flex flex-wrap items-center justify-between gap-2 text-[12.5px] text-body">
           <span>
-            Only the modified ranges for{' '}
+            Only modified settings for{' '}
             <strong className="text-ink">
               P{profileIndex + 1} · {profileName}
             </strong>{' '}
-            are written under exclusive HID lock (60 Hz polling pauses briefly during write).
+            are written to onboard memory. Live depth polling pauses briefly during save.
           </span>
           <StatusPill tone="accent" dot={false}>
-            {changes.length} change{changes.length === 1 ? '' : 's'} · {opCount} HID op
+            {changes.length} change{changes.length === 1 ? '' : 's'} · {opCount} write
             {opCount === 1 ? '' : 's'}
           </StatusPill>
         </div>
@@ -121,7 +121,7 @@ export function ChangeReviewModal({
           <div className="flex flex-col gap-1.5 rounded-lg border border-accent/50 bg-field p-3">
             <div className="flex items-center justify-between text-[12px]">
               <span className="font-medium text-ink">
-                {progress?.message ?? 'Acquiring exclusive HID lock…'}
+                {progress?.message ?? 'Preparing keyboard write...'}
               </span>
               <span className="font-mono text-accent tabular-nums">{pct}%</span>
             </div>
@@ -145,11 +145,11 @@ export function ChangeReviewModal({
               onClose();
             }}
           >
-            Revert All
+            Revert all
           </Button>
           <div className="flex items-center gap-2">
             <Button variant="secondary" disabled={saving} onClick={onClose}>
-              Keep Editing
+              Keep editing
             </Button>
             <Button
               variant="primary"
@@ -157,7 +157,7 @@ export function ChangeReviewModal({
               disabled={saving || changes.length === 0}
               onClick={() => void onConfirmSave()}
             >
-              {saving ? 'Writing to Keyboard…' : 'Confirm & Save to Keyboard'}
+              {saving ? 'Saving to keyboard...' : 'Confirm & save'}
             </Button>
           </div>
         </div>

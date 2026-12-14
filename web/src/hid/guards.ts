@@ -119,7 +119,7 @@ export async function checkBatteryForFlash(): Promise<BatteryCheckResult> {
       status: 'unknown',
       level: null,
       charging: null,
-      message: 'Power status unavailable (desktop or privacy browser) — proceeding.',
+      message: 'Power status unavailable (desktop or privacy browser); proceeding.',
     };
   }
 
@@ -162,7 +162,7 @@ export async function checkBatteryForFlash(): Promise<BatteryCheckResult> {
       status: 'unknown',
       level: null,
       charging: null,
-      message: 'Battery API unavailable — proceeding.',
+      message: 'Battery API unavailable; proceeding.',
     };
   }
 }

@@ -16,7 +16,7 @@
     "size": 53230,
     "pages": 26,
     "sha256": "A4F9CFDE390142CEF8394AC6228D01DF3F9986EA5C77D28C7E9427F338C88583",
-    "releaseNotes": "LeiifaMLv2 v2.12 fixes the upstream ADC clock divider reset bug for true in-spec 28.0 MHz / ~4.0 kHz Hall scanning (3x lower ADC switching power), adds a 10 ms active-burst grace window for 0 ns wake-up delay and tighter 8 kHz USB turnaround, cuts PC-sleep keypress wake-up latency 20x (2 ms / 500 Hz), fast-paths resting keys in matrix_scan(), enables verified rail-divider brownout protection, and embeds exact firmware version reporting in 0xEE Board Health."
+    "releaseNotes": "LeiifaMLv2 v2.12 runs true 4.0 kHz key scanning at one-third the sensor power. A 10 ms active window removes wake delay during fast typing and improves 8 kHz USB response. Keypress wake-up from PC sleep drops to 2 ms. It also adds automatic USB power-drop protection and exact firmware version reporting in Board health."
   },
   "stock": {
     "version": "HE 1.01",
@@ -25,6 +25,6 @@
     "expectedSha256": "6E7A8DDB4CDFA0798D9AD3060FD60337CDB41596906E187705D4A49B25D5C6EA",
     "expectedSize": 78742,
     "pages": 39,
-    "notes": "Official MADLIONS/ATK Stock HE 1.01 firmware (never redistributed by Leiifa60 HE Web). Download from the official CDN link and verify locally before flashing."
+    "notes": "Official Stock HE 1.01 firmware from ATK. Leiifa60 HE Web does not redistribute this file. Download it from the official link and verify it locally in your browser before flashing."
   }
 }

@@ -16,29 +16,29 @@ const BEHAVIOR_DESCRIPTIONS: Record<
   { title: string; rule: string; bothHeldOutcome: (k1: string, k2: string) => string }
 > = {
   0: {
-    title: 'Last Input Priority (Null Bind)',
-    rule: 'When both keys are pressed together, the most recently pressed key wins immediately while suppressing the first.',
-    bothHeldOutcome: (k1, k2) => `Hold ${k1}, tap ${k2} → ${k2} wins`,
+    title: 'Last input priority',
+    rule: 'When you press both keys together, the newer press wins and cancels the first.',
+    bothHeldOutcome: (k1, k2) => `Hold ${k1}, tap ${k2}: ${k2} wins`,
   },
   1: {
-    title: 'Key 1 Absolute Priority',
-    rule: 'Primary key always takes priority whenever both opposing keys are actuated simultaneously.',
-    bothHeldOutcome: (k1, k2) => `${k1} + ${k2} → ${k1} always wins`,
+    title: 'Key 1 priority',
+    rule: 'Key 1 always wins when both opposing keys are pressed together.',
+    bothHeldOutcome: (k1, k2) => `${k1} + ${k2}: ${k1} wins`,
   },
   2: {
-    title: 'Key 2 Absolute Priority',
-    rule: 'Secondary key always takes priority whenever both opposing keys are actuated simultaneously.',
-    bothHeldOutcome: (k1, k2) => `${k1} + ${k2} → ${k2} always wins`,
+    title: 'Key 2 priority',
+    rule: 'Key 2 always wins when both opposing keys are pressed together.',
+    bothHeldOutcome: (k1, k2) => `${k1} + ${k2}: ${k2} wins`,
   },
   3: {
-    title: 'Neutral Resolution (Tournament Legal)',
-    rule: 'Holding both opposing keys simultaneously cancels both outputs to neutral (0 input).',
-    bothHeldOutcome: (k1, k2) => `${k1} + ${k2} → Neutral (neither)`,
+    title: 'Neutral resolution',
+    rule: 'Holding both opposing keys cancels both outputs to neutral.',
+    bothHeldOutcome: (k1, k2) => `${k1} + ${k2}: Neutral`,
   },
   4: {
-    title: 'Rappy Snappy (Analog Depth Priority)',
-    rule: 'Continuously compares real-time Hall sensor depth and activates whichever key is pressed deeper.',
-    bothHeldOutcome: (k1, k2) => `${k1} vs ${k2} → Deeper press wins`,
+    title: 'Rappy Snappy',
+    rule: 'Compares live sensor depth and activates whichever key you press deeper.',
+    bothHeldOutcome: (k1, k2) => `${k1} vs ${k2}: Deeper press wins`,
   },
 };
 
@@ -79,7 +79,7 @@ export function SocdDiagram({
   return (
     <div className="flex flex-col gap-2.5 border-t border-[#1E2430] pt-3.5">
       <div className="flex items-center justify-between gap-2">
-        <CapsLabel>Resolution Preview</CapsLabel>
+        <CapsLabel>Resolution preview</CapsLabel>
         <span className="font-mono text-[11px] font-semibold text-accent">
           {info.bothHeldOutcome(k1Name, k2Name)}
         </span>

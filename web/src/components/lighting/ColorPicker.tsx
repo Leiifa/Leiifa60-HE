@@ -45,6 +45,19 @@ export function ColorPicker({
   const svRef = useRef<HTMLDivElement | null>(null);
   const hueRef = useRef<HTMLDivElement | null>(null);
   const lastCommittedRef = useRef<RgbColor>(color);
+  const hsvRef = useRef(hsv);
+  hsvRef.current = hsv;
+  const svRafRef = useRef<number>(0);
+  const svPendingRef = useRef<{ x: number; y: number } | null>(null);
+  const hueRafRef = useRef<number>(0);
+  const huePendingRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (svRafRef.current !== 0) window.cancelAnimationFrame(svRafRef.current);
+      if (hueRafRef.current !== 0) window.cancelAnimationFrame(hueRafRef.current);
+    };
+  }, []);
 
   // Sync external color changes (e.g. slot switch, preset, undo/redo) while preserving hue when dark/grey
   useEffect(() => {
@@ -86,10 +99,34 @@ export function ColorPicker({
       if (rect.width <= 0 || rect.height <= 0) return;
       const s = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
       const v = Math.max(0, Math.min(1, 1 - (clientY - rect.top) / rect.height));
-      emitHsv(hsv.h, s, v);
+      emitHsv(hsvRef.current.h, s, v);
     },
-    [disabled, emitHsv, hsv.h],
+    [disabled, emitHsv],
   );
+
+  const scheduleSvMove = useCallback(
+    (clientX: number, clientY: number) => {
+      svPendingRef.current = { x: clientX, y: clientY };
+      if (svRafRef.current !== 0) return;
+      svRafRef.current = window.requestAnimationFrame(() => {
+        svRafRef.current = 0;
+        const pt = svPendingRef.current;
+        svPendingRef.current = null;
+        if (pt) updateSvFromClient(pt.x, pt.y);
+      });
+    },
+    [updateSvFromClient],
+  );
+
+  const flushSvMove = useCallback(() => {
+    if (svRafRef.current !== 0) {
+      window.cancelAnimationFrame(svRafRef.current);
+      svRafRef.current = 0;
+    }
+    const pt = svPendingRef.current;
+    svPendingRef.current = null;
+    if (pt) updateSvFromClient(pt.x, pt.y);
+  }, [updateSvFromClient]);
 
   const updateHueFromClient = useCallback(
     (clientX: number) => {
@@ -98,10 +135,34 @@ export function ColorPicker({
       const rect = el.getBoundingClientRect();
       if (rect.width <= 0) return;
       const frac = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-      emitHsv(frac * 360, hsv.s, hsv.v);
+      emitHsv(frac * 360, hsvRef.current.s, hsvRef.current.v);
     },
-    [disabled, emitHsv, hsv.s, hsv.v],
+    [disabled, emitHsv],
   );
+
+  const scheduleHueMove = useCallback(
+    (clientX: number) => {
+      huePendingRef.current = clientX;
+      if (hueRafRef.current !== 0) return;
+      hueRafRef.current = window.requestAnimationFrame(() => {
+        hueRafRef.current = 0;
+        const x = huePendingRef.current;
+        huePendingRef.current = null;
+        if (x !== null) updateHueFromClient(x);
+      });
+    },
+    [updateHueFromClient],
+  );
+
+  const flushHueMove = useCallback(() => {
+    if (hueRafRef.current !== 0) {
+      window.cancelAnimationFrame(hueRafRef.current);
+      hueRafRef.current = 0;
+    }
+    const x = huePendingRef.current;
+    huePendingRef.current = null;
+    if (x !== null) updateHueFromClient(x);
+  }, [updateHueFromClient]);
 
   const pureHue = hsvToRgb(hsv.h, 1, 1);
   const pureHueCss = `rgb(${pureHue.r}, ${pureHue.g}, ${pureHue.b})`;
@@ -198,7 +259,7 @@ export function ColorPicker({
       <div
         ref={svRef}
         role="slider"
-        aria-label="Colour saturation and brightness"
+        aria-label="Color saturation and brightness"
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={Math.round(hsv.s * 100)}
@@ -212,8 +273,10 @@ export function ColorPicker({
         }}
         onPointerMove={(e) => {
           if (disabled || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
-          updateSvFromClient(e.clientX, e.clientY);
+          scheduleSvMove(e.clientX, e.clientY);
         }}
+        onPointerUp={flushSvMove}
+        onPointerCancel={flushSvMove}
         className="relative w-full h-[140px] rounded-lg overflow-hidden cursor-crosshair border border-line-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-[#0D0F13]"
         style={{ backgroundColor: pureHueCss }}
       >
@@ -248,8 +311,8 @@ export function ColorPicker({
           aria-label="Pick color from screen"
           title={
             canEyedrop
-              ? 'Sample colour from selected key'
-              : 'Select a key in Per-Key Paint mode to sample its colour'
+              ? 'Sample color from selected key'
+              : 'Select a key in Per-Key Paint mode to sample its color'
           }
           className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-1 focus-visible:ring-offset-[#0D0F13] ${
             canEyedrop && !disabled
@@ -263,7 +326,7 @@ export function ColorPicker({
         <div
           ref={hueRef}
           role="slider"
-          aria-label="Colour hue"
+          aria-label="Color hue"
           aria-valuemin={0}
           aria-valuemax={359}
           aria-valuenow={Math.round(hsv.h)}
@@ -277,8 +340,10 @@ export function ColorPicker({
           }}
           onPointerMove={(e) => {
             if (disabled || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
-            updateHueFromClient(e.clientX);
+            scheduleHueMove(e.clientX);
           }}
+          onPointerUp={flushHueMove}
+          onPointerCancel={flushHueMove}
           className="relative flex-1 h-5 flex items-center rounded-full cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-[#0D0F13]"
         >
           <div
@@ -313,7 +378,7 @@ export function ColorPicker({
           <input
             type="text"
             value={hexInput}
-            aria-label="HEX colour value"
+            aria-label="HEX color value"
             onFocus={() => setHexFocused(true)}
             onChange={(e) => {
               setHexInput(e.target.value);
@@ -362,7 +427,7 @@ export function ColorPicker({
 
       {/* 2x6 Quick Colours Swatches */}
       <div className="pt-1 flex flex-col gap-1.5">
-        <CapsLabel>Quick Colours</CapsLabel>
+        <CapsLabel>Quick colors</CapsLabel>
         <div className="grid grid-cols-6 gap-2">
           {STUDIO_SWATCHES.map((sw, idx) => {
             const active = rgbEqual(color, sw);

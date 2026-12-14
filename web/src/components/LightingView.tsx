@@ -11,7 +11,7 @@ import {
 } from '@/hid';
 import { formatKeycode } from '@/data/keycodes';
 import { KEYS_61, KEY_COUNT } from '@/layout/keys61';
-import { useStudio } from '@/state/studioStore';
+import { useStudio, useTelemetry } from '@/state/studioStore';
 import { Keyboard61, type KeyVisualMeta } from '@/components/Keyboard61';
 import { Icon, type IconName } from '@/components/Icon';
 import { Button, CapsLabel, HelpDot, InfoBox, Select, StatusPill, Switch } from '@/components/ui';
@@ -200,20 +200,21 @@ export function LightingView() {
     selectAllKeys,
     selectWasdKeys,
     clearKeySelection,
-    depthsMm,
+    localPrefs,
     boardFinish,
     accentHex,
     demoKeyPressStart,
     demoKeyPressEnd,
     addToast,
   } = useStudio();
+  const { depthsMm } = useTelemetry();
 
   const [studioSel, setStudioSel] = useState<StudioSelection>({ kind: 'base' });
   const [colorSlot, setColorSlot] = useState<ColorSlot>({ kind: 'baseA' });
   const [paintBrush, setPaintBrush] = useState<RgbColor>({ r: 0xf3, g: 0xd6, b: 0x60 });
   const [indPreview, setIndPreview] = useState<IndicatorPreviewMode>({ kind: 'off' });
   const [lastLayerFx, setLastLayerFx] = useState<Record<number, number>>({});
-  const [previewFrame, setPreviewFrame] = useState<{
+  const [animatedFrame, setAnimatedFrame] = useState<{
     colors: RgbTriple[];
     brightnessFrac: number;
   }>(() => ({
@@ -235,19 +236,33 @@ export function LightingView() {
     return () => mq.removeEventListener('change', onChange);
   }, []);
 
+  const hasActiveFxLayer = Boolean(
+    draft?.rgb &&
+      !draft.rgb.tachyonMode &&
+      draft.rgbLayers.some((l) => l.fxType !== 0 && l.opacity > 0),
+  );
+  const shouldAnimate = !prefersReducedMotion && hasActiveFxLayer;
+
   const runtimeRef = useRef(createRgbRuntimeState());
   const evalInputsRef = useRef({
     draft,
     depthsMm,
+    perKeyTravelMm: localPrefs.switchTravelMm,
     indPreview,
     studioSel,
   });
-  evalInputsRef.current = { draft, depthsMm, indPreview, studioSel };
+  evalInputsRef.current = {
+    draft,
+    depthsMm,
+    perKeyTravelMm: localPrefs.switchTravelMm,
+    indPreview,
+    studioSel,
+  };
 
-  // Real-time requestAnimationFrame RGB evaluator matching `rgb_engine.c` + `keyboard.rs`
-  // When prefers-reduced-motion is active, render a single static frame on config changes instead of 60fps.
+  // Run requestAnimationFrame RGB evaluator ONLY when !tachyonMode, !prefersReducedMotion,
+  // and at least one animated/reactive FX layer is enabled.
   useEffect(() => {
-    if (prefersReducedMotion) return;
+    if (!shouldAnimate) return;
     let rafId = 0;
     let lastEmit = 0;
 
@@ -268,10 +283,11 @@ export function LightingView() {
             advancedKeys: st.advancedKeys,
             profile: st.profile,
             depthsMm: cur.depthsMm,
+            perKeyTravelMm: cur.perKeyTravelMm,
             indicatorPreview: activePreview,
             nowMs,
           });
-          setPreviewFrame(result);
+          setAnimatedFrame(result);
         }
       }
       rafId = window.requestAnimationFrame(tick);
@@ -281,13 +297,19 @@ export function LightingView() {
     return () => {
       window.cancelAnimationFrame(rafId);
     };
-  }, [prefersReducedMotion]);
+  }, [shouldAnimate]);
 
-  useEffect(() => {
-    if (!prefersReducedMotion || !draft?.rgb) return;
+  // Compute static frames via useMemo whenever RAF animation is disabled (Tachyon, static base, or reduced motion)
+  const staticFrame = useMemo<{ colors: RgbTriple[]; brightnessFrac: number }>(() => {
+    if (shouldAnimate || !draft?.rgb) {
+      return {
+        colors: Array.from({ length: KEY_COUNT }, () => [0, 0, 0] as const),
+        brightnessFrac: 0.65,
+      };
+    }
     const activePreview: IndicatorPreviewMode =
       studioSel.kind === 'indicators' ? indPreview : { kind: 'off' };
-    const result = evaluateRgbFrame(runtimeRef.current, {
+    return evaluateRgbFrame(runtimeRef.current, {
       rgb: draft.rgb,
       layers: draft.rgbLayers,
       perKey: draft.rgbPerKey,
@@ -296,12 +318,12 @@ export function LightingView() {
       advancedKeys: draft.advancedKeys,
       profile: draft.profile,
       depthsMm,
+      perKeyTravelMm: localPrefs.switchTravelMm,
       indicatorPreview: activePreview,
       nowMs: 0,
     });
-    setPreviewFrame(result);
   }, [
-    prefersReducedMotion,
+    shouldAnimate,
     draft?.rgb,
     draft?.rgbLayers,
     draft?.rgbPerKey,
@@ -310,9 +332,12 @@ export function LightingView() {
     draft?.advancedKeys,
     draft?.profile,
     depthsMm,
+    localPrefs.switchTravelMm,
     indPreview,
     studioSel,
   ]);
+
+  const previewFrame = shouldAnimate ? animatedFrame : staticFrame;
 
   const rgb = draft?.rgb ?? null;
   const layers = draft?.rgbLayers ?? [];
@@ -416,7 +441,7 @@ export function LightingView() {
           d.rgbLayers[b] = tmp;
           if (d.rgb) d.rgb.presetId = 0xff;
         },
-        `Reorder RGB Layer ${a + 1} ↔ Layer ${b + 1}`,
+        `Reorder RGB Layer ${a + 1} and Layer ${b + 1}`,
       );
       setStudioSel({ kind: 'layer', index: b });
     },
@@ -538,27 +563,27 @@ export function LightingView() {
       list.push({
         slot: { kind: 'baseA' },
         label: 'Base',
-        fullLabel: 'Base Colour',
+        fullLabel: 'Base color',
         color: rgb.baseColorA,
       });
     } else if (rgb.baseMode === 2) {
       list.push({
         slot: { kind: 'baseA' },
         label: 'Base A',
-        fullLabel: 'Base Start A',
+        fullLabel: 'Base start A',
         color: rgb.baseColorA,
       });
       list.push({
         slot: { kind: 'baseB' },
         label: 'Base B',
-        fullLabel: 'Base End B',
+        fullLabel: 'Base end B',
         color: rgb.baseColorB,
       });
     } else if (rgb.baseMode === 3) {
       list.push({
         slot: { kind: 'paintBrush' },
         label: 'Brush',
-        fullLabel: 'Per-Key Brush',
+        fullLabel: 'Per-key brush',
         color: paintBrush,
       });
     }
@@ -567,13 +592,13 @@ export function LightingView() {
       list.push({
         slot: { kind: 'layerA' },
         label: `L${activeLayerIdx + 1} A`,
-        fullLabel: `Layer ${activeLayerIdx + 1} Colour A`,
+        fullLabel: `Layer ${activeLayerIdx + 1} color A`,
         color: activeLayer.colorA,
       });
       list.push({
         slot: { kind: 'layerB' },
         label: `L${activeLayerIdx + 1} B`,
-        fullLabel: `Layer ${activeLayerIdx + 1} Colour B`,
+        fullLabel: `Layer ${activeLayerIdx + 1} color B`,
         color: activeLayer.colorB,
       });
     }
@@ -598,14 +623,14 @@ export function LightingView() {
               baseColorB: r.baseMode === 1 ? nextColor : r.baseColorB,
               presetId: 0xff,
             }),
-            'Update base colour A',
+            'Update base color A',
             true,
           );
           break;
         case 'baseB':
           updateRgbState(
             (r) => ({ ...r, baseColorB: nextColor, presetId: 0xff }),
-            'Update base colour B',
+            'Update base color B',
             true,
           );
           break;
@@ -631,7 +656,7 @@ export function LightingView() {
           updateLayer(
             activeLayerIdx,
             (l) => ({ ...l, colorA: nextColor }),
-            `Update Layer ${activeLayerIdx + 1} colour A`,
+            `Update Layer ${activeLayerIdx + 1} color A`,
             true,
           );
           break;
@@ -639,14 +664,14 @@ export function LightingView() {
           updateLayer(
             activeLayerIdx,
             (l) => ({ ...l, colorB: nextColor }),
-            `Update Layer ${activeLayerIdx + 1} colour B`,
+            `Update Layer ${activeLayerIdx + 1} color B`,
             true,
           );
           break;
         case 'indCaps':
           updateIndicators(
             (i) => ({ ...i, capsColor: nextColor }),
-            'Update Caps Lock indicator colour',
+            'Update Caps Lock indicator color',
             true,
           );
           break;
@@ -661,35 +686,35 @@ export function LightingView() {
               fnCols[sl.layerIdx] = nextColor;
               return { ...i, fnLayerColors: fnCols };
             },
-            `Update Fn ${sl.layerIdx + 1} indicator colour`,
+            `Update Fn ${sl.layerIdx + 1} indicator color`,
             true,
           );
           break;
         case 'indNav':
           updateIndicators(
             (i) => ({ ...i, groupNavColor: nextColor }),
-            'Update Arrows/Nav indicator colour',
+            'Update Arrows/Nav indicator color',
             true,
           );
           break;
         case 'indFkey':
           updateIndicators(
             (i) => ({ ...i, groupFkeyColor: nextColor }),
-            'Update F-Keys indicator colour',
+            'Update F-Keys indicator color',
             true,
           );
           break;
         case 'indMedia':
           updateIndicators(
             (i) => ({ ...i, groupMediaColor: nextColor }),
-            'Update Media indicator colour',
+            'Update Media indicator color',
             true,
           );
           break;
         case 'indSys':
           updateIndicators(
             (i) => ({ ...i, groupSysColor: nextColor }),
-            'Update Profiles/Sys indicator colour',
+            'Update Profiles/Sys indicator color',
             true,
           );
           break;
@@ -730,7 +755,8 @@ export function LightingView() {
       <div className="rounded-xl border border-[#1E2430] bg-[#12161E] p-5">
         <div className="text-[15px] font-semibold text-ink">Lighting</div>
         <p className="mt-2 text-[13px] text-muted">
-          Connect a keyboard running LeiifaMLv2 firmware (or enter Demo Mode) to configure layered RGB lighting and smart indicators.
+          Connect MAD60 HE V2 running LeiifaMLv2 or enter Demo mode to configure layered RGB
+          lighting and smart indicators.
         </p>
       </div>
     );
@@ -768,6 +794,7 @@ export function LightingView() {
           finish={boardFinish}
           accentHex={accentHex}
           depthsMm={depthsMm}
+          perKeyTravelMm={localPrefs.switchTravelMm}
           keyMeta={keyboardMeta}
           selectedKeys={selectedKeys}
           dirtyKeys={dirtyKeys}
@@ -791,18 +818,18 @@ export function LightingView() {
           <span className="text-[14px] font-semibold text-ink whitespace-nowrap">
             Lighting
           </span>
-          <HelpDot title="Base Layer + 4 stackable RGB Effect Layers + LeiifaMLv2 Caps Lock & Fn Smart Indicators. Press or click keys above to preview live effects." />
+          <HelpDot title="Base layer, 4 stackable effect layers, and LeiifaMLv2 Caps Lock and Fn indicators. Click or press keys above to preview." />
           <span className="h-3.5 w-[1px] bg-[#242B38]" />
           <span className="text-[12.5px] text-muted truncate">
             {studioSel.kind === 'indicators' && indPreview.kind !== 'off'
-              ? `Simulating ${indPreview.kind === 'caps' ? 'Caps Lock' : `Fn Layer ${indPreview.layer}`} indicator on the keyboard above`
+              ? `Previewing ${indPreview.kind === 'caps' ? 'Caps Lock' : `Fn Layer ${indPreview.layer}`} indicator on the keyboard above`
               : rgb.tachyonMode
-              ? 'Tachyon Mode active · dynamic RGB effects paused for ultra-low latency'
-              : 'Select keys above to paint per-key colours'}
+              ? 'Tachyon Mode active · animated RGB effects paused for steady scan timing'
+              : 'Select keys above to paint per-key colors'}
           </span>
           {prefersReducedMotion && (
             <span className="hidden sm:inline-flex items-center rounded-full border border-line bg-field px-2 py-0.5 text-[11px] font-medium text-muted shrink-0">
-              Reduced motion active — static preview
+              Reduced motion active · static preview
             </span>
           )}
         </div>
@@ -844,7 +871,7 @@ export function LightingView() {
         {/* Left Card: Colours */}
         <div className="xl:col-span-4 rounded-xl border border-[#1E2430] bg-[#12161E] p-4 flex flex-col gap-3">
           <div className="text-[15px] font-semibold tracking-[-0.01em] text-ink">
-            Colours
+            Colors
           </div>
 
           {/* Explicit Tethered Active-Slot Header Bar */}
@@ -861,7 +888,7 @@ export function LightingView() {
               <span className="text-[12.5px] font-semibold text-ink truncate">
                 {activeColorChoice
                   ? `Editing: ${activeColorChoice.fullLabel}`
-                  : 'Editing: No active colour'}
+                  : 'Editing: No active color'}
               </span>
             </div>
             {activeColorChoice && (
@@ -899,7 +926,7 @@ export function LightingView() {
             </div>
           ) : (
             <p className="text-[12px] text-muted">
-              Select a Base mode, Effect layer with colours, or Indicator colour chip to edit.
+              Select a base mode, an effect layer with colors, or an indicator color chip to edit.
             </p>
           )}
 
@@ -973,19 +1000,19 @@ export function LightingView() {
               <span className="text-[15px] font-semibold tracking-[-0.01em] text-ink">
                 Effects
               </span>
-              <HelpDot title="Stack up to 4 live RGB effect layers over your Base Layer, or configure LeiifaMLv2 Caps Lock & Fn Smart Indicators." />
+              <HelpDot title="Stack up to 4 RGB effect layers over your base layer, or configure LeiifaMLv2 Caps Lock and Fn indicators." />
             </div>
 
             <div className="flex items-center gap-2">
-              <HelpDot title="Real Tachyon Mode halts dynamic SPI LED animations in hardware for ultra-low input latency while preserving static base lighting and optional indicators." />
+              <HelpDot title="Tachyon Mode pauses animated LED updates on the keyboard for minimum scan jitter while keeping static base lighting and optional indicators." />
               <span className="text-[12.5px] text-muted select-none">Tachyon</span>
               <Switch
                 checked={rgb.tachyonMode}
-                label="Toggle Real Tachyon Mode"
+                label="Toggle Tachyon Mode"
                 onChange={() =>
                   updateRgbState(
                     (r) => ({ ...r, tachyonMode: !r.tachyonMode, presetId: 0xff }),
-                    `Real Tachyon Mode: ${!rgb.tachyonMode ? 'ON' : 'OFF'}`,
+                    `Tachyon Mode: ${!rgb.tachyonMode ? 'ON' : 'OFF'}`,
                   )
                 }
               />
@@ -1011,8 +1038,8 @@ export function LightingView() {
             <div className="flex flex-col gap-1.5">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5">
-                  <CapsLabel>Global Brightness</CapsLabel>
-                  <HelpDot title="70% cap (178/255) protects USB-C 5V current draw and keeps Hall-effect sensors thermally stable. Click the badge to unlock 100% LED rail brightness." />
+                  <CapsLabel>Global brightness</CapsLabel>
+                  <HelpDot title="70% cap limits USB 5 V current draw and keeps magnetic sensors thermally steady. Click the badge to unlock 100% brightness." />
                 </div>
                 <button
                   type="button"
@@ -1029,10 +1056,10 @@ export function LightingView() {
                               : r.brightness,
                         };
                       },
-                      `LED Rail Cap: ${!rgb.brightnessUnlock ? '100% Unlocked' : '70% cap'}`,
+                      `LED brightness cap: ${!rgb.brightnessUnlock ? '100% unlocked' : '70% cap'}`,
                     )
                   }
-                  title="Click to toggle between safe 70% LED rail cap and 100% unlocked brightness (higher USB power/heat)"
+                  title="Click to switch between the 70% LED cap and 100% unlocked brightness"
                   className="cursor-pointer"
                 >
                   <StatusPill
@@ -1067,7 +1094,7 @@ export function LightingView() {
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-[216px_minmax(0,1fr)_minmax(0,1.1fr)] gap-3.5 flex-1 min-h-0">
             {/* Internal Col 1: Base Layer / Effect Layers / Indicators */}
             <div className="md:col-span-2 lg:col-span-1 flex flex-col gap-1.5">
-              <CapsLabel>Base Layer</CapsLabel>
+              <CapsLabel>Base layer</CapsLabel>
               <button
                 type="button"
                 onClick={() => {
@@ -1098,7 +1125,7 @@ export function LightingView() {
               </button>
 
               <div className="pt-1.5 flex items-center justify-between">
-                <CapsLabel>Effect Layers</CapsLabel>
+                <CapsLabel>Effect layers</CapsLabel>
                 {hasEmptyLayerSlot && (
                   <button
                     type="button"
@@ -1265,16 +1292,16 @@ export function LightingView() {
                   {/* Indicator Options */}
                   <div className="flex flex-col gap-2">
                     <div className="flex items-center gap-1.5">
-                      <CapsLabel>Indicator Options</CapsLabel>
-                      <HelpDot title="LeiifaMLv2 hardware indicators highlight Caps Lock and active Fn layer bindings directly on the keyboard." />
+                      <CapsLabel>Indicator options</CapsLabel>
+                      <HelpDot title="LeiifaMLv2 indicators light Caps Lock and active Fn layer bindings directly on the keyboard." />
                     </div>
                     <div className="flex flex-col gap-2.5 flex-1 rounded-xl border border-[#1E2430] bg-[#0E1118] p-3">
                       {/* Live Board Preview Simulator */}
                       <div className="flex flex-col gap-1.5 pb-2 border-b border-[#1E2430]">
                         <div className="flex items-center justify-between">
-                          <CapsLabel>Board Preview</CapsLabel>
+                          <CapsLabel>Board preview</CapsLabel>
                           <span className="text-[11px] text-muted">
-                            {indPreview.kind === 'off' ? 'Normal' : 'Simulating'}
+                            {indPreview.kind === 'off' ? 'Normal' : 'Previewing'}
                           </span>
                         </div>
                         <div className="grid grid-cols-5 gap-1 rounded-md border border-[#1E2430] bg-[#12161E] p-0.5">
@@ -1312,10 +1339,10 @@ export function LightingView() {
 
                       <div className="flex flex-col divide-y divide-[#1E2430] text-[12.5px]">
                         <div className="flex items-center justify-between py-1.5">
-                          <span className="text-ink">Caps Lock Indicator</span>
+                          <span className="text-ink">Caps Lock indicator</span>
                           <Switch
                             checked={indicators.capsEnabled}
-                            label="Toggle Caps Lock Indicator"
+                            label="Toggle Caps Lock indicator"
                             onChange={() =>
                               updateIndicators(
                                 (i) => ({ ...i, capsEnabled: !i.capsEnabled }),
@@ -1326,10 +1353,10 @@ export function LightingView() {
                         </div>
 
                         <div className="flex items-center justify-between py-1.5">
-                          <span className="text-ink">Fn Layer Highlights</span>
+                          <span className="text-ink">Fn layer highlights</span>
                           <Switch
                             checked={indicators.fnEnabled}
-                            label="Toggle Fn Layer Highlights"
+                            label="Toggle Fn layer highlights"
                             onChange={() =>
                               updateIndicators(
                                 (i) => ({ ...i, fnEnabled: !i.fnEnabled }),
@@ -1341,13 +1368,13 @@ export function LightingView() {
 
                         <div className="flex items-center justify-between gap-2 py-2">
                           <span className={indicators.fnEnabled ? 'text-ink' : 'text-muted'}>
-                            Fn Style
+                            Fn style
                           </span>
                           <div className="flex gap-0.5 rounded-md border border-[#1E2430] bg-[#12161E] p-0.5">
                             {(
                               [
-                                { smart: false, label: 'Layer Color' },
-                                { smart: true, label: 'Smart Groups' },
+                                { smart: false, label: 'Layer color' },
+                                { smart: true, label: 'Smart groups' },
                               ] as const
                             ).map((opt) => {
                               const active = indicators.smartGroups === opt.smart;
@@ -1359,7 +1386,7 @@ export function LightingView() {
                                   onClick={() =>
                                     updateIndicators(
                                       (i) => ({ ...i, smartGroups: opt.smart }),
-                                      `Fn Indicator Style: ${opt.label}`,
+                                      `Fn indicator style: ${opt.label}`,
                                     )
                                   }
                                   className={`px-2 py-0.5 rounded text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-40 ${
@@ -1377,16 +1404,16 @@ export function LightingView() {
 
                         <div className="flex items-center justify-between py-1.5">
                           <span className={indicators.fnEnabled ? 'text-ink' : 'text-muted'}>
-                            Dim Unmapped Keys
+                            Dim unmapped keys
                           </span>
                           <Switch
                             checked={indicators.dimUnmapped}
                             disabled={!indicators.fnEnabled}
-                            label="Toggle Dim Unmapped Keys"
+                            label="Toggle dim unmapped keys"
                             onChange={() =>
                               updateIndicators(
                                 (i) => ({ ...i, dimUnmapped: !i.dimUnmapped }),
-                                `Dim Unmapped Keys: ${!indicators.dimUnmapped ? 'ON' : 'OFF'}`,
+                                `Dim unmapped keys: ${!indicators.dimUnmapped ? 'ON' : 'OFF'}`,
                               )
                             }
                           />
@@ -1395,19 +1422,19 @@ export function LightingView() {
                         {indicators.smartGroups && (
                           <div className="flex items-center justify-between py-1.5">
                             <span className={indicators.fnEnabled ? 'text-ink' : 'text-muted'}>
-                              Active Profile Highlight
+                              Active profile highlight
                             </span>
                             <Switch
                               checked={indicators.activeProfileHighlight}
                               disabled={!indicators.fnEnabled}
-                              label="Toggle Active Profile Highlight"
+                              label="Toggle active profile highlight"
                               onChange={() =>
                                 updateIndicators(
                                   (i) => ({
                                     ...i,
                                     activeProfileHighlight: !i.activeProfileHighlight,
                                   }),
-                                  `Active Profile Highlight: ${!indicators.activeProfileHighlight ? 'ON' : 'OFF'}`,
+                                  `Active profile highlight: ${!indicators.activeProfileHighlight ? 'ON' : 'OFF'}`,
                                 )
                               }
                             />
@@ -1418,11 +1445,11 @@ export function LightingView() {
                           <span className="text-ink">Show in Tachyon Mode</span>
                           <Switch
                             checked={indicators.showInTachyon}
-                            label="Toggle Show Indicators in Tachyon Mode"
+                            label="Toggle show indicators in Tachyon Mode"
                             onChange={() =>
                               updateIndicators(
                                 (i) => ({ ...i, showInTachyon: !i.showInTachyon }),
-                                `Show Indicators in Tachyon: ${!indicators.showInTachyon ? 'ON' : 'OFF'}`,
+                                `Show indicators in Tachyon Mode: ${!indicators.showInTachyon ? 'ON' : 'OFF'}`,
                               )
                             }
                           />
@@ -1431,15 +1458,16 @@ export function LightingView() {
 
                       {rgb.tachyonMode && !indicators.showInTachyon && (
                         <InfoBox tone="warn" icon="warning" className="py-2 text-[11.5px]">
-                          Tachyon is ON: enable <strong>Show in Tachyon Mode</strong> above to keep indicators visible.
+                          Tachyon Mode is on. Turn on <strong>Show in Tachyon Mode</strong> above to
+                          keep indicators visible.
                         </InfoBox>
                       )}
                     </div>
                   </div>
 
-                  {/* Indicator Colours */}
+                  {/* Indicator Colors */}
                   <div className="flex flex-col gap-2">
-                    <CapsLabel>Indicator Colours</CapsLabel>
+                    <CapsLabel>Indicator colors</CapsLabel>
                     <div className="flex flex-col gap-2.5 flex-1 rounded-xl border border-[#1E2430] bg-[#0E1118] p-3">
                       <CapsLabel>Caps Lock</CapsLabel>
                       <ColorChipButton
@@ -1452,7 +1480,7 @@ export function LightingView() {
                         }}
                       />
 
-                      <CapsLabel className="pt-1">Fn Layers</CapsLabel>
+                      <CapsLabel className="pt-1">Fn layers</CapsLabel>
                       <div className="grid grid-cols-3 gap-1.5">
                         {([0, 1, 2] as const).map((li) => (
                           <ColorChipButton
@@ -1472,7 +1500,7 @@ export function LightingView() {
 
                       {indicators.smartGroups ? (
                         <>
-                          <CapsLabel className="pt-1">Smart Groups</CapsLabel>
+                          <CapsLabel className="pt-1">Smart groups</CapsLabel>
                           <div className="grid grid-cols-2 gap-1.5">
                             <ColorChipButton
                               label="Arrows / Nav"
@@ -1502,7 +1530,7 @@ export function LightingView() {
                         </>
                       ) : (
                         <p className="text-[11.5px] text-muted pt-1 leading-relaxed">
-                          Click any colour chip to edit it on the left and preview live on the keyboard.
+                          Click any color chip to edit it on the left and preview live on the keyboard.
                         </p>
                       )}
                     </div>
@@ -1510,12 +1538,13 @@ export function LightingView() {
                 </div>
               ) : (
                 <div className="md:col-span-2 lg:col-span-2 flex flex-col items-center justify-center gap-2 rounded-xl border border-[#1E2430] bg-[#0E1118] p-6 text-center">
-                  <StatusPill tone="warn">LeiifaMLv2 v2.09+ Required</StatusPill>
+                  <StatusPill tone="warn">LeiifaMLv2 v2.09+ required</StatusPill>
                   <p className="text-[13.5px] font-semibold text-ink">
-                    Upgrade to LeiifaMLv2 v2.12 to enable Caps Lock & Fn Indicators
+                    Update to LeiifaMLv2 v2.12 to use Caps Lock and Fn indicators
                   </p>
                   <p className="text-[12px] text-muted max-w-md">
-                    Open the top-level Firmware tab to update to LeiifaMLv2 v2.12. Your existing lighting layers and profiles stay intact.
+                    Open Firmware hub to update to LeiifaMLv2 v2.12. Your lighting layers and
+                    profiles stay intact.
                   </p>
                 </div>
               )
@@ -1524,7 +1553,7 @@ export function LightingView() {
               <div className="md:col-span-2 lg:col-span-2 min-w-0 grid grid-cols-1 md:grid-cols-2 gap-3.5">
                 {/* Effect Selection */}
                 <div className="flex flex-col gap-2 min-w-0">
-                  <CapsLabel>Effect Selection</CapsLabel>
+                  <CapsLabel>Effect selection</CapsLabel>
                   <div className="flex-1 rounded-xl border border-[#1E2430] bg-[#0E1118] p-3">
                     {studioSel.kind === 'base' ? (
                       <div className="grid grid-cols-2 gap-2">
@@ -1623,19 +1652,19 @@ export function LightingView() {
 
                 {/* Effect Parameters */}
                 <div className="flex flex-col gap-2 min-w-0">
-                  <CapsLabel>Effect Parameters</CapsLabel>
+                  <CapsLabel>Effect parameters</CapsLabel>
                   <div className="flex flex-col gap-3 flex-1 rounded-xl border border-[#1E2430] bg-[#0E1118] p-3">
                     {studioSel.kind === 'base' ? (
                       rgb.baseMode === 1 ? (
                         <>
                           <ColorChipButton
-                            label="Base Colour"
+                            label="Base color"
                             color={rgb.baseColorA}
                             active={colorSlot.kind === 'baseA'}
                             onClick={() => setColorSlot({ kind: 'baseA' })}
                           />
                           <p className="text-[12px] text-muted">
-                            Pick any colour on the left.
+                            Pick any color on the left.
                           </p>
                         </>
                       ) : rgb.baseMode === 2 ? (
@@ -1689,14 +1718,14 @@ export function LightingView() {
                             onClick={() => setColorSlot({ kind: 'paintBrush' })}
                           />
                           <p className="text-[12px] text-muted leading-relaxed">
-                            Select keys above and pick a colour on the left to paint.
+                            Select keys above and pick a color on the left to paint.
                           </p>
                         </>
                       ) : (
                         <div className="flex-1 flex flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed border-[#242B38] p-4 text-center">
                           <Icon name="fx-off" size={18} className="text-muted" />
                           <p className="text-[12px] text-muted leading-relaxed">
-                            Choose a base mode to configure color and direction
+                            Choose a base mode to configure color and direction.
                           </p>
                         </div>
                       )
@@ -1807,13 +1836,13 @@ export function LightingView() {
                         {activeLayer.fxType !== 1 && (
                           <div className="grid grid-cols-2 gap-2 pt-0.5">
                             <ColorChipButton
-                              label={activeLayer.fxType === 6 ? 'Touch A' : 'Colour A'}
+                              label={activeLayer.fxType === 6 ? 'Touch A' : 'Color A'}
                               color={activeLayer.colorA}
                               active={colorSlot.kind === 'layerA'}
                               onClick={() => setColorSlot({ kind: 'layerA' })}
                             />
                             <ColorChipButton
-                              label={activeLayer.fxType === 6 ? 'Bottom B' : 'Colour B'}
+                              label={activeLayer.fxType === 6 ? 'Bottom B' : 'Color B'}
                               color={activeLayer.colorB}
                               active={colorSlot.kind === 'layerB'}
                               onClick={() => setColorSlot({ kind: 'layerB' })}
@@ -1825,7 +1854,7 @@ export function LightingView() {
                       <div className="flex-1 flex flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed border-[#242B38] p-4 text-center">
                         <Icon name="fx-off" size={18} className="text-muted" />
                         <p className="text-[12px] text-muted leading-relaxed">
-                          Choose an effect to configure blend, speed, and color
+                          Choose an effect to configure blend, speed, and color.
                         </p>
                       </div>
                     )}

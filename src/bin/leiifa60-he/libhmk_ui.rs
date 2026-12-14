@@ -69,7 +69,7 @@ pub fn default_main_keycode(led_idx: usize) -> u8 {
 }
 
 fn short_dir_label(d: u8) -> &'static str {
-    match d { 1 => "R → L", 2 => "T → B", 3 => "B → T", 4 => "Radial", _ => "L → R" }
+    match d { 1 => "R to L", 2 => "T to B", 3 => "B to T", 4 => "Radial", _ => "L to R" }
 }
 
 fn preset_label(pid: u8) -> &'static str {
@@ -123,8 +123,8 @@ fn loading_card(title: &str, app: &Leiifa, cx: &mut Cx) -> Div {
     hmk_stacked_card()
         .child(hmk_title(title, true))
         .child(hmk_body(
-            if failed { "Could not read keyboard settings. Make sure no other app is locking its Raw HID interface, then click Retry." }
-            else { "Reading keyboard settings…" },
+            if failed { "Could not read keyboard settings. Close any other app using the keyboard's USB connection, then click Retry." }
+            else { "Reading keyboard settings..." },
             true,
         ))
         .child(div().flex().child(
@@ -134,6 +134,7 @@ fn loading_card(title: &str, app: &Leiifa, cx: &mut Cx) -> Div {
         ))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn live_travel_row(led_idx: usize, d: f32, travel: f32, marker_frac: f32, active: bool, active_col: u32, badge: Option<(&'static str, f32)>, mm_w: f32) -> Div {
     let d_frac = (d / travel).clamp(0.0, 1.0);
     div()
@@ -187,7 +188,7 @@ pub fn libhmk_number_box(app: &Leiifa, f: LibhmkField, enabled: bool, cx: &mut C
         (None, Val::Same(v)) if f.is_int() => format!("{v:.0}"),
         (None, Val::Same(v)) => format!("{v:.2}"),
         (None, Val::Mixed(..)) => "mixed".into(),
-        (None, Val::None) => "–".into(),
+        (None, Val::None) => "-".into(),
     };
     let arrow = |n: usize, g: &'static str, dir: f32, cx: &mut Cx| {
         div()
@@ -221,7 +222,7 @@ fn libhmk_compact_pct_box(app: &Leiifa, f: LibhmkField, bg_col: u32, enabled: bo
     let text = match (&editing, app.libhmk_field_value(f)) {
         (Some(t), _) => format!("{t}|"),
         (None, Some(v)) => format!("{v:.0}"),
-        (None, None) => "–".into(),
+        (None, None) => "-".into(),
     };
     div()
         .id(("hmk-pnum", f as usize)).flex().flex_none().items_center().justify_between().gap_1().w(px(64.)).h(px(30.)).px_2().rounded_md().bg(rgb(bg_col))
@@ -268,7 +269,7 @@ pub fn profile_dropdown_overlay(app: &Leiifa, cx: &mut Cx, vw: f32, vh: f32) -> 
             .child(
                 div().flex_1().min_w_0().text_size(px(13.)).font_weight(if active || armed { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
                     .text_color(rgb(if armed { WARN } else if active { TEXT } else { BODY })).whitespace_nowrap().overflow_hidden()
-                    .child(if armed { format!("Switch to P{}? (discards edits)", p + 1) } else { app.profile_name(p as usize).to_string() }),
+                    .child(if armed { format!("Switch to P{}? Edits will be lost.", p + 1) } else { app.profile_name(p as usize).to_string() }),
             )
             .when(!armed, |d| d.child(chip(&format!("P{}", p + 1)).font_family(MONO_FONT)))
             .when(active && !armed, |d| d.child(icon(glyph::CHECK).size(px(14.)).text_color(rgb(accent()))))
@@ -298,7 +299,7 @@ pub fn profile_dropdown_overlay(app: &Leiifa, cx: &mut Cx, vw: f32, vh: f32) -> 
             .text_color(rgb(if dup_armed { WARN } else if !locked { TEXT } else { FAINT }))
             .when(!locked, |d| d.cursor_pointer().hover(move |s| if dup_armed { s.bg(rgb(WARN_BG)).border_color(rgb(WARN)) } else { s.bg(rgb(PANEL_HOVER)).border_color(rgb(dst_col)) }))
             .when(!dup_armed, |d| d.child(div().size(px(6.)).flex_none().rounded_full().bg(rgb(dst_col))))
-            .child(if dup_armed { format!("Copy→P{}?", dst + 1) } else { format!("P{}", dst + 1) })
+            .child(if dup_armed { format!("Copy to P{}?", dst + 1) } else { format!("P{}", dst + 1) })
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |this, _, _, cx| {
                 if !this.busy() && !this.calibrating() {
@@ -436,6 +437,7 @@ pub fn layers_rail(app: &Leiifa, cx: &mut Cx) -> Div {
 
 // ---------------------------------------------------------------- Shared Actuation & Rapid Trigger Helpers
 
+#[allow(clippy::too_many_arguments)]
 fn actuation_point_card(app: &Leiifa, title: &'static str, body: &'static str, scope: String, pic_sz: f32, slider_h: f32, act_mm: f32, sample_sw: u8, cx: &mut Cx) -> Div {
     let has_sel = app.libhmk_has_selection();
     let act_en = has_sel && !app.busy();
@@ -460,6 +462,7 @@ fn actuation_point_card(app: &Leiifa, title: &'static str, body: &'static str, s
         )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn rt_toggle_btn(id: &'static str, prof: u8, cur_act: [Actuation; NUM_KEYS], targets: Vec<usize>, state: Option<bool>, rt_all_on: bool, enabled: bool, cx: &mut Cx) -> Stateful<Div> {
     div().id(id).when(enabled, |d| d.cursor_pointer()).child(toggle(state, enabled)).on_click(cx.listener(move |this, _, _, cx| {
         if enabled && !this.busy() && !targets.is_empty() {
@@ -480,6 +483,7 @@ fn rt_toggle_btn(id: &'static str, prof: u8, cur_act: [Actuation; NUM_KEYS], tar
     }))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn append_rt_sensitivity_controls(mut card_el: Div, app: &Leiifa, prof: u8, cur_act: [Actuation; NUM_KEYS], targets: Vec<usize>, rt_on: bool, split: bool, rt_sens_en: bool, split_id: &'static str, cx: &mut Cx) -> Div {
     card_el = card_el
         .child(
@@ -518,7 +522,7 @@ fn rt_selection_state(has_sel: bool, targets: &[usize], act: &[Actuation; NUM_KE
 // ---------------------------------------------------------------- Quick Settings
 
 pub fn quick_page(app: &Leiifa, cx: &mut Cx) -> Div {
-    let Some(st) = &app.libhmk else { return loading_card("Quick Settings", app, cx) };
+    let Some(st) = &app.libhmk else { return loading_card("Quick settings", app, cx) };
     let (busy, prof, cur_act, rgb_opt) = (app.busy(), st.profile, st.actuation, st.rgb);
     let has_sel = app.libhmk_has_selection();
     let targets = app.libhmk_target_keys();
@@ -528,14 +532,14 @@ pub fn quick_page(app: &Leiifa, cx: &mut Cx) -> Div {
     let (split, tachyon, rt_en, rt_sens_en) = (app.libhmk_rt_is_split(), rgb_opt.is_some_and(|r| r.tachyon_mode), has_sel && !busy, rt_on && !busy);
     let scope = if !has_sel { "No keys".into() } else if targets.len() == 1 { "1 key".into() } else { format!("{} keys", targets.len()) };
 
-    let card_act = actuation_point_card(app, "Actuation Point", "Set the point to activate a keypress for all selected keys.", scope, 82.0, 124.0, act_mm, app.libhmk_key_switch_type(sample_idx), cx);
+    let card_act = actuation_point_card(app, "Actuation point", "Set how far selected keys must travel before they register.", scope, 82.0, 124.0, act_mm, app.libhmk_key_switch_type(sample_idx), cx);
 
     let card_rt_base = hmk_card()
         .min_w(px(300.))
         .child(div().flex().items_center().justify_between()
             .child(hmk_title("Rapid Trigger", has_sel).child(help(app, cx, Topic::RapidTrigger, 0)))
             .child(rt_toggle_btn("q-rt-tog", prof, cur_act, targets.clone(), rt_state, rt_all_on, rt_en, cx)))
-        .child(hmk_body("When enabled, a key rapidly activates and resets based on intended press or release.", has_sel));
+        .child(hmk_body("Resets a key as soon as it moves up and presses it again as soon as it moves down.", has_sel));
     let card_rt = append_rt_sensitivity_controls(card_rt_base, app, prof, cur_act, targets, rt_on, split, rt_sens_en, "q-rt-split", cx);
 
     let card_tachyon = hmk_card()
@@ -550,13 +554,13 @@ pub fn quick_page(app: &Leiifa, cx: &mut Cx) -> Div {
                         }
                     })),
             ))
-        .child(hmk_body("Tachyon Mode maximizes input speed by prioritizing keypress response. It disables dynamic RGB effects for optimal performance.", true))
+        .child(hmk_body("Pauses RGB animations to remove LED update overhead during play. Static key lighting stays on.", true))
         .child(div().flex_1())
         .child(
             div().flex().flex_col().w_full().pt_2().border_t_1().border_color(rgb(LINE_SUBTLE))
-                .child(spec_row("USB Polling", if st.options.high_polling_rate_enabled { "8,000 Hz" } else { "1,000 Hz" }))
+                .child(spec_row("USB polling", if st.options.high_polling_rate_enabled { "8,000 Hz" } else { "1,000 Hz" }))
                 .child(spec_row("Dynamic RGB", if tachyon { "Paused" } else { "Active" }))
-                .child(spec_row("Input Priority", if tachyon { "Ultra-Low Latency" } else { "Standard" }).border_b_0()),
+                .child(spec_row("Input priority", if tachyon { "Low latency" } else { "Standard" }).border_b_0()),
         );
 
     div().flex().flex_wrap().gap_3().w_full().child(card_act).child(card_rt).child(card_tachyon)
@@ -565,7 +569,7 @@ pub fn quick_page(app: &Leiifa, cx: &mut Cx) -> Div {
 // ---------------------------------------------------------------- Actuation Point
 
 pub fn actuation_page(app: &Leiifa, cx: &mut Cx) -> Div {
-    let Some(st) = &app.libhmk else { return loading_card("Actuation Point", app, cx) };
+    let Some(st) = &app.libhmk else { return loading_card("Actuation point", app, cx) };
     let (act, has_sel, targets, sel) = (st.actuation, app.libhmk_has_selection(), app.libhmk_target_keys(), app.selected_libhmk_keys());
     let sample_idx = targets.first().copied().unwrap_or(0);
     let sample_sw = app.libhmk_key_switch_type(sample_idx);
@@ -574,8 +578,8 @@ pub fn actuation_page(app: &Leiifa, cx: &mut Cx) -> Div {
     let scope = if sel.is_empty() { "No keys selected".into() } else { format!("{} {}", sel.len(), if sel.len() == 1 { "key" } else { "keys" }) };
 
     let left = actuation_point_card(
-        app, "Set Actuation Point",
-        "Customize the actuation point by setting the exact distance a key must be pressed before it registers a keypress.",
+        app, "Actuation point",
+        "Set the distance a key must travel before it registers a press.",
         scope, 88.0, 126.0, act_mm, sample_sw, cx,
     );
 
@@ -623,8 +627,8 @@ pub fn actuation_page(app: &Leiifa, cx: &mut Cx) -> Div {
 
     let mut right = hmk_card()
         .min_w(px(300.))
-        .child(hmk_title("Visual Feedback", true).child(help(app, cx, Topic::VisualFeedback, 0)))
-        .child(hmk_body(if active_rows.is_empty() { "Press any key on your keyboard to see live key travel and actuation." } else { "Live key travel. The white mark shows each key's actuation point." }, true));
+        .child(hmk_title("Visual feedback", true).child(help(app, cx, Topic::VisualFeedback, 0)))
+        .child(hmk_body(if active_rows.is_empty() { "Press any key to see live key travel and actuation." } else { "Live key travel. The white mark shows each key's actuation point." }, true));
 
     if active_rows.is_empty() {
         let act_frac = (act_mm / sample_travel).clamp(0.02, 0.98);
@@ -634,7 +638,7 @@ pub fn actuation_page(app: &Leiifa, cx: &mut Cx) -> Div {
                 .child(
                     div().flex().flex_col().gap_2().flex_1().min_w_0()
                         .child(div().flex().items_center().justify_between().child(caps_label("ACTUATION"))
-                            .child(div().font_family(MONO_FONT).text_size(px(13.)).font_weight(FontWeight::BOLD).text_color(rgb(if has_sel { accent() } else { MUTED })).child(if has_sel { format!("{act_mm:.2} mm") } else { "–".into() })))
+                            .child(div().font_family(MONO_FONT).text_size(px(13.)).font_weight(FontWeight::BOLD).text_color(rgb(if has_sel { accent() } else { MUTED })).child(if has_sel { format!("{act_mm:.2} mm") } else { "-".into() })))
                         .child(div().relative().w_full().h(px(10.)).rounded_full().bg(rgb(TRACK))
                             .child(div().absolute().top(px(-3.)).left(relative(act_frac)).w(px(2.)).h(px(16.)).bg(rgb(if has_sel { TEXT } else { FAINT }))))
                         .child(div().flex().justify_between().font_family(MONO_FONT).text_size(px(11.)).text_color(rgb(MUTED))
@@ -667,19 +671,19 @@ pub fn rapid_page(app: &Leiifa, cx: &mut Cx) -> Div {
         .child(div().flex().items_center().justify_between()
             .child(hmk_title("Enable Rapid Trigger", has_sel).child(help(app, cx, Topic::RapidTrigger, 0)))
             .child(rt_toggle_btn("hmk-rt-master", prof, act, targets.clone(), rt_state, rt_all_on, rt_en, cx)))
-        .child(hmk_body("Rapid Trigger dynamically actuates and resets your key based on your intention to press or release the key. Rapid Trigger starts and ends after the actuation point.", has_sel))
+        .child(hmk_body("Rapid Trigger resets a key as soon as it lifts and presses it again as soon as it moves down. It starts working past the actuation point.", has_sel))
         .child(div().flex_1())
         .child(
             div().flex().flex_col().w_full().pt_2().border_t_1().border_color(rgb(LINE_SUBTLE))
                 .child(div().flex().items_center().justify_between().py(px(6.)).border_b_1().border_color(rgb(LINE_SUBTLE))
                     .child(div().text_size(px(12.5)).text_color(rgb(MUTED)).child("Selection")).child(scope_badge(scope, has_sel)))
-                .child(spec_row("Active Keys", format!("{rt_count} / {NUM_KEYS}")).border_b_0()),
+                .child(spec_row("Active keys", format!("{rt_count} / {NUM_KEYS}")).border_b_0()),
         );
 
     let sens_base = hmk_card()
         .min_w(px(300.))
         .child(div().flex().items_center().justify_between().gap_2()
-            .child(hmk_title("Rapid Trigger Sensitivity", rt_on).child(help(app, cx, Topic::RtSensitivity, 0)))
+            .child(hmk_title("Rapid Trigger sensitivity", rt_on).child(help(app, cx, Topic::RtSensitivity, 0)))
             .child(if rt_on { status_pill(if split { "Split" } else { "Unified" }, OK, OK_BG, OK_BORDER) } else { status_pill("Off", MUTED, FIELD, LINE_SUBTLE) }));
     let sens_card = append_rt_sensitivity_controls(sens_base, app, prof, act, targets.clone(), rt_on, split, rt_sens_en, "hmk-rt-split", cx);
 
@@ -703,10 +707,10 @@ pub fn rapid_page(app: &Leiifa, cx: &mut Cx) -> Div {
                     }
                 })),
             ))
-        .child(hmk_body("When enabled, Rapid Trigger ends when the entire key is released. When disabled, Rapid Trigger ends at the actuation point.", has_sel))
+        .child(hmk_body("When enabled, Rapid Trigger stays active until the key returns all the way to rest. When disabled, it stops above the actuation point.", has_sel))
         .child(div().flex_1())
-        .child(div().w_full().pt_2().border_t_1().border_color(rgb(LINE_SUBTLE)).child(spec_row("Release Floor", if crt_on { "Full Key Release" } else { "Actuation Point" }).border_b_0()))
-        .child(info_box("Keeps Rapid Trigger active until the key is fully released — ideal for rapid repeated taps."));
+        .child(div().w_full().pt_2().border_t_1().border_color(rgb(LINE_SUBTLE)).child(spec_row("Release floor", if crt_on { "Full key release" } else { "Actuation point" }).border_b_0()))
+        .child(info_box("Keeps Rapid Trigger active until the key returns all the way to rest for fast repeated taps."));
 
     div().flex().flex_wrap().gap_3().w_full().child(enable_card).child(sens_card).child(crt_card)
 }
@@ -981,14 +985,14 @@ fn studio_colours_card(app: &Leiifa, rgb_st: RgbGlobalState, layer: RgbLayer, sl
     let (sel_n, brush) = (app.selected.len(), app.libhmk_paint_color);
     card()
         .flex_none().flex_basis(px(332.)).w(px(332.)).min_h(px(0.)).p_4().gap(px(10.))
-        .child(card_title("Colours", false, true))
+        .child(card_title("Colors", false, true))
         .children(slot_row)
         .child(
             div().flex().flex_col().gap(px(10.)).w_full().when(!enabled, |d| d.opacity(0.45))
                 .child(sv_pad)
                 .child(div().flex().items_center().gap_2().child(eyedropper).child(hue_bar))
                 .child(div().flex().items_center().gap_2().child(mode_btn).child(value_inputs))
-                .child(div().flex().flex_col().gap(px(6.)).pt_1().child(caps_label("QUICK COLOURS")).child(swatch_grid)),
+                .child(div().flex().flex_col().gap(px(6.)).pt_1().child(caps_label("QUICK COLORS")).child(swatch_grid)),
         )
         .when(!in_indicators && rgb_st.base_mode == 3, |d| {
             d.child(
@@ -1008,9 +1012,9 @@ fn studio_indicators_columns(app: &Leiifa, ind_opt: Option<RgbIndicators>, tachy
             .child(div().flex().items_center().gap_1().child(caps_label("CAPS LOCK & FN INDICATORS")).child(help(app, cx, Topic::LightingIndicators, 0)))
             .child(
                 div().flex().flex_col().items_center().justify_center().gap_3().w_full().flex_1().p_5().rounded_xl().bg(rgb(FIELD)).border_1().border_color(rgb(LINE_SUBTLE))
-                    .child(status_pill("LeiifaMLv2 v2.09+ Required", WARN, WARN_BG, WARN_BORDER).font_family(MONO_FONT))
-                    .child(div().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child("Upgrade to LeiifaMLv2 v2.10 to enable Caps Lock & Fn Indicators"))
-                    .child(small_text("Open General Settings → Firmware Switcher to update to LeiifaMLv2 v2.10. Your existing lighting layers and profiles stay intact.")),
+                    .child(status_pill("LeiifaMLv2 v2.09+ required", WARN, WARN_BG, WARN_BORDER).font_family(MONO_FONT))
+                    .child(div().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child("Update to LeiifaMLv2 v2.09 or newer for Caps Lock and Fn indicators"))
+                    .child(small_text("Open General settings, then Firmware to update to LeiifaMLv2 v2.09 or newer. Your lighting layers and profiles stay saved.")),
             );
         return (upgrade_col, None);
     };
@@ -1038,10 +1042,10 @@ fn studio_indicators_columns(app: &Leiifa, ind_opt: Option<RgbIndicators>, tachy
 
     let fn_style_row = div()
         .flex().items_center().justify_between().gap_2().py(px(6.)).border_b_1().border_color(rgb(LINE_SUBTLE))
-        .child(div().text_size(px(12.5)).text_color(rgb(if ind.fn_enabled() { TEXT } else { MUTED })).whitespace_nowrap().child("Fn Style"))
+        .child(div().text_size(px(12.5)).text_color(rgb(if ind.fn_enabled() { TEXT } else { MUTED })).whitespace_nowrap().child("Fn style"))
         .child(
             div().flex().gap(px(2.)).p(px(2.)).rounded_md().bg(rgb(SURFACE_CHROME)).border_1().border_color(rgb(LINE_SUBTLE))
-                .children([(false, "Layer Color"), (true, "Smart Groups")].into_iter().enumerate().map(|(i, (is_smart, lbl))| {
+                .children([(false, "Layer color"), (true, "Smart Groups")].into_iter().enumerate().map(|(i, (is_smart, lbl))| {
                     let on = smart == is_smart;
                     div().id(("st-ind-style", i)).px_2().h(px(22.)).rounded_sm().flex().items_center().justify_center()
                         .text_size(px(11.)).font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
@@ -1063,25 +1067,25 @@ fn studio_indicators_columns(app: &Leiifa, ind_opt: Option<RgbIndicators>, tachy
         .flex().flex_col().gap(px(2.)).w_full().flex_1().p_3().rounded_xl().bg(rgb(FIELD)).border_1().border_color(rgb(LINE_SUBTLE))
         .child(div().flex().items_center().justify_between().pb_1().child(caps_label("BOARD PREVIEW")).child(small_text(if preview == IndicatorPreview::Off { "Normal" } else { "Simulating" })))
         .child(div().pb_2().child(preview_bar))
-        .child(ind_toggle_row("st-ind-caps", "Caps Lock Indicator", ind.caps_enabled(), !locked, true, move |this, cx| {
+        .child(ind_toggle_row("st-ind-caps", "Caps Lock indicator", ind.caps_enabled(), !locked, true, move |this, cx| {
             let mut next = ind; next.set_flag(RGB_IND_CAPS_EN, !ind.caps_enabled()); this.libhmk_update_indicators(next, cx);
         }, cx))
-        .child(ind_toggle_row("st-ind-fn", "Fn Layer Highlights", ind.fn_enabled(), !locked, true, move |this, cx| {
+        .child(ind_toggle_row("st-ind-fn", "Fn layer highlights", ind.fn_enabled(), !locked, true, move |this, cx| {
             let mut next = ind; next.set_flag(RGB_IND_FN_EN, !ind.fn_enabled()); this.libhmk_update_indicators(next, cx);
         }, cx))
         .child(fn_style_row)
-        .child(ind_toggle_row("st-ind-dim", "Dim Unmapped Keys", ind.dim_unmapped(), !locked && ind.fn_enabled(), true, move |this, cx| {
+        .child(ind_toggle_row("st-ind-dim", "Dim unmapped keys", ind.dim_unmapped(), !locked && ind.fn_enabled(), true, move |this, cx| {
             let mut next = ind; next.set_flag(RGB_IND_FN_DIM_UNMAPPED, !ind.dim_unmapped()); this.libhmk_update_indicators(next, cx);
         }, cx))
         .when(smart, |d| {
-            d.child(ind_toggle_row("st-ind-prof", "Active Profile Highlight", ind.active_profile_highlight(), !locked && ind.fn_enabled(), true, move |this, cx| {
+            d.child(ind_toggle_row("st-ind-prof", "Active profile highlight", ind.active_profile_highlight(), !locked && ind.fn_enabled(), true, move |this, cx| {
                 let mut next = ind; next.set_flag(RGB_IND_ACTIVE_PROFILE, !ind.active_profile_highlight()); this.libhmk_update_indicators(next, cx);
             }, cx))
         })
         .child(ind_toggle_row("st-ind-tach", "Show in Tachyon Mode", ind.show_in_tachyon(), !locked, false, move |this, cx| {
             let mut next = ind; next.set_flag(RGB_IND_SHOW_IN_TACHYON, !ind.show_in_tachyon()); this.libhmk_update_indicators(next, cx);
         }, cx))
-        .when(tachyon && !ind.show_in_tachyon(), |d| d.child(div().pt_1().child(small_text("Tachyon is ON — indicators are hidden until enabled above."))));
+        .when(tachyon && !ind.show_in_tachyon(), |d| d.child(div().pt_1().child(small_text("Tachyon Mode is on. Indicators stay hidden until you enable this option."))));
 
     let col_opts = div()
         .flex().flex_col().gap_2().flex_1().min_w_0()
@@ -1121,12 +1125,12 @@ fn studio_indicators_columns(app: &Leiifa, ind_opt: Option<RgbIndicators>, tachy
                     .child(ind_chip(7, "Profiles / Sys", ind.group_sys_color, LibhmkColorSlot::IndGroupSys, cx)),
             );
     } else {
-        colors_box = colors_box.child(small_text("Click any colour chip to edit it on the left and preview live on the keyboard."));
+        colors_box = colors_box.child(small_text("Click any color chip to edit it on the left and preview it on the keyboard."));
     }
 
     let col_colors = div()
         .flex().flex_col().gap_2().flex_1().min_w_0()
-        .child(caps_label("INDICATOR COLOURS"))
+        .child(caps_label("INDICATOR COLORS"))
         .child(colors_box);
 
     (col_opts, Some(col_colors))
@@ -1192,7 +1196,7 @@ pub fn lighting_studio(app: &Leiifa, cx: &mut Cx) -> Div {
     let ind_sub = match st.indicators {
         None => "v2.09+ only",
         Some(i) if i.fn_enabled() && i.smart_groups() => "Smart Groups",
-        Some(i) if i.fn_enabled() => "Layer Color",
+        Some(i) if i.fn_enabled() => "Layer color",
         Some(i) if i.caps_enabled() => "Caps Lock",
         Some(_) => "Off",
     };
@@ -1202,7 +1206,7 @@ pub fn lighting_studio(app: &Leiifa, cx: &mut Cx) -> Div {
         .id("st-col-ind").flex().items_center().justify_between().gap_2().w_full().h(px(36.)).px_3().rounded_lg().cursor_pointer()
         .bg(rgb(if editing_ind { PANEL_HI } else { FIELD })).border_1().border_color(rgb(if editing_ind { accent() } else { LINE_SUBTLE }))
         .child(div().flex().flex_col().min_w_0()
-            .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(if editing_ind { accent() } else { TEXT })).child("Caps & Fn"))
+            .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(if editing_ind { accent() } else { TEXT })).child("Caps and Fn"))
             .child(div().text_size(px(10.)).text_color(rgb(MUTED)).whitespace_nowrap().overflow_hidden().child(ind_sub)))
         .child(div().size(px(7.)).flex_none().rounded_full().bg(rgb(if ind_on { OK } else { FAINT })))
         .on_click(cx.listener(move |this, _, _, cx| {
@@ -1267,8 +1271,8 @@ pub fn lighting_studio(app: &Leiifa, cx: &mut Cx) -> Div {
         if editing_base {
             match rgb_st.base_mode {
                 1 => params_box = params_box
-                    .child(color_chip_btn(("st-chip-ba", 0), "Base Colour", rgb_st.base_color_a, app.libhmk_color_slot == LibhmkColorSlot::BaseA, |t, cx| { t.libhmk_select_color_slot(LibhmkColorSlot::BaseA); cx.notify(); }, cx))
-                    .child(small_text("Pick any colour on the left.")),
+                    .child(color_chip_btn(("st-chip-ba", 0), "Base color", rgb_st.base_color_a, app.libhmk_color_slot == LibhmkColorSlot::BaseA, |t, cx| { t.libhmk_select_color_slot(LibhmkColorSlot::BaseA); cx.notify(); }, cx))
+                    .child(small_text("Pick a color on the left.")),
                 2 => params_box = params_box
                     .child(div().flex().gap_2().w_full()
                         .child(color_chip_btn(("st-chip-ga", 0), "Start A", rgb_st.base_color_a, app.libhmk_color_slot == LibhmkColorSlot::BaseA, |t, cx| { t.libhmk_select_color_slot(LibhmkColorSlot::BaseA); cx.notify(); }, cx).flex_1())
@@ -1277,11 +1281,11 @@ pub fn lighting_studio(app: &Leiifa, cx: &mut Cx) -> Div {
                     .child(dir_grid_rows("st-bdir", rgb_st.base_dir, 26.0, 11.0, move |this, d, cx| { let mut n = rgb_st; n.base_dir = d; n.preset_id = 0xFF; this.libhmk_update_rgb(n, cx); }, cx)),
                 3 => params_box = params_box
                     .child(color_chip_btn(("st-chip-br", 0), "Brush", app.libhmk_paint_color, app.libhmk_color_slot == LibhmkColorSlot::PaintBrush, |t, cx| { t.libhmk_select_color_slot(LibhmkColorSlot::PaintBrush); cx.notify(); }, cx))
-                    .child(small_text("Select keys above and pick a colour on the left to paint.")),
+                    .child(small_text("Select keys above and pick a color on the left to paint.")),
                 _ => params_box = params_box.items_center().justify_center().child(small_text("Select an effect to configure it.")),
             }
         } else if layer.fx_type != 0 {
-            let (lbl_a, lbl_b) = if layer.fx_type == 6 { ("Touch A", "Bottom B") } else { ("Colour A", "Colour B") };
+            let (lbl_a, lbl_b) = if layer.fx_type == 6 { ("Touch A", "Bottom B") } else { ("Color A", "Color B") };
             let blend_row = div().flex().gap(px(4.)).w_full().children(RGB_BLEND_MODES.iter().map(|&(b, lbl)| {
                 let on = layer.blend == b;
                 div().id(("st-bl", b as usize)).flex_1().h(px(26.)).rounded_sm().cursor_pointer().flex().items_center().justify_center()
@@ -1446,7 +1450,7 @@ fn remap_keys_left(app: &Leiifa, st: &LibhmkStatus, sel: &[u8], cx: &mut Cx) -> 
         .child(hmk_body("Select keys above and click or drag a binding from the palette, or right-click a key to reset it.", true));
 
     if !sel.is_empty() {
-        let summary = if sel.len() == 1 { format!("{}  →  {}", key_label(sel[0]), kc_name(cur_km[sel[0] as usize])) } else { format!("{} keys selected", sel.len()) };
+        let summary = if sel.len() == 1 { format!("{} mapped to {}", key_label(sel[0]), kc_name(cur_km[sel[0] as usize])) } else { format!("{} keys selected", sel.len()) };
         let (s1, s2) = (sel.to_vec(), sel.to_vec());
         box_el = box_el.child(
             div().flex().flex_col().gap(px(6.)).p(px(10.)).rounded_lg().bg(rgb(FIELD)).border_1().border_color(rgb(LINE_SUBTLE))
@@ -1564,7 +1568,7 @@ fn remap_keys_right(app: &Leiifa, st: &LibhmkStatus, sel: &[u8], cx: &mut Cx) ->
         .child(icon(glyph::SEARCH).size(px(15.)).text_color(rgb(if search_focused { accent() } else { MUTED })))
         .child(
             div().flex_1().min_w_0().text_size(px(13.)).text_color(rgb(if app.libhmk_remap_search.is_empty() && !search_focused { MUTED } else { TEXT }))
-                .child(if search_focused { format!("{}|", app.libhmk_remap_search) } else if app.libhmk_remap_search.is_empty() { "Search bindings or drag onto any key…".into() } else { app.libhmk_remap_search.clone() }),
+                .child(if search_focused { format!("{}|", app.libhmk_remap_search) } else if app.libhmk_remap_search.is_empty() { "Search bindings or drag onto any key...".into() } else { app.libhmk_remap_search.clone() }),
         )
         .when(!app.libhmk_remap_search.is_empty(), |d| d.child(
             div().id("hmk-rm-search-clr").size(px(20.)).rounded_sm().flex().items_center().justify_center().cursor_pointer().hover(|s| s.bg(rgb(PANEL_HI)))
@@ -1714,7 +1718,7 @@ fn remap_gamepad_left(app: &Leiifa, st: &LibhmkStatus, _sel: &[u8], cx: &mut Cx)
     };
     div().flex().flex_col().flex_auto().gap_3().w_full()
         .child(div().flex().items_center().justify_between().gap_2()
-            .child(card_title("Enable Gamepad", false, true).child(help(app, cx, Topic::GamepadAnalog, 0)))
+            .child(card_title("Enable gamepad", false, true).child(help(app, cx, Topic::GamepadAnalog, 0)))
             .child(div().id("hmk-gp-master").when(!busy, |d| d.cursor_pointer()).child(toggle(Some(opts.xinput_enabled), !busy))
                 .on_click(cx.listener(move |this, _, _, cx| if !this.busy() { let mut n = opts; n.xinput_enabled = !n.xinput_enabled; this.libhmk_update_options(n, cx); }))))
         .child(hmk_body("Map magnetic key travel to analog Xbox sticks and triggers. Right-click any key above to clear it.", true))
@@ -1733,7 +1737,7 @@ fn remap_gamepad_left(app: &Leiifa, st: &LibhmkStatus, _sel: &[u8], cx: &mut Cx)
         )
         .child(
             div().flex().gap_2().w_full()
-                .child(primary("hmk-gp-wasd", "WASD → Stick", !locked).flex_1().px_3().whitespace_nowrap().on_click(cx.listener(move |this, _, _, cx| {
+                .child(primary("hmk-gp-wasd", "WASD to stick", !locked).flex_1().px_3().whitespace_nowrap().on_click(cx.listener(move |this, _, _, cx| {
                     if !this.busy() && !this.calibrating() && let Some(mut next) = this.libhmk.as_ref().map(|s| s.gamepad_buttons) {
                         for &(i, b) in &[(16, 16), (30, 17), (29, 18), (31, 19), (15, 24), (17, 25)] { next[i] = b; }
                         this.libhmk_set_gamepad_buttons(prof, next, cx);
@@ -1783,7 +1787,7 @@ fn remap_gamepad_right(app: &Leiifa, st: &LibhmkStatus, sel: &[u8], cx: &mut Cx)
     };
 
     let mapping_card = hmk_stacked_card().gap_3()
-        .child(div().flex().items_center().justify_between().gap_2().child(hmk_title("Controller Mapping", true)).child(
+        .child(div().flex().items_center().justify_between().gap_2().child(hmk_title("Controller mapping", true)).child(
             div().flex().items_center().gap_2()
                 .when(!sel.is_empty(), |d| d.child(status_pill(if sel.len() == 1 { format!("Key {}", short_key_label(sel[0])) } else { format!("{} keys", sel.len()) }, BODY, FIELD, LINE_SUBTLE)))
                 .child(if bound_count > 0 { status_pill(format!("{bound_count} bound"), accent(), PANEL_HI, LINE).font_family(MONO_FONT) } else { status_pill("None bound", MUTED, FIELD, LINE_SUBTLE) }),
@@ -1873,11 +1877,11 @@ fn remap_gamepad_right(app: &Leiifa, st: &LibhmkStatus, sel: &[u8], cx: &mut Cx)
     };
 
     let live_readout: AnyElement = if max_raw > 5 {
-        status_pill(format!("In {}% → Out {}%", (max_raw as f32 / 255.0 * 100.0).round() as u32, (eval_analog_curve(max_raw, &curve) * 100.0).round() as u32), accent(), PANEL_HI, LINE).font_family(MONO_FONT).into_any_element()
-    } else { small_text("Key Travel → Stick Output").into_any_element() };
+        status_pill(format!("In {}% to Out {}%", (max_raw as f32 / 255.0 * 100.0).round() as u32, (eval_analog_curve(max_raw, &curve) * 100.0).round() as u32), accent(), PANEL_HI, LINE).font_family(MONO_FONT).into_any_element()
+    } else { small_text("Key travel to stick output").into_any_element() };
 
     let curve_card = hmk_stacked_card().gap_3()
-        .child(div().flex().items_center().justify_between().gap_2().child(hmk_title("Analog Response Curve", true).child(help(app, cx, Topic::GamepadAnalog, 2))).child(live_readout))
+        .child(div().flex().items_center().justify_between().gap_2().child(hmk_title("Analog response curve", true).child(help(app, cx, Topic::GamepadAnalog, 2))).child(live_readout))
         .child(preset_row)
         .child(
             div().flex().flex_col().gap(px(6.)).w_full()
@@ -1904,7 +1908,7 @@ fn remap_macros_left(app: &Leiifa, st: &LibhmkStatus, sel: &[u8], cx: &mut Cx) -
     let target_key = sel.first().copied();
 
     let bound_macros: Vec<(usize, u8, u8)> = st.advanced_keys.iter().enumerate()
-        .filter_map(|(slot, ak)| (ak.layer == layer).then(|| match ak.data { AdvancedKeyData::Macro { head } => Some((slot, ak.key, head)), _ => None }).flatten())
+        .filter_map(|(slot, ak)| (ak.layer == layer).then_some(match ak.data { AdvancedKeyData::Macro { head } => Some((slot, ak.key, head)), _ => None }).flatten())
         .collect();
 
     let bound_section = (!bound_macros.is_empty()).then(|| {
@@ -1912,8 +1916,8 @@ fn remap_macros_left(app: &Leiifa, st: &LibhmkStatus, sel: &[u8], cx: &mut Cx) -
             let steps = read_macro_chain(&st.macros, head);
             let preview = if steps.is_empty() { "Empty".into() } else {
                 let first: Vec<&str> = steps.iter().take(4).map(|(kc, _, _)| kc_name(*kc)).collect();
-                if steps.len() > 4 { format!("{} +{} ({} steps)", first.join(" → "), steps.len() - 4, steps.len()) }
-                else { format!("{} ({} {})", first.join(" → "), steps.len(), if steps.len() == 1 { "step" } else { "steps" }) }
+                if steps.len() > 4 { format!("{}, +{} more · {} steps", first.join(", "), steps.len() - 4, steps.len()) }
+                else { format!("{} · {} {}", first.join(", "), steps.len(), if steps.len() == 1 { "step" } else { "steps" }) }
             };
             let is_sel = target_key == Some(mkey);
             div().id(("hmk-bm-row", slot)).flex().items_center().justify_between().gap_2().px_2().py(px(5.)).rounded_md()
@@ -2050,16 +2054,16 @@ fn adv_save_btn(id: &'static str, label: String, ready: bool, on_save: impl Fn(&
 }
 
 pub fn advanced_page(app: &Leiifa, cx: &mut Cx) -> Div {
-    let Some(st) = &app.libhmk else { return loading_card("Advanced Keys", app, cx) };
+    let Some(st) = &app.libhmk else { return loading_card("Advanced keys", app, cx) };
     let (locked, prof, layer, sel, aks) = (app.busy() || app.calibrating(), st.profile, app.libhmk_layer.min(3), app.selected_libhmk_keys(), st.advanced_keys);
 
     let left_card = if !app.libhmk_adv_editing {
         let types = [
-            ("hmk-adv-rs", glyph::AK_RS, "Rappy Snappy", "Monitors 2 keys and activates whichever is pressed further.", 0u8),
-            ("hmk-adv-socd", glyph::AK_SOCD, "Snappy Tappy (SOCD)", "Resolves opposing keys based on your chosen priority.", 1),
-            ("hmk-adv-dks", glyph::AK_DKS, "Dynamic Keystroke (DKS)", "Up to 4 actions on a single key based on press depth.", 2),
-            ("hmk-adv-mt", glyph::AK_MT, "Mod Tap", "Hold the key for the first action or tap for the second.", 3),
-            ("hmk-adv-tgl", glyph::AK_TGL, "Toggle Key", "Lock an action on or off by tapping the key.", 4),
+            ("hmk-adv-rs", glyph::AK_RS, "Rappy Snappy", "Monitors 2 keys and activates whichever key is pressed further down.", 0u8),
+            ("hmk-adv-socd", glyph::AK_SOCD, "Snappy Tappy", "Resolves 2 opposing keys based on your chosen priority.", 1),
+            ("hmk-adv-dks", glyph::AK_DKS, "Dynamic Keystroke", "Assigns up to 4 actions to one key based on press depth.", 2),
+            ("hmk-adv-mt", glyph::AK_MT, "Mod Tap", "Hold the key for the first action, or tap it for the second.", 3),
+            ("hmk-adv-tgl", glyph::AK_TGL, "Toggle Key", "Toggles an action on and off with each tap.", 4),
         ];
         let tiles: Vec<_> = types.into_iter().map(|(id, svg_path, title, desc, kind)| {
             fx::hover_bg(
@@ -2073,11 +2077,11 @@ pub fn advanced_page(app: &Leiifa, cx: &mut Cx) -> Div {
             )
         }).collect();
         hmk_card().flex_1().min_w_0().min_h(px(340.)).gap_2()
-            .child(hmk_title("Add Advanced Key", true).child(help(app, cx, Topic::Advanced, 0)))
+            .child(hmk_title("Add advanced key", true).child(help(app, cx, Topic::Advanced, 0)))
             .child(hmk_body("Select an advanced key type below, or click any active binding on the right to edit it.", true))
             .child(div().flex().flex_col().gap(px(6.)).pt_1().w_full().children(tiles))
     } else {
-        let ed_title = match app.libhmk_adv_kind { 0 => "Rappy Snappy", 1 => "Snappy Tappy (SOCD)", 2 => "Dynamic Keystroke (DKS)", 3 => "Mod Tap", _ => "Toggle Key" };
+        let ed_title = match app.libhmk_adv_kind { 0 => "Rappy Snappy", 1 => "Snappy Tappy", 2 => "Dynamic Keystroke", 3 => "Mod Tap", _ => "Toggle Key" };
         let mut editor = div().flex().flex_col().gap_3().w_full();
         match app.libhmk_adv_kind {
             0 => {
@@ -2095,7 +2099,7 @@ pub fn advanced_page(app: &Leiifa, cx: &mut Cx) -> Div {
                 let (k1, k2) = if app.libhmk_socd_swap && sel.len() == 2 { (sel.get(1).copied(), sel.first().copied()) } else { (sel.first().copied(), sel.get(1).copied()) };
                 let mode = app.libhmk_socd_mode.min(4);
                 let lbl = match (k1, k2) { (Some(a), Some(b)) => format!("Save: {} + {}", key_label(a), key_label(b)), _ => "Select 2 keys above".into() };
-                let mode_row = div().flex().gap(px(5.)).w_full().children([(0u8, "Last Input"), (1, "Key 1 Wins"), (2, "Key 2 Wins"), (3, "Neutral"), (4, "Depth")].map(|(m, ml)| {
+                let mode_row = div().flex().gap(px(5.)).w_full().children([(0u8, "Last input"), (1, "Key 1 wins"), (2, "Key 2 wins"), (3, "Neutral"), (4, "Depth")].map(|(m, ml)| {
                     let on = mode == m;
                     div().id(("hmk-socd-m", m as usize)).flex_1().h(px(30.)).rounded_md().cursor_pointer().flex().items_center().justify_center()
                         .bg(rgb(if on { accent() } else { FIELD })).border_1().border_color(rgb(if on { accent() } else { LINE }))
@@ -2104,7 +2108,7 @@ pub fn advanced_page(app: &Leiifa, cx: &mut Cx) -> Div {
                 }));
                 editor = editor
                     .child(div().flex().items_center().gap_2().w_full().child(key_readout_slot("KEY 1", k1))
-                        .child(button("hmk-socd-swap", "↔", sel.len() == 2).px_2().on_click(cx.listener(|this, _, _, cx| if this.selected_libhmk_keys().len() == 2 { this.libhmk_socd_swap = !this.libhmk_socd_swap; cx.notify(); })))
+                        .child(button("hmk-socd-swap", "Swap", sel.len() == 2).px_2().on_click(cx.listener(|this, _, _, cx| if this.selected_libhmk_keys().len() == 2 { this.libhmk_socd_swap = !this.libhmk_socd_swap; cx.notify(); })))
                         .child(key_readout_slot("KEY 2", k2)))
                     .child(caps_label("PRIORITY MODE")).child(mode_row)
                     .child(adv_save_btn("hmk-add-socd", lbl, ready, move |this, cx| if let (Some(a), Some(b)) = (k1, k2) {
@@ -2172,7 +2176,7 @@ pub fn advanced_page(app: &Leiifa, cx: &mut Cx) -> Div {
     let active_entries: Vec<(usize, AdvancedKey)> = aks.iter().copied().enumerate().filter(|(_, a)| a.kind_id() != 0).collect();
     let mut list_scroll = div().id("hmk-ak-list").flex().flex_col().gap_2().w_full().max_h(px(330.)).overflow_y_scroll().pr_1();
     if active_entries.is_empty() {
-        list_scroll = list_scroll.child(hmk_body("No Advanced Keys configured yet. Select one from the list to add it.", false));
+        list_scroll = list_scroll.child(hmk_body("No advanced keys configured yet. Pick one from the list to add it.", false));
     } else {
         for &(slot_idx, ak) in &active_entries {
             let layer_tag = match ak.layer { 0 => "Main", 1 => "Fn 1", 2 => "Fn 2", _ => "Fn 3" };
@@ -2181,10 +2185,10 @@ pub fn advanced_page(app: &Leiifa, cx: &mut Cx) -> Div {
                     let bname = NULL_BIND_BEHAVIORS.iter().find(|&&(b, _, _)| b == behavior).map(|&(_, n, _)| n).unwrap_or("SOCD");
                     (if behavior == 4 { glyph::AK_RS } else { glyph::AK_SOCD }, format!("{} + {} · {bname} · {layer_tag}", key_label(ak.key), key_label(secondary_key)))
                 }
-                AdvancedKeyData::Dks { keycodes, bottom_out_point, .. } => (glyph::AK_DKS, format!("{} → {} / {} ({:.2} mm) · {layer_tag}", key_label(ak.key), kc_name(keycodes[0]), kc_name(keycodes[1]), display_mm_for(bottom_out_point, app.libhmk_key_travel(ak.key as usize)))),
-                AdvancedKeyData::TapHold { tap_keycode, hold_keycode, tapping_term, .. } => (glyph::AK_MT, format!("{} → {} / {} ({tapping_term} ms) · {layer_tag}", key_label(ak.key), kc_name(tap_keycode), kc_name(hold_keycode))),
-                AdvancedKeyData::Toggle { keycode, .. } => (glyph::AK_TGL, format!("{} → {} · {layer_tag}", key_label(ak.key), kc_name(keycode))),
-                AdvancedKeyData::Macro { head } => (glyph::ADVANCED, format!("{} → Macro #{head} · {layer_tag}", key_label(ak.key))),
+                AdvancedKeyData::Dks { keycodes, bottom_out_point, .. } => (glyph::AK_DKS, format!("{} to {} / {} · {:.2} mm · {layer_tag}", key_label(ak.key), kc_name(keycodes[0]), kc_name(keycodes[1]), display_mm_for(bottom_out_point, app.libhmk_key_travel(ak.key as usize)))),
+                AdvancedKeyData::TapHold { tap_keycode, hold_keycode, tapping_term, .. } => (glyph::AK_MT, format!("{} to {} / {} · {tapping_term} ms · {layer_tag}", key_label(ak.key), kc_name(tap_keycode), kc_name(hold_keycode))),
+                AdvancedKeyData::Toggle { keycode, .. } => (glyph::AK_TGL, format!("{} to {} · {layer_tag}", key_label(ak.key), kc_name(keycode))),
+                AdvancedKeyData::Macro { head } => (glyph::ADVANCED, format!("{} to Macro #{head} · {layer_tag}", key_label(ak.key))),
                 AdvancedKeyData::None => (glyph::ADVANCED, String::new()),
             };
             let is_ed = app.libhmk_adv_editing && app.libhmk_adv_edit_slot == Some(slot_idx);
@@ -2207,7 +2211,7 @@ pub fn advanced_page(app: &Leiifa, cx: &mut Cx) -> Div {
         }
     }
     let right_card = hmk_card().flex_none().flex_basis(px(376.)).w(px(376.)).min_h(px(340.)).gap_2()
-        .child(div().flex().items_center().justify_between().gap_2().child(hmk_title("Active Advanced Keys", true)).child(status_pill(format!("{} / 32", active_entries.len()), MUTED, FIELD, LINE_SUBTLE).font_family(MONO_FONT)))
+        .child(div().flex().items_center().justify_between().gap_2().child(hmk_title("Active advanced keys", true)).child(status_pill(format!("{} / 32", active_entries.len()), MUTED, FIELD, LINE_SUBTLE).font_family(MONO_FONT)))
         .child(list_scroll);
     div().flex().items_start().gap_3().w_full().child(left_card).child(right_card)
 }
@@ -2215,7 +2219,7 @@ pub fn advanced_page(app: &Leiifa, cx: &mut Cx) -> Div {
 // ---------------------------------------------------------------- Switch & Calibration
 
 pub fn switch_calibration_page(app: &Leiifa, cx: &mut Cx) -> Div {
-    let Some(st) = &app.libhmk else { return loading_card("Switch Selector", app, cx) };
+    let Some(st) = &app.libhmk else { return loading_card("Switch selector", app, cx) };
     let (busy, has_sel, sel_n, targets_led) = (app.busy(), app.libhmk_has_selection(), app.selected.len(), app.libhmk_target_keys());
     let flagged = app.libhmk_flagged_keys();
     let (flagged_n, key_cal) = (flagged.len(), st.key_cal.as_ref());
@@ -2250,7 +2254,7 @@ pub fn switch_calibration_page(app: &Leiifa, cx: &mut Cx) -> Div {
         let bars = div().flex().flex_col().gap_2().flex_1().min_w_0().children(
             live_rows.into_iter().map(|(li, d, travel, ok)| live_travel_row(li, d, travel, 0.70, ok, OK, Some(("OK", 42.0)), 64.0)),
         );
-        hmk_card().flex_1().min_w_0().min_h(px(190.)).gap_2().child(hmk_title("Live Monitor", true))
+        hmk_card().flex_1().min_w_0().min_h(px(190.)).gap_2().child(hmk_title("Live monitor", true))
             .child(div().flex().items_center().gap_4().pt_1().child(app.art.picture(deepest_sw, 80.0, deepest_mm)).child(bars))
     } else {
         let shared_type = targets_led.first().map(|&k| app.libhmk_key_switch_type(k)).filter(|&f| targets_led.iter().all(|&k| app.libhmk_key_switch_type(k) == f));
@@ -2278,12 +2282,12 @@ pub fn switch_calibration_page(app: &Leiifa, cx: &mut Cx) -> Div {
         let (total, done) = (targets.len(), pressed.len().min(targets.len()));
         let all_done = done >= total;
         let armed = !all_done && app.libhmk_confirm_action.as_deref() == Some("hmk-cal-finish-inc");
-        let lbl = if armed { format!("Save anyway? ({done}/{total})") } else { "Finish & Save".into() };
+        let lbl = if armed { format!("Save anyway? {done}/{total}") } else { "Finish and save".into() };
         hmk_card().flex_none().flex_basis(px(400.)).w(px(400.)).min_h(px(190.)).gap_3()
             .child(hmk_title("Calibration", true).child(help(app, cx, Topic::CustomCalibration, 0)))
             .child(div().font_family(MONO_FONT).text_size(px(22.)).font_weight(FontWeight::BOLD).text_color(rgb(if all_done { OK } else { accent() }))
                 .child(if all_done { format!("All {total} {} ready", if total == 1 { "key" } else { "keys" }) } else { format!("{done} / {total} {}", if total == 1 { "key" } else { "keys" }) }))
-            .child(hmk_body("Press highlighted keys all the way down. Keyboard input is locked while calibrating — use your mouse to finish.", true))
+            .child(hmk_body("Press each highlighted key all the way down. Keyboard typing is paused during calibration, so use your mouse to finish.", true))
             .child(div().flex().items_center().gap_2().pt_1()
                 .child(primary("hmk-sw-finish", &lbl, !busy).flex_1().flex().justify_center().when(armed, |d| d.bg(rgb(WARN)).text_color(rgb(0x1a1a1a)))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -2296,7 +2300,7 @@ pub fn switch_calibration_page(app: &Leiifa, cx: &mut Cx) -> Div {
                 .child(button("hmk-sw-cancel", "Cancel", !busy).on_click(cx.listener(|this, _, _, cx| this.libhmk_cancel_calibration(cx)))))
     } else {
         let (is_warn, status_text) = if flagged_n > 0 {
-            let tail = if unsaved_exp_n > 0 { format!(" ({unsaved_exp_n} unsaved swap)") } else { String::new() };
+            let tail = if unsaved_exp_n > 0 { format!(", {unsaved_exp_n} unsaved swap") } else { String::new() };
             (true, format!("{flagged_n} {} need calibration{tail}", if flagged_n == 1 { "key" } else { "keys" }))
         } else if let Some(n) = saved_n {
             (n < NUM_KEYS, format!("{n} / {NUM_KEYS} calibrated"))

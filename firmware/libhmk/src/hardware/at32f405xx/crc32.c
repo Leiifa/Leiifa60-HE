@@ -23,19 +23,28 @@ void crc32_init(void) {
 }
 
 uint32_t crc32_compute(const void *buf, uint32_t len, uint32_t crc) {
-  const uint8_t *buf8 = buf;
+  const uint8_t *buf8 = (const uint8_t *)buf;
   uint32_t k = 0;
 
   crm_periph_clock_enable(CRM_CRC_PERIPH_CLOCK, TRUE);
   __DSB();
 
   crc_data_reset();
-  crc_one_word_calculate(crc);
-  crc = crc_block_calculate((uint32_t *)buf8, len >> 2);
-  if (len & 3) {
-    memcpy(&k, buf8 + (len & ~(uint32_t)3), len & 3);
-    crc = crc_one_word_calculate(k);
+  (void)crc_one_word_calculate(crc);
+
+  const uint32_t word_count = len >> 2;
+  for (uint32_t i = 0U; i < word_count; i++) {
+    memcpy(&k, buf8, sizeof(k));
+    buf8 += sizeof(k);
+    CRC->dt = k;
   }
+
+  if (len & 3U) {
+    k = 0U;
+    memcpy(&k, buf8, len & 3U);
+    CRC->dt = k;
+  }
+  crc = CRC->dt;
 
   crm_periph_clock_enable(CRM_CRC_PERIPH_CLOCK, FALSE);
   return crc;

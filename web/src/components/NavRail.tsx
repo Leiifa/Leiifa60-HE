@@ -15,32 +15,32 @@ interface NavEntry {
 }
 
 const KEYS_PAGES: readonly NavEntry[] = [
-  { id: 'quick', label: 'Quick Settings', icon: 'quick', dirtyKey: 'quick' },
+  { id: 'quick', label: 'Quick settings', icon: 'quick', dirtyKey: 'quick' },
   { id: 'actuation', label: 'Actuation & RT', icon: 'actuation', dirtyKey: 'actuation' },
   { id: 'switches', label: 'Calibration', icon: 'switch', dirtyKey: 'switches' },
   { id: 'lighting', label: 'Lighting', icon: 'lighting', dirtyKey: 'lighting' },
-  { id: 'remap', label: 'Remap & Macros', icon: 'remap', dirtyKey: 'remap' },
-  { id: 'advanced', label: 'Advanced Keys', icon: 'advanced', dirtyKey: 'advanced' },
+  { id: 'remap', label: 'Remap & macros', icon: 'remap', dirtyKey: 'remap' },
+  { id: 'advanced', label: 'Advanced keys', icon: 'advanced', dirtyKey: 'advanced' },
   { id: 'gamepad', label: 'Gamepad', icon: 'mouse', dirtyKey: 'gamepad' },
 ];
 
 const FIRMWARE_PAGES: readonly NavEntry[] = [
-  { id: 'firmware', label: 'Firmware Hub', icon: 'backup' },
+  { id: 'firmware', label: 'Firmware hub', icon: 'backup' },
 ];
 
 const SETUP_PAGES: readonly NavEntry[] = [
-  { id: 'settings', label: 'General & Backups', icon: 'general', dirtyKey: 'settings' },
+  { id: 'settings', label: 'General & backups', icon: 'general', dirtyKey: 'settings' },
 ];
 
 const HELP_PAGES: readonly NavEntry[] = [
-  { id: 'help', label: 'About & Guide', icon: 'info' },
+  { id: 'help', label: 'About & guide', icon: 'info' },
 ];
 
 export const STUDIO_NAV_ITEMS: readonly NavEntry[] = [
   ...KEYS_PAGES,
   ...FIRMWARE_PAGES,
-  { id: 'settings', label: 'Settings & Backups', icon: 'settings', dirtyKey: 'settings' },
-  { id: 'help', label: 'Help & Guide', icon: 'help' },
+  { id: 'settings', label: 'Settings & backups', icon: 'settings', dirtyKey: 'settings' },
+  { id: 'help', label: 'Help & guide', icon: 'help' },
 ];
 
 function pillarForTab(tab: StudioTab): RailPillar {
@@ -57,13 +57,13 @@ function panelMetaForPillar(pillar: RailPillar): {
 } {
   switch (pillar) {
     case 'firmware':
-      return { title: 'Firmware Hub', heading: 'FIRMWARE', items: FIRMWARE_PAGES };
+      return { title: 'Firmware hub', heading: 'FIRMWARE', items: FIRMWARE_PAGES };
     case 'setup':
       return { title: 'Settings', heading: 'KEYBOARD SETTINGS', items: SETUP_PAGES };
     case 'help':
-      return { title: 'Help & Guide', heading: 'HELP', items: HELP_PAGES };
+      return { title: 'Help & guide', heading: 'HELP', items: HELP_PAGES };
     default:
-      return { title: 'Keyboard Configuration', heading: 'PAGES', items: KEYS_PAGES };
+      return { title: 'Keyboard settings', heading: 'PAGES', items: KEYS_PAGES };
   }
 }
 
@@ -207,7 +207,7 @@ export function NavRail({
           <button
             type="button"
             onClick={() => onSelectTab('quick')}
-            title="Leiifa60 HE Studio"
+            title="Leiifa60 HE Web"
             className="mb-3 flex h-[34px] w-[34px] items-center justify-center rounded-lg border border-line bg-panel hover:border-accent/60 transition-colors cursor-pointer"
           >
             <Icon name="leiifa-mark" size={20} className="text-accent" />
@@ -338,7 +338,7 @@ export function NavRail({
                     <StatusPill
                       tone={sidebarStatusTone}
                       onClick={() => onSelectTab('firmware')}
-                      title="Open Firmware Hub"
+                      title="Open Firmware hub"
                     >
                       {sidebarStatusText}
                     </StatusPill>
@@ -473,7 +473,7 @@ export function NavRail({
                 <StatusPill
                   tone={sidebarStatusTone}
                   onClick={() => selectMobileTab('firmware')}
-                  title="Open Firmware Hub"
+                  title="Open Firmware hub"
                 >
                   {sidebarStatusText}
                 </StatusPill>
@@ -483,7 +483,7 @@ export function NavRail({
             <div className="mt-3 flex-1 overflow-y-auto pr-0.5 flex flex-col gap-3">
               <div>
                 <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-[0.09em] text-muted">
-                  Keyboard Configuration
+                  Keyboard settings
                 </div>
                 <div className="flex flex-col gap-0.5">
                   {KEYS_PAGES.map((item) =>
@@ -494,7 +494,7 @@ export function NavRail({
 
               <div>
                 <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-[0.09em] text-muted">
-                  Firmware & System
+                  Firmware & system
                 </div>
                 <div className="flex flex-col gap-0.5">
                   {FIRMWARE_PAGES.map((item) =>

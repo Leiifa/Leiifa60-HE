@@ -892,7 +892,27 @@ describe('Browser guards & DemoController', () => {
       isLatest: true,
     });
 
-    // Respects explicit flashed release hint when 0xEE is present
+    // Hardware-reported fwMinor >= 12 ALWAYS overrides a stale localStorage hint (e.g. 'v2.11')
+    expect(
+      detectCustomReleaseVersion(
+        {
+          version: 0x0108,
+          rgb: {},
+          keyCal: [],
+          indicators: {},
+          switchTypes: new Array(61).fill(4),
+          health: { ...sampleHealth, fwMinor: 12 },
+        },
+        'v2.11',
+      ),
+    ).toEqual({
+      releaseVersion: 'v2.12',
+      protocolVersion: 'v1.08',
+      isLatestV209: true,
+      isLatest: true,
+    });
+
+    // Respects explicit flashed release hint when 0xEE is present and fwMinor is 0/omitted
     expect(
       detectCustomReleaseVersion(
         {

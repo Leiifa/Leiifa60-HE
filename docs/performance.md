@@ -1,42 +1,25 @@
 # Performance and calibration
 
-This page covers the web app's **Performance** tab on the MAD60 HE V2:
-the actuation point, Rapid Trigger, the deadzone, calibration, and the two
-performance switches (False touch prevention and Competitive mode).
+This guide explains actuation points, Rapid Trigger, deadzones, calibration, and performance switches on the MAD60 HE V2.
 
-Everything here was taken from the official web driver (hub.f.gg), which
-drives this keyboard with its "DuckBread" code. Where the web app's English is
-wrong, this page uses the plain name and gives the web app's label in quotes.
+The protocol tables and limits below describe Stock HE 1.01 and the official `hub.f.gg` web configurator, which drives the MAD60 HE V2 with its DuckBread driver. Where `hub.f.gg` uses unclear English labels, this guide uses plain names and notes the `hub.f.gg` label in quotes.
 
-## How a hall-effect key turns into a key press
+When you run LeiifaMLv2 instead of Stock HE 1.01, the actuation range expands to 0.10 to 4.00 mm in 0.01 mm steps, Rapid Trigger runs true 0.01 mm Continuous Rapid Trigger with split press and release distances, and the board stores mixed 3.4, 3.5, and 4.0 mm switch curves onboard.
 
-1. **Sensor.** Under each switch sits a magnetic (hall) sensor. The magnet in
-   the switch stem moves closer as you press, and the sensor gives a raw
-   number (the "ADC" value). That number means nothing on its own: every
-   switch and sensor is a little different.
-2. **Calibration.** The keyboard stores, per key, the raw number at rest and at
-   the bottom. With those two points it can turn any raw number into a depth.
-   If a key is badly calibrated, every setting below is off for that key.
-3. **Millimetres.** Using the switch type (which tells it the total travel and
-   the curve of that switch), the firmware turns the raw number into a depth in
-   0.01 mm steps. The rest of the keyboard only works with this depth.
-4. **Deadzones.** A small band right under the rest position and a small band
-   right above the bottom are ignored. This stops tiny wobbles from counting.
-5. **Actuation or Rapid Trigger.** With Rapid Trigger off, the key is down
-   once the depth passes your actuation point and up once it comes back above
-   it. With Rapid Trigger on, the key still first fires at the actuation point,
-   but after that it lets go as soon as you lift by the release distance, and
-   fires again as soon as you push down by the press distance, wherever the key
-   is in its travel.
+## How a Hall-effect key registers a press
 
-## Limits the web app uses
+1. **Magnetic sensor.** A Hall-effect sensor sits under each switch. As you press the key, the magnet inside the switch stem moves closer to the sensor. The analog-to-digital converter, or ADC, reads the sensor voltage as a raw number. That raw number varies by switch and sensor, so the firmware cannot use it without calibration.
+2. **Calibration.** The keyboard stores two raw sensor readings for each key, one at rest and one at full bottom-out. Using those two endpoints, the firmware converts every raw reading into a travel depth. If calibration is wrong on a key, actuation and Rapid Trigger will also be wrong on that key.
+3. **Millimeters.** Using the switch type, which defines total travel and the magnetic curve of that switch, the firmware converts the raw number into a depth in 0.01 mm steps. Every other trigger setting works in millimeters.
+4. **Deadzones.** The firmware ignores a small band directly below rest and a small band directly above bottom-out. Those bands stop tiny mechanical wobbles from registering as presses or releases.
+5. **Actuation and Rapid Trigger.** With Rapid Trigger off, the key registers down when travel crosses your actuation point and releases when travel rises back above it. With Rapid Trigger on, the key still activates first at your actuation point. After that, the key releases as soon as you lift by the release distance and activates again as soon as you press down by the press distance anywhere in the stroke.
 
-The web app takes every limit from the keyboard's default switch type
-(type 4, "万磁" / Wanci, 3.5 mm travel). It does not look at the per-key switch
-type, and on this model the firmware version does not change any limit.
+## Limits in Stock HE 1.01 and `hub.f.gg`
 
-| | Competitive mode off | Competitive mode on |
-|---|---|---|
+On Stock HE 1.01, `hub.f.gg` sets every slider limit from the default switch type 4, which is the 3.5 mm Wanci switch. It ignores per-key switch types, and the Stock HE 1.01 version does not change these bounds.
+
+| Setting | Competitive mode off | Competitive mode on |
+| :--- | :--- | :--- |
 | Actuation range | 0.10 to 3.50 mm | 0.10 to 3.50 mm |
 | Actuation step | 0.02 mm | 0.01 mm |
 | Rapid Trigger range | 0.02 to 3.50 mm | 0.01 to 3.50 mm |
@@ -44,203 +27,158 @@ type, and on this model the firmware version does not change any limit.
 | Deadzone range | 0.00 to 1.00 mm | 0.00 to 1.00 mm |
 | Deadzone step | 0.02 mm | 0.02 mm |
 
-The RT slider goes to 3.51 mm, but the web app cuts every value down to
-3.50 mm before sending it. `madctl` refuses values outside these ranges or off
-the step instead of cutting them.
+The Rapid Trigger slider in `hub.f.gg` reaches 3.51 mm in the interface, then clips every value down to 3.50 mm before sending the packet. The `madctl` command-line tool rejects out-of-range or off-step values instead of clipping them.
 
-Other switch types the firmware knows (only matters if you swap switches):
+Stock HE 1.01 lists these switch types if you swap switches:
 
 | Type | Switch | Max actuation | Max RT |
-|---|---|---|---|
-| 3 | 磁玉 (Ciyu) | 3.40 mm | 3.40 mm |
-| 4 | 万磁 (Wanci), stock | 3.50 mm | 3.50 mm |
-| 5 | 禾金磁珀 (Hejin Magnetic Amber) | 4.00 mm | 4.00 mm |
-| 6 | 禾金磁珀 PRO | 3.50 mm | 3.50 mm |
+| :--- | :--- | :--- | :--- |
+| 3 | Ciyu | 3.40 mm | 3.40 mm |
+| 4 | Wanci, factory default | 3.50 mm | 3.50 mm |
+| 5 | Hejin Magnetic Amber | 4.00 mm | 4.00 mm |
+| 6 | Hejin Magnetic Amber PRO | 3.50 mm | 3.50 mm |
 | 7 | TTC eSports | 3.40 mm | 3.40 mm |
 | 8 | Huano Omega | 3.50 mm | 3.50 mm |
 | 9 | Kailh magnetic | 3.40 mm | 3.40 mm |
-| 10 | Hejin low-profile | 3.30 mm | 3.30 mm |
-| 11 | Gateron low-profile | 3.30 mm | 3.30 mm |
+| 10 | Hejin low-profile, uninitialized in Stock HE 1.01 | 3.30 mm | 3.30 mm |
+| 11 | Gateron low-profile, uninitialized in Stock HE 1.01 | 3.30 mm | 3.30 mm |
 
-Values read from this keyboard's first backup
-(`backups/factory-2026-11-30.json`): most keys 1.50 mm actuation, Rapid
-Trigger on at 0.50 / 0.50 mm, deadzone 0.10 / 0.10 mm. The web driver itself
-does not list factory values.
+In our first hardware backup at `backups/factory-2026-11-30.json`, most keys shipped with 1.50 mm actuation, Rapid Trigger enabled at 0.50 mm press and 0.50 mm release, and 0.10 mm top and bottom deadzones. The `hub.f.gg` site does not publish factory defaults.
 
-## Actuation point ("Trigger Travel")
+## Actuation point
 
-How deep you have to press before the key counts. Lower means faster
-response, but resting fingers and light brushes are more likely to fire keys.
-Gamers often run movement keys at 0.3 to 1.0 mm and leave typing keys near
-1.5 to 2.0 mm.
+The `hub.f.gg` interface labels this setting "Trigger Travel". It sets how far down you must press a key before it registers. Lower values react sooner, but resting fingers and light brushes may trigger keys by accident. Players often set movement keys between 0.30 and 1.00 mm and keep typing keys near 1.50 to 2.00 mm.
 
-- Range 0.10 to 3.50 mm, step 0.02 mm (0.01 mm with Competitive mode on).
-- Set per key. The web app always rewrites all 70 positions at once.
+- On Stock HE 1.01, the range is 0.10 to 3.50 mm in 0.02 mm steps, or 0.01 mm steps with Competitive mode enabled.
+- Actuation is stored per key. The `hub.f.gg` app rewrites all 70 matrix positions whenever you save a change.
+
+In the packet tables below, big-endian means high byte first, and `u16` means an unsigned 16-bit integer.
 
 | Direction | Bytes | Meaning |
-|---|---|---|
-| to keyboard | `02 96 0D 00 00 OO OO NN` | read actuation, offset OO OO (big-endian), NN keys (web app: 12 per request) |
-| from keyboard | `02 96 0D 00 00 OO OO NN` then 2 bytes per key from byte 8 | each key: depth in 0.01 mm, big-endian |
-| to keyboard | `03 96 0D 00 00 OO OO 0B FF` + 22 data bytes | write 11 keys; FF = 1 on the first packet (erase), 2 on the last (save), 0 otherwise |
-| (pause) | 200 ms | after the first and after the last packet |
-| to keyboard | `02 96 03 RR CC` | read one key (row, column); reply depth at bytes 5-6 |
-| to keyboard | `03 96 03 RR CC HH LL` | write one key (the web app does not use this) |
+| :--- | :--- | :--- |
+| To keyboard | `02 96 0D 00 00 OO OO NN` | Read actuation from big-endian offset `OO OO` for `NN` keys. The `hub.f.gg` app reads 12 keys per request. |
+| From keyboard | `02 96 0D 00 00 OO OO NN` plus 2 bytes per key from byte 8 | Each key depth in 0.01 mm units, big-endian. |
+| To keyboard | `03 96 0D 00 00 OO OO 0B FF` plus 22 data bytes | Write 11 keys. Flag `FF` is 1 on the first packet to erase, 2 on the last packet to save, and 0 otherwise. |
+| Pause | 200 ms | Wait after the first packet and after the last packet. |
+| To keyboard | `02 96 03 RR CC` | Read 1 key at row `RR` and column `CC`. Reply depth sits at bytes 5 and 6. |
+| To keyboard | `03 96 03 RR CC HH LL` | Write 1 key. The `hub.f.gg` app does not send this command. |
 
-## Rapid Trigger ("Fast trigger mode (RT)")
+## Rapid Trigger
 
-With Rapid Trigger on, a key resets as soon as you start lifting it and fires
-again as soon as you push it back down, instead of waiting to cross the
-actuation point. It helps with fast taps and counter-strafing.
+The `hub.f.gg` interface labels this setting "Fast trigger mode (RT)". With Rapid Trigger enabled, a key resets as soon as you lift it and triggers again as soon as you push down, without waiting to cross the static actuation point. This speeds up repeated taps and counter-strafing.
 
-- **On/off**, per key.
-- **Press distance** (web app: "Rapid trigger travel"): how far a released key
-  must go back down to fire again.
-- **Release distance** (web app: "Quickly reset your travel"): how far a
-  pressed key must come up to let go.
-- Range 0.02 to 3.50 mm (0.01 mm with Competitive mode on), step 0.01 mm.
-  Very small values can fire from finger tremor. Start around 0.20 to 0.30 mm
-  and lower it until it misbehaves, then go back up a step.
+- Rapid Trigger turns on or off per key.
+- **Press distance** is labeled "Rapid trigger travel" in `hub.f.gg`. It sets how far a released key must travel down to trigger again.
+- **Release distance** is labeled "Quickly reset your travel" in `hub.f.gg`. It sets how far a pressed key must travel up to release.
+- On Stock HE 1.01, the range is 0.02 to 3.50 mm in 0.01 mm steps, or down to 0.01 mm in the `hub.f.gg` UI when Competitive mode is on. Small values below 0.15 mm may trigger from finger tremor. Start around 0.20 to 0.30 mm, lower it in steps until stray presses appear, and raise it by one step.
 
 | Direction | Bytes | Meaning |
-|---|---|---|
-| to keyboard | `02 96 0E 00 00 OO OO NN` | read RT, NN keys (web app: 4 per request) |
-| from keyboard | header, then 5 bytes per key from byte 8 | `on`, release (u16, 0.01 mm), press (u16, 0.01 mm) |
-| to keyboard | `03 96 0E 00 00 OO OO 04 FF` + 20 data bytes | write 4 keys; FF as for actuation |
-| (pause) | 200 ms | after the first and after the last packet |
-| to keyboard | `02 96 07 RR CC` | read one key; reply `on` @5, release @6-7, press @8-9 |
-| to keyboard | `03 96 07 RR CC ON RH RL PH PL` | write one key (the web app does not use this) |
+| :--- | :--- | :--- |
+| To keyboard | `02 96 0E 00 00 OO OO NN` | Read Rapid Trigger for `NN` keys. The `hub.f.gg` app reads 4 keys per request. |
+| From keyboard | Header plus 5 bytes per key from byte 8 | Byte `on`, release as `u16` in 0.01 mm units, press as `u16` in 0.01 mm units. |
+| To keyboard | `03 96 0E 00 00 OO OO 04 FF` plus 20 data bytes | Write 4 keys using the same `FF` erase and save flag as actuation. |
+| Pause | 200 ms | Wait after the first packet and after the last packet. |
+| To keyboard | `02 96 07 RR CC` | Read 1 key. Reply puts `on` at byte 5, release at bytes 6 and 7, and press at bytes 8 and 9. |
+| To keyboard | `03 96 07 RR CC ON RH RL PH PL` | Write 1 key. The `hub.f.gg` app does not send this command. |
 
-## Deadzone ("Advanced Settings")
+## Deadzone
 
-The **Advanced Settings** button in the RT panel opens only the deadzone
-dialog. It does not hold any other Rapid Trigger option.
+In `hub.f.gg`, the **Advanced Settings** button inside the Rapid Trigger panel opens only the deadzone dialog. It holds no other Rapid Trigger options.
 
-- **Top deadzone** (web app: "Press (trigger)"): the first part of the travel,
-  right under the rest position, that is ignored. Raise it if keys fire from
-  desk bumps or resting fingers.
-- **Bottom deadzone** (web app: "Lift (reset)"): the last part of the travel,
-  just above the bottom, that is ignored. Raise it if a key held at the bottom
-  flickers off and on with Rapid Trigger.
-- Range 0.00 to 1.00 mm, step 0.02 mm. Same for all keys. At 0.00 mm the
-  web app warns that small shakes can be read as presses or releases.
+- **Top deadzone** is labeled "Press (trigger)" in `hub.f.gg`. It ignores the top band of travel directly below rest. Raise it if keys trigger from desk bumps or resting fingers.
+- **Bottom deadzone** is labeled "Lift (reset)" in `hub.f.gg`. It ignores the bottom band of travel directly above bottom-out. Raise it if a key held at the bottom flickers off and on with Rapid Trigger enabled.
+- The range is 0.00 to 1.00 mm in 0.02 mm steps, shared across all keys. At 0.00 mm, `hub.f.gg` warns that small vibrations may register as presses or releases.
 
 | Direction | Bytes | Meaning |
-|---|---|---|
-| to keyboard | `02 96 0B` | read deadzone |
-| from keyboard | `02 96 0B TH TL BH BL` | top (bytes 3-4) and bottom (bytes 5-6), 0.01 mm |
-| to keyboard | `03 96 0B TH TL BH BL` | write both |
+| :--- | :--- | :--- |
+| To keyboard | `02 96 0B` | Read deadzone. |
+| From keyboard | `02 96 0B TH TL BH BL` | Top deadzone at bytes 3 and 4, bottom deadzone at bytes 5 and 6, in 0.01 mm units. |
+| To keyboard | `03 96 0B TH TL BH BL` | Write both deadzones. |
 
 ## False touch prevention
 
-The web app's "False touch prevention mode" (in the Performance sub-tab of the
-Performance tab). Turn it on if keys fire from desk vibration with very low
-settings, or if switch wobble (up to about 0.1 mm) causes stray presses or
-releases near the bottom. The firmware then evens out readings near the
-bottom of the press. Off or on. No firmware gate on this keyboard.
+In `hub.f.gg`, this toggle appears as "False touch prevention mode" in the Performance sub-tab under Performance. Turn it on if desk vibration causes accidental presses at low actuation settings, or if switch stem wobble up to 0.10 mm causes stray releases near bottom-out. The firmware smooths sensor readings near the bottom of the keystroke. This toggle has no firmware version gate on the MAD60 HE V2.
 
 | Direction | Bytes | Meaning |
-|---|---|---|
-| to keyboard | `02 96 1D` | read |
-| from keyboard | `02 96 1D VV` | VV = 0 off, 1 on |
-| to keyboard | `03 96 1D VV` | write; takes effect at once |
+| :--- | :--- | :--- |
+| To keyboard | `02 96 1D` | Read toggle state. |
+| From keyboard | `02 96 1D VV` | `VV` is 0 for off and 1 for on. |
+| To keyboard | `03 96 1D VV` | Write toggle state. The change applies at once. |
 
 ## Competitive mode
 
-Switches the firmware to its high-performance mode. While it is on, the web
-app lets you set Rapid Trigger down to 0.01 mm and the actuation point in
-0.01 mm steps. The web app warns that at these settings any small shake may
-register. Off or on.
+In `hub.f.gg`, turning on Competitive mode unlocks 0.01 mm actuation steps and 0.01 mm Rapid Trigger sliders in the interface. Hardware inspection of Stock HE 1.01 shows that this toggle does not change scanning speed, and Stock HE 1.01 still clamps Rapid Trigger to 0.02 mm across most of the keystroke. LeiifaMLv2 replaces this behavior with true 0.01 mm Continuous Rapid Trigger.
 
-Where the web app shows it: only when the keyboard's title is not
-"MAD60 HE", "MAD68 HE" or "MAD 60 HE". This keyboard reports "MAD60 HE V2",
-so it is shown. There is no firmware-version check for it on this model.
+The `hub.f.gg` app shows Competitive mode whenever the board reports a model name other than "MAD60 HE", "MAD68 HE", or "MAD 60 HE". Because this keyboard reports "MAD60 HE V2", `hub.f.gg` displays the toggle without checking the firmware version.
 
-Turning it off does not change stored values. `madctl` refuses to turn it off
-while any key has Rapid Trigger below 0.02 mm, so you never end up with values
-the normal limits do not allow.
+Turning Competitive mode off does not rewrite stored per-key settings. The `madctl` tool refuses to disable Competitive mode while any key uses a Rapid Trigger distance below 0.02 mm so your board never holds values outside the standard Stock HE 1.01 limits.
 
 | Direction | Bytes | Meaning |
-|---|---|---|
-| to keyboard | `02 96 1E` | read |
-| from keyboard | `02 96 1E VV` | VV = 0 off, 1 on |
-| to keyboard | `03 96 1E VV` | write; takes effect at once |
+| :--- | :--- | :--- |
+| To keyboard | `02 96 1E` | Read toggle state. |
+| From keyboard | `02 96 1E VV` | `VV` is 0 for off and 1 for on. |
+| To keyboard | `03 96 1E VV` | Write toggle state. The change applies at once. |
 
 ## Calibration
 
-Calibration teaches the keyboard where each key rests and where it bottoms
-out. Do it after swapping switches, after changing the switch type, or if a
-key fires too early, too late, or not at all.
+Calibration records the rest position and bottom-out position for every key. Run calibration after swapping switches, after changing switch types, or whenever a key triggers early, late, or not at all.
 
 1. Start calibration.
-2. Press every key slowly all the way down, hold it for about a second, let go.
-   Do this 2 to 3 times per key.
-3. Keys turn "done" once the keyboard has what it needs (green in the web app).
-4. Finish. The keyboard saves the result.
+2. Press each key slowly all the way down, hold for about 1 second, and release. Repeat 2 to 3 times per key.
+3. Wait until each key reports done, shown in green in `hub.f.gg`.
+4. Finish calibration so the keyboard saves the values to flash.
 
-While calibration runs, the web app reads the live values every 150 ms. When
-you finish, it waits 500 ms and then reads which keys are calibrated.
+During calibration, `hub.f.gg` polls live readings every 150 ms. After you finish, it waits 500 ms and then reads the calibrated flags.
 
 | Direction | Bytes | Meaning |
-|---|---|---|
-| to keyboard | `03 96 18` | start calibration |
-| to keyboard | `02 96 1C 00 00 OO OO 04` | read live data, 4 keys per request |
-| from keyboard | header, then 5 bytes per key from byte 8 | raw sensor (u16), depth (u16, 0.01 mm), done flag |
-| to keyboard | `03 96 19` | finish and save; wait 500 ms |
-| to keyboard | `02 96 1F 00 00 OO OO 18` | read calibrated flags, 24 keys per request |
-| from keyboard | header, then 1 byte per key from byte 8 | non-zero = key is calibrated |
+| :--- | :--- | :--- |
+| To keyboard | `03 96 18` | Start calibration. |
+| To keyboard | `02 96 1C 00 00 OO OO 04` | Read live calibration data, 4 keys per request. |
+| From keyboard | Header plus 5 bytes per key from byte 8 | Raw sensor `u16`, depth `u16` in 0.01 mm units, and done flag. |
+| To keyboard | `03 96 19` | Finish and save. Wait 500 ms. |
+| To keyboard | `02 96 1F 00 00 OO OO 18` | Read calibrated flags, 24 keys per request. |
+| From keyboard | Header plus 1 byte per key from byte 8 | Non-zero means the key is calibrated. |
 
-## Reports the keyboard sends by itself
+## Unsolicited keyboard reports
 
-When you change a setting with an Fn shortcut on the keyboard, it sends
-`02 96 14 TT` without being asked. TT: 1 default layer, 2 WASD/arrow swap,
-3 Mac mode, 4 Windows-key lock, 5 rollover mode. None of these are
-performance settings. There is no live sensor stream on this keyboard; live
-depth only comes from asking (`02 96 1C`).
+When you toggle a switch using an Fn shortcut on the MAD60 HE V2 under Stock HE 1.01, the board sends `02 96 14 TT` on its own. Code `TT` is 1 for default layer, 2 for WASD and arrow swap, 3 for Mac mode, 4 for Windows-key lock, and 5 for rollover mode. None of these codes signal performance settings. Stock HE 1.01 does not push a live sensor stream, so apps must poll `02 96 1C` for live depth.
 
 | Direction | Bytes | Meaning |
-|---|---|---|
-| from keyboard | `02 96 14 TT` | a setting changed on the keyboard; TT as above |
+| :--- | :--- | :--- |
+| From keyboard | `02 96 14 TT` | An onboard Fn shortcut changed a switch state. |
 
-## What the web app reads when it opens
+## Safe reads on startup
 
-These are plain reads with no side effects. The web app sends them every time
-it loads the keyboard, so they are safe to send.
+The `hub.f.gg` app sends these read-only commands every time it connects to Stock HE 1.01. None of them modify settings.
 
 | Request | What it reads |
-|---|---|
-| `02 96 00` | HE protocol version (bytes 5-6, e.g. 1.01) |
-| `02 96 0D 00 00 OO OO 0C` | actuation, 12 keys at a time |
-| `02 96 0E 00 00 OO OO 04` | Rapid Trigger, 4 keys at a time |
-| `02 96 10 00 00 04 OO OO 17` | switch types, 23 keys at a time |
-| `02 96 0B` | deadzone |
-| `02 96 1D` | False touch prevention |
-| `02 96 1E` | Competitive mode |
+| :--- | :--- |
+| `02 96 00` | Stock HE protocol version at bytes 5 and 6, such as 1.01 |
+| `02 96 0D 00 00 OO OO 0C` | Actuation points, 12 keys per packet |
+| `02 96 0E 00 00 OO OO 04` | Rapid Trigger values, 4 keys per packet |
+| `02 96 10 00 00 04 OO OO 17` | Switch types, 23 keys per packet |
+| `02 96 0B` | Top and bottom deadzones |
+| `02 96 1D` | False touch prevention state |
+| `02 96 1E` | Competitive mode state |
 
-The calibration reads (`02 96 1C`, `02 96 1F`) also change nothing, but the
-web app only sends them on the Calibration tab.
+The calibration reads `02 96 1C` and `02 96 1F` are also read-only, though `hub.f.gg` sends them only on the Calibration tab.
 
-Not safe even though it starts with `02` (read): `02 96 10 00 00 01` opens a
-switch-type editing session.
+Do not send `02 96 10 00 00 01` as a harmless read. Even though it starts with `02`, it opens a switch-type editing session on the board.
 
-## Things in the web driver that do not apply to this keyboard
+## Commands in `hub.f.gg` that do not apply to the MAD60 HE V2
 
-- **AI Match** (`0x25`), **physical keys switch** (`0x22`), **travel info**
-  (`0x24`), deadzone in 0.001 mm, and the "Competitive mode" variant with a
-  firmware check (only "FGG MIX 68 HE", firmware 1.00 or newer) belong to a
-  different keyboard family in the same web app.
-- The "DebugInfo" and "SynchronousInfo" reports (IDs `0xA0`/`0xA1`) belong to
-  yet another keyboard family.
-- Sub-commands `0x09`, `0x0A`, `0x16`, `0x17` (real-time sensor reads) are
-  named in the web driver but never sent. Their layout is unknown.
-- `0x08` (old "axle calibrate") is not used by this keyboard's page.
+- AI Match `0x25`, physical keys switch `0x22`, travel info `0x24`, 0.001 mm deadzones, and the firmware-checked Competitive mode variant for the FGG MIX 68 HE belong to other keyboard families inside `hub.f.gg`.
+- The DebugInfo and SynchronousInfo reports using IDs `0xA0` and `0xA1` belong to another keyboard family.
+- Sub-commands `0x09`, `0x0A`, `0x16`, and `0x17` appear in the `hub.f.gg` source for real-time sensor reads, but the app never sends them and their byte layout is unknown.
+- Command `0x08` is an older calibration command that `hub.f.gg` does not use on the MAD60 HE V2.
 
-## Blocked
+## Blocked commands in `madctl`
 
-`madctl` never sends these as normal commands:
+The `madctl` tool blocks these commands during normal operation to prevent accidental resets or firmware writes:
 
 | Bytes | What it does |
-|---|---|
-| `03 96 15 ...` | factory reset of all settings |
-| `.. 98 ...` | firmware update channel |
+| :--- | :--- |
+| `03 96 15 ...` | Factory reset of all settings |
+| `.. 98 ...` | Firmware update channel |
 | `0A` | VIA EEPROM reset |
-| `0B` | jump to bootloader |
+| `0B` | Jump to bootloader |

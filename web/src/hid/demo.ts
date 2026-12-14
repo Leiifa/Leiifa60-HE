@@ -16,7 +16,7 @@ import {
   parseAndValidateLibhmkBackup,
   type LibhmkBackup,
 } from './backup';
-import { cloneLibhmkStatus } from './draft';
+import { cloneAdvancedKey, cloneLibhmkStatus } from './draft';
 import {
   detectCustomReleaseVersion,
   distToMmFor,
@@ -559,6 +559,8 @@ export class DemoController implements LibhmkWriteTarget {
   private readonly depthListeners = new Set<DemoDepthListener>();
   private loopTimer: ReturnType<typeof setInterval> | null = null;
   private detachKeyboard: (() => void) | null = null;
+  private started = false;
+  private intervalMs = 16;
 
   private demoHealthTick = 0;
 
@@ -727,10 +729,7 @@ export class DemoController implements LibhmkWriteTarget {
     if (!p) return;
     for (let i = 0; i < slots.length; i++) {
       validateAdvancedKeySpBoot(slots[i]);
-      p.advancedKeys[startSlot + i] = cloneLibhmkStatus({
-        ...p,
-        advancedKeys: [slots[i]],
-      }).advancedKeys[0];
+      p.advancedKeys[startSlot + i] = cloneAdvancedKey(slots[i]);
     }
     this.emitState();
   }
@@ -946,8 +945,16 @@ export class DemoController implements LibhmkWriteTarget {
       throw new Error(`Invalid backup: ${res.errors.join('; ')}`);
     }
     const b = res.backup;
+    const restoredSwitchTypes =
+      Array.isArray(b.switch_types) && b.switch_types.length === LIBHMK_LIMITS.NUM_KEYS
+        ? b.switch_types.map(sanitizeSwitchType)
+        : null;
     for (let p = 0; p < LIBHMK_LIMITS.NUM_PROFILES; p++) {
-      this.profiles[p] = backupProfileToStatus(b, p, this.profiles[p]);
+      const next = backupProfileToStatus(b, p, this.profiles[p]);
+      if (restoredSwitchTypes) {
+        next.switchTypes = [...restoredSwitchTypes];
+      }
+      this.profiles[p] = next;
     }
     this.customProfile = b.active_profile;
     this.syncGlobalAcrossProfiles();
@@ -955,11 +962,35 @@ export class DemoController implements LibhmkWriteTarget {
     return this.getStatus();
   }
 
+  private startPhysicsTimer(): void {
+    if (this.loopTimer !== null || !this.started || this.mode !== 'custom') return;
+    this.loopTimer = setInterval(() => {
+      if (this.mode !== 'custom') {
+        this.stopPhysicsTimer();
+        return;
+      }
+      this.stepPhysics();
+      this.emitDepthFrame();
+    }, this.intervalMs);
+  }
+
+  private stopPhysicsTimer(): void {
+    if (this.loopTimer !== null) {
+      clearInterval(this.loopTimer);
+      this.loopTimer = null;
+    }
+  }
+
   switchMode(mode: ConnectableMode): void {
     if (this.mode === mode) return;
     this.mode = mode;
     this.targetDepthMm.fill(0);
     this.currentDepthMm.fill(0);
+    if (mode === 'custom') {
+      this.startPhysicsTimer();
+    } else {
+      this.stopPhysicsTimer();
+    }
     this.emitState();
     this.emitDepthFrame();
   }
@@ -1016,19 +1047,18 @@ export class DemoController implements LibhmkWriteTarget {
 
   /** Starts the 60 Hz depth physics loop and optionally binds `window` keydown/keyup listeners. */
   start(options: { attachKeyboard?: boolean; intervalMs?: number } = {}): void {
-    const intervalMs = options.intervalMs ?? 16;
-    if (this.loopTimer === null) {
-      this.loopTimer = setInterval(() => {
-        this.stepPhysics();
-        this.emitDepthFrame();
-      }, intervalMs);
+    this.started = true;
+    this.intervalMs = options.intervalMs ?? 16;
+    if (this.mode === 'custom') {
+      this.startPhysicsTimer();
     }
     if (options.attachKeyboard !== false && this.detachKeyboard === null && typeof window !== 'undefined') {
       const onKeyDown = (e: KeyboardEvent) => {
-        if (this.isTypingInInput(e.target)) return;
+        if (this.mode !== 'custom' || this.isTypingInInput(e.target)) return;
         this.setKeyPressedByCode(e.code, true);
       };
       const onKeyUp = (e: KeyboardEvent) => {
+        if (this.mode !== 'custom') return;
         this.setKeyPressedByCode(e.code, false);
       };
       const onBlur = () => {
@@ -1046,10 +1076,8 @@ export class DemoController implements LibhmkWriteTarget {
   }
 
   stop(): void {
-    if (this.loopTimer !== null) {
-      clearInterval(this.loopTimer);
-      this.loopTimer = null;
-    }
+    this.started = false;
+    this.stopPhysicsTimer();
     if (this.detachKeyboard !== null) {
       this.detachKeyboard();
       this.detachKeyboard = null;

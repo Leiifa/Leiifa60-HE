@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { KEYS_61, KEYBOARD_GEOMETRY, type Key61 } from '@/layout/keys61';
 import { defaultMainKeycode, formatKeycode } from '@/data/keycodes';
 import {
@@ -110,7 +110,7 @@ function glowNormalize(c: readonly [number, number, number]): [number, number, n
   ];
 }
 
-export function Keyboard61({
+export const Keyboard61 = memo(function Keyboard61({
   mode = 'telemetry',
   finish,
   accentHex,
@@ -797,4 +797,4 @@ export function Keyboard61({
       </div>
     </div>
   );
-}
+});

@@ -489,6 +489,7 @@ pub struct Leiifa {
     pub fw_confirm: Option<(FirmwareSlot, ParsedIap, String)>,
     pub fw_slot_paths: [Option<PathBuf>; 2],
     pub fw_custom_best: Option<FirmwareCandidate>,
+    pub default_stock_backup_exists: bool,
     pub update_check_busy: bool,
     pub update_dl_busy: bool,
     pub update_status: Option<Result<ReleaseCheck, String>>,
@@ -542,10 +543,7 @@ fn appdata_file(name: &str) -> Option<PathBuf> {
 
 fn write_appdata_file(name: &str, content: &str) {
     if let Some(path) = appdata_file(name) {
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        let _ = std::fs::write(path, content);
+        let _ = iap::atomic_write(&path, content.as_bytes());
     }
 }
 
@@ -919,6 +917,7 @@ impl Leiifa {
             fw_task: None, fw_progress: Arc::new(Mutex::new(None)),
             fw_confirm: None, fw_slot_paths: [FirmwareSlot::StockHe101.locate(), FirmwareSlot::CustomLibhmk.locate()],
             fw_custom_best: FirmwareSlot::CustomLibhmk.resolve_best(),
+            default_stock_backup_exists: iap::app_default_stock_backup_path().is_file(),
             update_check_busy: false, update_dl_busy: false, update_status: None,
             custom_fw_version: load_custom_fw_version(), cal_key_lock: None, win_active: true,
             backups: initial_backups, backup_selected: initial_backup_sel, backup_confirm: None,
@@ -1026,9 +1025,21 @@ impl Leiifa {
     }
 
     fn on_wake(&mut self, cx: &mut Context<Self>) {
+        let mut changed = self.fw_task.is_some();
         let was_connected = self.conn.connected;
         let prev_mode = self.conn.usb_mode;
-        self.conn = self.worker.info();
+        let next_conn = self.worker.info();
+        if next_conn.connected != self.conn.connected
+            || next_conn.usb_mode != self.conn.usb_mode
+            || next_conn.session != self.conn.session
+            || next_conn.product != self.conn.product
+            || next_conn.he_version != self.conn.he_version
+            || next_conn.error != self.conn.error
+            || next_conn.override_unverified != self.conn.override_unverified
+        {
+            changed = true;
+        }
+        self.conn = next_conn;
         if self.conn.usb_mode != prev_mode {
             self.sync_live();
         }
@@ -1036,12 +1047,14 @@ impl Leiifa {
             if prev_mode != UsbMode::CustomLibhmk {
                 self.libhmk_fetch_failed = false;
                 self.adv_editor = None;
+                changed = true;
             }
             if (prev_mode != UsbMode::CustomLibhmk || (self.libhmk.is_none() && !self.libhmk_fetch_failed))
                 && self.libhmk_task.is_none()
                 && self.fw_task.is_none()
             {
                 self.refresh_libhmk();
+                changed = true;
             }
         } else if prev_mode == UsbMode::CustomLibhmk || self.libhmk.is_some() {
             self.clear_libhmk_session();
@@ -1056,6 +1069,7 @@ impl Leiifa {
             self.libhmk_socd_swap = false;
             self.libhmk_confirm_action = None;
             self.sync_live();
+            changed = true;
             if prev_mode == UsbMode::CustomLibhmk && self.fw_task.is_none() && self.conn.usb_mode == UsbMode::Disconnected {
                 self.toast(true, "Keyboard disconnected", vec!["LeiifaMLv2 keyboard was unplugged.".into()], cx);
             }
@@ -1063,11 +1077,13 @@ impl Leiifa {
         if self.conn.connected && self.conn.session != self.seen_session {
             self.seen_session = self.conn.session;
             self.read_all();
+            changed = true;
             if self.conn.session > 1 {
                 self.toast(false, "Keyboard connected again", vec!["Read its settings again; your unsaved edits are kept.".into()], cx);
             }
         }
         if was_connected && !self.conn.connected {
+            changed = true;
             if self.fw_task.is_none() {
                 let mut lines = vec![self.conn.error.clone().unwrap_or_default()];
                 if self.drafts.is_dirty() {
@@ -1084,6 +1100,7 @@ impl Leiifa {
         }
         if let Some(r) = self.read_task.as_mut().and_then(|t| t.take()) {
             self.read_task = None;
+            changed = true;
             match r {
                 Ok(l) => {
                     let first_load = self.drafts.stored().is_none();
@@ -1101,6 +1118,7 @@ impl Leiifa {
         }
         if let Some(r) = self.apply_task.as_mut().and_then(|t| t.take()) {
             self.apply_task = None;
+            changed = true;
             match r {
                 Ok(report) => self.apply_done(report, cx),
                 Err(e) => self.toast(true, "Nothing was written", vec![e], cx),
@@ -1108,6 +1126,7 @@ impl Leiifa {
         }
         if let Some(r) = self.cal_start_task.as_mut().and_then(|t| t.take()) {
             self.cal_start_task = None;
+            changed = true;
             match r {
                 Ok(()) => {
                     let targets = std::mem::take(&mut self.cal_targets);
@@ -1123,6 +1142,7 @@ impl Leiifa {
         }
         if let Some(r) = self.cal_finish_task.as_mut().and_then(|t| t.take()) {
             self.cal_finish_task = None;
+            changed = true;
             match r {
                 Ok(status) => self.calibration_done(status, cx),
                 Err(e) => self.toast(true, "Finish and save failed", vec![e, "Calibration may still be running. Try Finish and save again.".into()], cx),
@@ -1130,6 +1150,7 @@ impl Leiifa {
         }
         if let Some(r) = self.libhmk_task.as_mut().and_then(|t| t.take()) {
             self.libhmk_task = None;
+            changed = true;
             let op = self.libhmk_op.take().unwrap_or(LibhmkOp::Refresh);
             match r {
                 Ok(st) => {
@@ -1139,7 +1160,7 @@ impl Leiifa {
                             LibhmkOp::Save { reboot_note } => {
                                 self.apply_libhmk_status(st, true, false);
                                 if reboot_note {
-                                    self.toast(false, "Saved — reboot required", vec!["Click Reboot Keyboard in General Settings (or replug USB) for polling-rate / XInput changes.".into()], cx);
+                                    self.toast(false, "Saved (reboot required)", vec!["Click Reboot Keyboard in General Settings (or replug USB) for polling-rate or XInput changes.".into()], cx);
                                 } else {
                                     self.toast(false, "Saved to keyboard", vec![], cx);
                                 }
@@ -1195,6 +1216,7 @@ impl Leiifa {
         }
         if let Some(r) = self.libhmk_sw_task.as_mut().and_then(|t| t.take()) {
             self.libhmk_sw_task = None;
+            changed = true;
             if let Err(e) = r {
                 self.toast(true, "Could not save switch types to keyboard", vec![e], cx);
             }
@@ -1202,6 +1224,7 @@ impl Leiifa {
         if let Some(r) = self.health_task.as_mut().and_then(|t| t.take()) {
             self.health_task = None;
             self.health_busy = false;
+            changed = true;
             match r {
                 Ok(Some((health, scan_hz))) => {
                     if let Some(d) = self.libhmk.as_mut() {
@@ -1219,12 +1242,14 @@ impl Leiifa {
         }
         if let Some(r) = self.fw_task.as_mut().and_then(|t| t.take()) {
             self.fw_task = None;
+            changed = true;
             *self.fw_progress.lock().unwrap_or_else(|e| e.into_inner()) = None;
             self.drafts = Drafts::new();
             self.clear_libhmk_session();
             self.libhmk_recal_needed.clear();
             self.adv_editor = None;
             self.sync_live();
+            self.default_stock_backup_exists = iap::app_default_stock_backup_path().is_file();
             match r {
                 Ok(summary) => {
                     self.custom_fw_version = load_custom_fw_version();
@@ -1236,6 +1261,7 @@ impl Leiifa {
         }
         if let Some(r) = self.backup_save_task.as_mut().and_then(|t| t.take()) {
             self.backup_save_task = None;
+            changed = true;
             match r {
                 Ok(path) => {
                     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -1248,6 +1274,7 @@ impl Leiifa {
         }
         if let Some(r) = self.backup_restore_custom_task.as_mut().and_then(|t| t.take()) {
             self.backup_restore_custom_task = None;
+            changed = true;
             match r {
                 Ok(CustomRestoreDone { status: st, switch_types: sw_opt, reboot_note }) => {
                     if let Some(sw) = sw_opt && sw.len() == NUM_KEYS {
@@ -1268,6 +1295,7 @@ impl Leiifa {
         }
         if let Some(r) = self.backup_restore_stock_task.as_mut().and_then(|t| t.take()) {
             self.backup_restore_stock_task = None;
+            changed = true;
             match r {
                 Ok(log) => { self.read_all(); self.toast(false, "Backup restored to keyboard", log, cx); }
                 Err(e) => self.toast(true, "Restore failed", vec![e], cx),
@@ -1285,8 +1313,11 @@ impl Leiifa {
             }
             self.live = Some(l);
             self.live_reads += 1;
+            changed = true;
         }
-        cx.notify();
+        if changed {
+            cx.notify();
+        }
     }
 
     fn wants_live(page: Page, calibrating: bool, usb_mode: UsbMode, libhmk_remap_subtab: u8) -> bool {
@@ -1329,9 +1360,9 @@ impl Leiifa {
 
     pub fn busy(&self) -> bool {
         self.read_task.is_some() || self.apply_task.is_some() || self.cal_start_task.is_some()
-            || self.cal_finish_task.is_some() || self.libhmk_task.is_some() || self.fw_task.is_some()
-            || self.backup_save_task.is_some() || self.backup_restore_custom_task.is_some()
-            || self.backup_restore_stock_task.is_some()
+            || self.cal_finish_task.is_some() || self.libhmk_task.is_some() || self.libhmk_sw_task.is_some()
+            || self.fw_task.is_some() || self.backup_save_task.is_some()
+            || self.backup_restore_custom_task.is_some() || self.backup_restore_stock_task.is_some()
     }
 
     // ------------------------------------------------------------ Backups
@@ -1352,18 +1383,16 @@ impl Leiifa {
             let sw = self.libhmk_switch_types;
             self.backup_save_task = Some(self.worker.spawn_libhmk_dev(move |dev| {
                 let backup = dev.read_full_backup(Some(sw), created_at)?;
-                std::fs::create_dir_all(&dir)?;
                 let path = dir.join(format!("custom-libhmk-{file_stamp}.json"));
-                std::fs::write(&path, serde_json::to_string_pretty(&backup)?)?;
+                iap::atomic_write(&path, serde_json::to_string_pretty(&backup)?.as_bytes())?;
                 Ok(path)
             }));
             cx.notify();
         } else if self.conn.connected {
             self.backup_save_task = Some(self.worker.spawn(move |kb, _| {
                 let backup = madctl::backup::read_all(kb)?;
-                std::fs::create_dir_all(&dir)?;
                 let path = dir.join(format!("stock-he101-{file_stamp}.json"));
-                std::fs::write(&path, serde_json::to_string_pretty(&backup)?)?;
+                iap::atomic_write(&path, serde_json::to_string_pretty(&backup)?.as_bytes())?;
                 Ok(path)
             }));
             cx.notify();
@@ -1918,7 +1947,7 @@ impl Leiifa {
     }
 
     pub fn libhmk_set_switch_type(&mut self, switch_type: u8, cx: &mut Context<Self>) {
-        if self.libhmk_cal.is_some() { return; }
+        if self.libhmk_cal.is_some() || self.busy() { return; }
         let safe_type = madctl::libhmk::sanitize_switch_type(switch_type);
         let mut changed = false;
         for led_idx in self.libhmk_target_keys() {
@@ -2389,8 +2418,8 @@ impl Leiifa {
             return l.clamp(1, 3);
         }
         if let Some(st) = &self.libhmk {
-            for l in 1..NUM_LAYERS {
-                if st.keymaps[l].iter().any(|&c| c != 0x00 && c != 0x01 && c != 0xD4) {
+            for (l, layer) in st.keymaps.iter().enumerate().skip(1) {
+                if layer.iter().any(|&c| c != 0x00 && c != 0x01 && c != 0xD4) {
                     return l as u8;
                 }
             }
@@ -2671,8 +2700,7 @@ impl Leiifa {
         self.fw_task = Some(self.worker.spawn_raw(move |kb_slot, _| {
             let kb = kb_slot.as_mut().ok_or_else(|| anyhow::anyhow!("Stock keyboard not connected"))?;
             let b = madctl::backup::read_all(kb)?;
-            if let Some(parent) = backup_path.parent() { std::fs::create_dir_all(parent)?; }
-            std::fs::write(&backup_path, serde_json::to_string_pretty(&b)?)?;
+            iap::atomic_write(&backup_path, serde_json::to_string_pretty(&b)?.as_bytes())?;
             Ok(format!("Saved default Stock config to {}.", backup_path.display()))
         }));
         cx.notify();
@@ -2741,8 +2769,7 @@ impl Leiifa {
             if let Some(kb) = kb_slot.as_mut() {
                 set_prog("Saving your default Stock HE 1.01 configuration to app…");
                 if let Err(e) = madctl::backup::read_all(kb).and_then(|b| {
-                    if let Some(parent) = backup_path.parent() { std::fs::create_dir_all(parent)?; }
-                    std::fs::write(&backup_path, serde_json::to_string_pretty(&b)?)?;
+                    iap::atomic_write(&backup_path, serde_json::to_string_pretty(&b)?.as_bytes())?;
                     Ok(())
                 }) {
                     backup_warning = Some(format!("Warning: default Stock config backup failed ({e:#})."));
@@ -2764,25 +2791,30 @@ impl Leiifa {
             let restore_path = if backup_path.is_file() { Some(backup_path) } else if legacy_path.is_file() { Some(legacy_path) } else { None };
             if slot == FirmwareSlot::StockHe101 && let Some(rp) = restore_path {
                 set_prog("Restoring your saved default Stock HE 1.01 configuration…");
-                let deadline = Instant::now() + Duration::from_secs(10);
-                let (mut restored, mut last_err) = (false, String::new());
-                while Instant::now() < deadline {
-                    match std::fs::read_to_string(&rp)
-                        .map_err(anyhow::Error::from)
-                        .and_then(|raw| Ok(serde_json::from_str::<madctl::backup::Backup>(&raw)?))
-                        .and_then(|b| {
-                            let mut kb = madctl::device::Keyboard::open()?;
-                            let caps = madctl::features::firmware::capabilities(&proto::he_version(&mut kb)?);
-                            madctl::backup::write_all(&mut kb, &caps, &b)?;
-                            Ok(())
-                        })
-                    {
-                        Ok(()) => { restored = true; break; }
-                        Err(e) => { last_err = format!("{e:#}"); std::thread::sleep(Duration::from_millis(500)); }
+                match std::fs::read_to_string(&rp)
+                    .map_err(anyhow::Error::from)
+                    .and_then(|raw| Ok(serde_json::from_str::<madctl::backup::Backup>(&raw)?))
+                {
+                    Ok(backup_data) => {
+                        let deadline = Instant::now() + Duration::from_secs(10);
+                        let (mut restored, mut last_err) = (false, String::new());
+                        while Instant::now() < deadline {
+                            match madctl::device::Keyboard::open().and_then(|mut kb| {
+                                let caps = madctl::features::firmware::capabilities(&proto::he_version(&mut kb)?);
+                                madctl::backup::write_all(&mut kb, &caps, &backup_data)?;
+                                Ok(())
+                            }) {
+                                Ok(()) => { restored = true; break; }
+                                Err(e) => { last_err = format!("{e:#}"); std::thread::sleep(Duration::from_millis(500)); }
+                            }
+                        }
+                        if restored { note.push_str(&format!(" Default config restored from {}.", rp.display())); }
+                        else { note.push_str(&format!(" Auto-restore skipped/failed ({last_err}).")); }
+                    }
+                    Err(e) => {
+                        note.push_str(&format!(" Auto-restore skipped/failed ({e:#})."));
                     }
                 }
-                if restored { note.push_str(&format!(" Default config restored from {}.", rp.display())); }
-                else { note.push_str(&format!(" Auto-restore skipped/failed ({last_err}).")); }
             }
             Ok(note)
         }));
@@ -2800,6 +2832,7 @@ impl Leiifa {
     pub fn refresh_fw_slot_paths(&mut self) {
         self.fw_slot_paths = [FirmwareSlot::StockHe101.locate(), FirmwareSlot::CustomLibhmk.locate()];
         self.fw_custom_best = FirmwareSlot::CustomLibhmk.resolve_best();
+        self.default_stock_backup_exists = iap::app_default_stock_backup_path().is_file();
     }
 
     pub fn reconnect(&mut self, cx: &mut Context<Self>) {
@@ -3415,11 +3448,13 @@ impl Leiifa {
         let ended_stock = self.slider.take().is_some() | self.color_drag.take().is_some();
         if ended_stock { self.drafts.end_group(); }
         let ended_hmk = self.libhmk_slider.take().is_some() | self.libhmk_color_drag.take().is_some();
-        if ended_hmk {
-            if let Some(base) = self.libhmk_drag_base.take() && let Some(now) = self.libhmk.as_ref() && !now.settings_eq(&base) {
-                self.push_libhmk_undo(base);
-                cx.notify();
-            }
+        if ended_hmk
+            && let Some(base) = self.libhmk_drag_base.take()
+            && let Some(now) = self.libhmk.as_ref()
+            && !now.settings_eq(&base)
+        {
+            self.push_libhmk_undo(base);
+            cx.notify();
         }
         ended_drag || ended_stock || ended_hmk || self.libhmk_clear_drag()
     }
@@ -3815,10 +3850,10 @@ impl Render for Leiifa {
                 } else if this.libhmk_color_drag.is_some() {
                     if left { this.libhmk_color_from_mouse(e.position); } else { this.end_drags(cx); }
                     cx.notify();
-                } else if this.libhmk_drag_payload.is_some() {
-                    if (left && this.libhmk_update_drag(e.position)) || (!left && this.libhmk_clear_drag()) {
-                        cx.notify();
-                    }
+                } else if this.libhmk_drag_payload.is_some()
+                    && ((left && this.libhmk_update_drag(e.position)) || (!left && this.libhmk_clear_drag()))
+                {
+                    cx.notify();
                 }
             }))
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| {
@@ -3883,6 +3918,14 @@ mod single_instance {
         fn IsIconic(hwnd: *mut c_void) -> i32;
         fn ShowWindow(hwnd: *mut c_void, cmd_show: i32) -> i32;
         fn SetForegroundWindow(hwnd: *mut c_void) -> i32;
+        fn SetProcessDpiAwarenessContext(value: *mut c_void) -> i32;
+    }
+
+    pub fn enable_per_monitor_dpi_v2() {
+        // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = (DPI_AWARENESS_CONTEXT)-4
+        unsafe {
+            SetProcessDpiAwarenessContext((-4isize) as *mut c_void);
+        }
     }
     fn to_wide(s: &str) -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() }
 
@@ -3914,6 +3957,8 @@ mod single_instance {
 }
 
 fn main() {
+    #[cfg(windows)]
+    single_instance::enable_per_monitor_dpi_v2();
     #[cfg(windows)]
     let _single_instance = match single_instance::Guard::acquire("Local\\Leiifa60-HE-SingleInstance", APP_NAME) {
         Some(guard) => guard,

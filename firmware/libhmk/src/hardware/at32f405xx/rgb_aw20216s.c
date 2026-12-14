@@ -101,6 +101,12 @@ const rgb_led_hw_t rgb_led_hw_map[RGB_LED_COUNT] = {
     {0x47U, 0x46U, 0x45U, 207U, 64U, 60U}, /* [60] Fn */
 };
 
+typedef enum {
+  AW_WAKE_IDLE = 0,
+  AW_WAKE_WAIT_EN,   /* EN=HIGH; waiting 2 ms before issuing RSTN */
+  AW_WAKE_WAIT_RSTN, /* RSTN written; waiting 20 ms before programming regs */
+} aw_wake_state_t;
+
 __attribute__((aligned(4))) static uint8_t tx_buf[AW20216S_TX_FRAME_LEN];
 static bool dma_busy = false;
 static bool hw_ready = false;
@@ -108,6 +114,8 @@ static bool hw_powered = false;
 static bool chip_enabled = false;
 static uint8_t current_gccr = AW20216S_VAL_GCCR;
 static uint32_t dma_start_ms = 0U;
+static aw_wake_state_t wake_state = AW_WAKE_IDLE;
+static uint32_t wake_ts_ms = 0U;
 
 static inline void aw_cs_low(void) {
   gpio_bits_reset(GPIOC, GPIO_PINS_8);
@@ -149,14 +157,8 @@ static void aw_write_reg(uint8_t page_cmd, uint8_t reg, uint8_t val) {
   aw_spi_tx_blocking(pkt, sizeof(pkt));
 }
 
-/* Shared AW20216S chip register initialization (boot + hardware power-on) */
-static void aw_init_chip_regs(uint8_t gccr) {
-  aw_delay_ms(2U);
-
-  /* Verified AW20216S initialization sequence (0x0801B8E8) */
-  aw_write_reg(AW20216S_CMD_PAGE0_WR, AW20216S_REG_RSTN, AW20216S_VAL_RSTN);
-  aw_delay_ms(20U);
-
+/* Program AW20216S registers after RSTN settle delay completes */
+static void aw_program_post_reset_regs(uint8_t gccr) {
   aw_write_reg(AW20216S_CMD_PAGE0_WR, AW20216S_REG_GCCR, gccr);
 
   /* Page 2: zero all 216 SL channels, then enable ONLY the 61 x 3 = 183
@@ -183,6 +185,36 @@ static void aw_init_chip_regs(uint8_t gccr) {
   aw_write_reg(AW20216S_CMD_PAGE0_WR, AW20216S_REG_MIXCR, AW20216S_VAL_MIXCR);
 
   current_gccr = gccr;
+}
+
+/* Boot-time blocking AW20216S initialization (runs once before USB/matrix init) */
+static void aw_init_chip_regs(uint8_t gccr) {
+  aw_delay_ms(2U);
+
+  /* Verified AW20216S initialization sequence (0x0801B8E8) */
+  aw_write_reg(AW20216S_CMD_PAGE0_WR, AW20216S_REG_RSTN, AW20216S_VAL_RSTN);
+  aw_delay_ms(20U);
+
+  aw_program_post_reset_regs(gccr);
+}
+
+/* Advance non-blocking runtime wake state machine (0 ms stall on main loop) */
+static void aw_wake_advance(void) {
+  if (wake_state == AW_WAKE_WAIT_EN) {
+    if (timer_elapsed(wake_ts_ms) >= 2U) {
+      aw_write_reg(AW20216S_CMD_PAGE0_WR, AW20216S_REG_RSTN,
+                   AW20216S_VAL_RSTN);
+      wake_ts_ms = timer_read();
+      wake_state = AW_WAKE_WAIT_RSTN;
+    }
+  } else if (wake_state == AW_WAKE_WAIT_RSTN) {
+    if (timer_elapsed(wake_ts_ms) >= 20U) {
+      aw_program_post_reset_regs(current_gccr);
+      wake_state = AW_WAKE_IDLE;
+      hw_powered = true;
+      chip_enabled = true;
+    }
+  }
 }
 
 void rgb_hw_init(void) {
@@ -254,40 +286,50 @@ void rgb_hw_init(void) {
 
   dma_start_ms = 0U;
   dma_busy = false;
+  wake_state = AW_WAKE_IDLE;
+  wake_ts_ms = 0U;
   hw_ready = true;
   hw_powered = true;
   chip_enabled = true;
 }
 
 void rgb_hw_poll_dma(void) {
-  if (!dma_busy)
-    return;
+  if (dma_busy) {
+    const bool done = (dma_flag_get(DMA1_FDT2_FLAG) != RESET) &&
+                      (spi_i2s_flag_get(SPI3, SPI_I2S_BF_FLAG) == RESET);
+    const bool timed_out =
+        (timer_elapsed(dma_start_ms) >= AW20216S_DMA_TIMEOUT_MS);
 
-  const bool done = (dma_flag_get(DMA1_FDT2_FLAG) != RESET) &&
-                    (spi_i2s_flag_get(SPI3, SPI_I2S_BF_FLAG) == RESET);
-  const bool timed_out =
-      (timer_elapsed(dma_start_ms) >= AW20216S_DMA_TIMEOUT_MS);
+    if (done || timed_out) {
+      dma_flag_clear(DMA1_GL2_FLAG);
+      DMA1_CHANNEL2->ctrl_bit.chen = FALSE;
+      spi_i2s_dma_transmitter_enable(SPI3, FALSE);
+      /* Clear RDBF and ROERR cleanly (AT32 SPI requires reading dt then sts) */
+      (void)SPI3->dt;
+      (void)SPI3->sts;
+      aw_cs_high();
+      dma_busy = false;
+    }
+  }
 
-  if (done || timed_out) {
-    dma_flag_clear(DMA1_GL2_FLAG);
-    DMA1_CHANNEL2->ctrl_bit.chen = FALSE;
-    spi_i2s_dma_transmitter_enable(SPI3, FALSE);
-    /* Clear RDBF and ROERR cleanly (AT32 SPI requires reading dt then sts) */
-    (void)SPI3->dt;
-    (void)SPI3->sts;
-    aw_cs_high();
-    dma_busy = false;
+  if (wake_state != AW_WAKE_IDLE) {
+    aw_wake_advance();
   }
 }
 
 bool rgb_hw_is_busy(void) {
   rgb_hw_poll_dma();
-  return dma_busy;
+  return dma_busy || (wake_state != AW_WAKE_IDLE);
 }
 
 bool rgb_hw_dma_in_flight(void) {
   rgb_hw_poll_dma();
   return dma_busy;
+}
+
+bool rgb_hw_is_waking(void) {
+  rgb_hw_poll_dma();
+  return wake_state != AW_WAKE_IDLE;
 }
 
 bool rgb_hw_set_gccr(uint8_t gccr) {
@@ -326,14 +368,16 @@ bool rgb_hw_set_chip_enable(bool enable) {
 bool rgb_hw_set_hw_power(bool enable) {
   if (!hw_ready)
     return false;
-  if (enable == hw_powered)
-    return true;
+
   rgb_hw_poll_dma();
-  if (dma_busy)
-    return false;
 
   if (!enable) {
-    if (chip_enabled) {
+    if (!hw_powered && wake_state == AW_WAKE_IDLE)
+      return true;
+    if (dma_busy)
+      return false;
+    wake_state = AW_WAKE_IDLE;
+    if (hw_powered && chip_enabled) {
       aw_write_reg(AW20216S_CMD_PAGE0_WR, AW20216S_REG_GCR,
                    AW20216S_VAL_GCR_OFF);
     }
@@ -345,17 +389,26 @@ bool rgb_hw_set_hw_power(bool enable) {
     return true;
   }
 
-  aw_cs_high();
-  gpio_bits_set(GPIOC, GPIO_PINS_9); /* EN = HIGH */
-  spi_enable(SPI3, TRUE);
-  aw_init_chip_regs(current_gccr);
-  hw_powered = true;
-  chip_enabled = true;
-  return true;
+  if (hw_powered)
+    return true;
+  if (dma_busy)
+    return false;
+
+  /* Kick off non-blocking 2 ms (EN) + 20 ms (RSTN) wake state machine so USB,
+   * HID, and Hall scanning experience 0 ms stall on brightness 0 -> >0 or
+   * USB resume. Caller waits until rgb_hw_is_waking() clears before flushing. */
+  if (wake_state == AW_WAKE_IDLE) {
+    aw_cs_high();
+    gpio_bits_set(GPIOC, GPIO_PINS_9); /* EN = HIGH */
+    spi_enable(SPI3, TRUE);
+    wake_ts_ms = timer_read();
+    wake_state = AW_WAKE_WAIT_EN;
+  }
+  return false;
 }
 
 bool rgb_hw_flush(const rgb_color_t frame[RGB_LED_COUNT]) {
-  if (!hw_ready || !hw_powered)
+  if (!hw_ready || !hw_powered || wake_state != AW_WAKE_IDLE)
     return false;
   rgb_hw_poll_dma();
   if (dma_busy)

@@ -58,7 +58,7 @@ export function KeycodePickerInline({
           type="text"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search key (e.g. Shift, Esc, Space, Fn L1, F5)…"
+          placeholder="Search key (Shift, Esc, Space, Fn L1, F5)..."
           autoFocus
           className="h-8 w-full rounded-md border border-line bg-field pl-8 pr-7 text-[12px] text-ink placeholder:text-muted focus:border-accent focus:outline-none"
         />

@@ -5,8 +5,8 @@
 //! official web driver and verified against the keyboard.
 //! Distances are big-endian u16 in units of 0.01 mm.
 
-use crate::device::{Keyboard, Report};
-use anyhow::{Result, bail};
+use crate::device::{Keyboard, REPORT_LEN, Report};
+use anyhow::{Result, bail, ensure};
 use std::{thread::sleep, time::Duration};
 
 pub const ROWS: usize = 5;
@@ -93,8 +93,43 @@ pub fn custom(kb: &mut Keyboard, get: bool, sub: u8, rest: &[u8]) -> Result<Repo
     kb.xfer(&req)
 }
 
+fn validate_buffer_read_geometry(per_packet: usize, width: usize) -> Result<usize> {
+    ensure!(
+        per_packet > 0 && width > 0,
+        "invalid buffer_read geometry (per_packet={per_packet}, width={width})"
+    );
+    let chunk_bytes = per_packet
+        .checked_mul(width)
+        .ok_or_else(|| anyhow::anyhow!("buffer_read chunk size overflow"))?;
+    ensure!(
+        chunk_bytes <= REPORT_LEN - 8,
+        "buffer_read chunk size {chunk_bytes} exceeds report payload limit {}",
+        REPORT_LEN - 8
+    );
+    Ok(chunk_bytes)
+}
+
+fn validate_buffer_write_geometry(per_packet: usize, width: usize, data_len: usize) -> Result<usize> {
+    ensure!(
+        per_packet > 0 && width > 0,
+        "invalid buffer_write geometry (per_packet={per_packet}, width={width})"
+    );
+    ensure!(data_len > 0, "buffer_write called with empty payload");
+    let chunk_bytes = per_packet
+        .checked_mul(width)
+        .ok_or_else(|| anyhow::anyhow!("buffer_write chunk size overflow"))?;
+    // Write header occupies 9 bytes: [VIA_SET, CUSTOM_ID, sub, 0, 0, off_hi, off_lo, size, op].
+    ensure!(
+        chunk_bytes <= REPORT_LEN - 9,
+        "buffer_write chunk size {chunk_bytes} exceeds report payload limit {}",
+        REPORT_LEN - 9
+    );
+    Ok(chunk_bytes)
+}
+
 /// Buffered reads share one layout: offset u16 @5, size @7, data from @8.
 pub fn buffer_read(kb: &mut Keyboard, sub: u8, per_packet: usize, width: usize) -> Result<Vec<u8>> {
+    validate_buffer_read_geometry(per_packet, width)?;
     let mut out = Vec::with_capacity(KEYS * width);
     let mut off = 0;
     while off < KEYS {
@@ -110,16 +145,18 @@ pub fn buffer_read(kb: &mut Keyboard, sub: u8, per_packet: usize, width: usize) 
 /// Buffered writes: offset u16 @5, size @7, flash op @8, data from @9.
 /// First packet erases, last packet commits, exactly like the official driver.
 pub fn buffer_write(kb: &mut Keyboard, sub: u8, per_packet: usize, width: usize, data: &[u8]) -> Result<()> {
-    if per_packet == 0 || width == 0 {
-        bail!("invalid buffer_write geometry (per_packet={per_packet}, width={width})");
-    }
-    if data.is_empty() {
-        bail!("buffer_write called with empty payload");
-    }
-    let chunk_bytes = per_packet
-        .checked_mul(width)
-        .ok_or_else(|| anyhow::anyhow!("buffer_write chunk size overflow"))?;
+    let chunk_bytes = validate_buffer_write_geometry(per_packet, width, data.len())?;
     let chunks: Vec<&[u8]> = data.chunks(chunk_bytes).collect();
+    if chunks.len() == 1 {
+        let o = 0u16.to_be_bytes();
+        for op in [FLASH_ERASE, FLASH_WRITE] {
+            let mut rest = vec![0, 0, o[0], o[1], per_packet as u8, op];
+            rest.extend_from_slice(chunks[0]);
+            custom(kb, false, sub, &rest)?;
+            sleep(Duration::from_millis(200));
+        }
+        return Ok(());
+    }
     let last = chunks.len() - 1;
     for (i, chunk) in chunks.iter().enumerate() {
         let op = if i == last { FLASH_WRITE } else if i == 0 { FLASH_ERASE } else { FLASH_NORMAL };
@@ -373,5 +410,26 @@ mod tests {
         ] {
             assert!(check_raw_safety(allowed).is_ok(), "expected {allowed:02X?} to be allowed");
         }
+    }
+
+    #[test]
+    fn buffer_geometry_bounds_are_enforced() {
+        // Valid stock protocol geometries
+        assert_eq!(validate_buffer_read_geometry(12, 2).unwrap(), 24);
+        assert_eq!(validate_buffer_read_geometry(4, 5).unwrap(), 20);
+        assert_eq!(validate_buffer_read_geometry(24, 1).unwrap(), 24);
+        assert_eq!(validate_buffer_write_geometry(11, 2, 140).unwrap(), 22);
+        assert_eq!(validate_buffer_write_geometry(4, 5, 350).unwrap(), 20);
+
+        // Reject zero / overflow / oversized packets
+        assert!(validate_buffer_read_geometry(0, 2).is_err());
+        assert!(validate_buffer_read_geometry(12, 0).is_err());
+        assert!(validate_buffer_read_geometry(13, 2).is_err());
+        assert!(validate_buffer_read_geometry(usize::MAX, 2).is_err());
+
+        assert!(validate_buffer_write_geometry(0, 2, 10).is_err());
+        assert!(validate_buffer_write_geometry(11, 2, 0).is_err());
+        assert!(validate_buffer_write_geometry(12, 2, 140).is_err());
+        assert!(validate_buffer_write_geometry(usize::MAX, 2, 10).is_err());
     }
 }

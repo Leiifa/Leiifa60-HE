@@ -141,7 +141,7 @@ function cloneRgb(c: RgbColor): RgbColor {
   return { r: c.r, g: c.g, b: c.b };
 }
 
-function cloneAdvancedKey(ak: LibhmkAdvancedKey): LibhmkAdvancedKey {
+export function cloneAdvancedKey(ak: LibhmkAdvancedKey): LibhmkAdvancedKey {
   switch (ak.data.kind) {
     case 'none':
       return { layer: ak.layer, key: ak.key, data: { kind: 'none' } };
@@ -245,7 +245,7 @@ function actuationEq(a: LibhmkActuation, b: LibhmkActuation): boolean {
 
 function advancedKeyEq(a: LibhmkAdvancedKey, b: LibhmkAdvancedKey): boolean {
   if (a.data.kind === 'none' && b.data.kind === 'none') {
-    return a.layer === b.layer && a.key === b.key;
+    return true;
   }
   if (a.layer !== b.layer || a.key !== b.key || a.data.kind !== b.data.kind) {
     return false;
@@ -618,7 +618,6 @@ export function computeDraftDiff(
   for (let l = 0; l < LIBHMK_LIMITS.NUM_LAYERS; l++) {
     const kmRanges = changedRanges(live.keymaps[l], draft.keymaps[l], 59, (x, y) => x === y);
     if (kmRanges.length === 0) continue;
-    validateKeymapSpBoot(live.keymaps[l], draft.keymaps[l]);
     dirtyLayers[l] = true;
     for (const r of kmRanges) {
       ops.push({
@@ -903,6 +902,11 @@ export async function applyDiff(
   draft: LibhmkStatus,
   onProgress?: (progress: ApplyDiffProgress) => void,
 ): Promise<ApplyDiffResult> {
+  for (let l = 0; l < LIBHMK_LIMITS.NUM_LAYERS; l++) {
+    if (live.keymaps[l] && draft.keymaps[l]) {
+      validateKeymapSpBoot(live.keymaps[l], draft.keymaps[l]);
+    }
+  }
   const diff = computeDraftDiff(live, draft);
   if (diff.ops.length === 0) {
     return {
@@ -1104,7 +1108,11 @@ export function deleteFnLayer(draft: LibhmkStatus, layer: number): void {
     }
   }
   for (let s = 0; s < draft.advancedKeys.length; s++) {
-    if (draft.advancedKeys[s].layer === layer && draft.advancedKeys[s].data.kind !== 'none') {
+    const ak = draft.advancedKeys[s];
+    if (ak.layer === layer && ak.data.kind !== 'none') {
+      if (ak.data.kind === 'macro') {
+        freeMacroChain(draft.macros, ak.data.head);
+      }
       draft.advancedKeys[s] = { layer: 0, key: 0, data: { kind: 'none' } };
     }
   }

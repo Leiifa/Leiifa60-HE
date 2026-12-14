@@ -15,8 +15,87 @@ use anyhow::{Context, Result, anyhow, bail};
 use hidapi::{HidApi, HidDevice};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+/// Atomically write `bytes` to `path` via a unique sibling temp file + flush +
+/// atomic replace (`MoveFileExW(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)` on Windows).
+pub fn atomic_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
+    }
+    let pid = std::process::id();
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let file_name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "file".to_string());
+    let tmp = path.with_file_name(format!(".{file_name}.{pid}.{seq}.tmp"));
+
+    let write_res = (|| -> std::io::Result<()> {
+        let mut f = fs::File::create(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+        Ok(())
+    })();
+    if let Err(e) = write_res {
+        let _ = fs::remove_file(&tmp);
+        return Err(e);
+    }
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        const MOVEFILE_REPLACE_EXISTING: u32 = 0x1;
+        const MOVEFILE_WRITE_THROUGH: u32 = 0x8;
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn MoveFileExW(
+                lp_existing_file_name: *const u16,
+                lp_new_file_name: *const u16,
+                dw_flags: u32,
+            ) -> i32;
+        }
+        let src_w: Vec<u16> = tmp
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let dst_w: Vec<u16> = path
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let ok = unsafe {
+            MoveFileExW(
+                src_w.as_ptr(),
+                dst_w.as_ptr(),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+            )
+        };
+        if ok == 0 {
+            let err = std::io::Error::last_os_error();
+            let _ = fs::remove_file(&tmp);
+            return Err(err);
+        }
+        Ok(())
+    }
+
+    #[cfg(not(windows))]
+    {
+        if let Err(e) = fs::rename(&tmp, path) {
+            let _ = fs::remove_file(&tmp);
+            return Err(e);
+        }
+        Ok(())
+    }
+}
 
 pub const NORMAL_VID: u16 = 0x373B;
 pub const NORMAL_PID: u16 = 0x1122;
@@ -264,15 +343,7 @@ impl FirmwareSlot {
             .app_storage_path()
             .ok_or_else(|| anyhow!("Could not locate %APPDATA% folder to store firmware"))?;
         let parsed = parse_and_verify_bytes(bytes, self.is_custom(), dst.clone())?;
-        if let Some(parent) = dst.parent() {
-            fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
-        }
-        let tmp = dst.with_extension("bin.tmp");
-        fs::write(&tmp, bytes).with_context(|| format!("write {}", tmp.display()))?;
-        if fs::rename(&tmp, &dst).is_err() {
-            fs::write(&dst, bytes).with_context(|| format!("write {}", dst.display()))?;
-            let _ = fs::remove_file(&tmp);
-        }
+        atomic_write(&dst, bytes).with_context(|| format!("write {}", dst.display()))?;
         Ok((dst, parsed))
     }
 
@@ -708,6 +779,29 @@ fn parse_allowed_https_url(url: &str) -> Result<(String, u16, String)> {
     Ok((host.to_string(), port, path.to_string()))
 }
 
+fn resolve_redirect_url(current_url: &str, location: &str) -> Result<String> {
+    let loc = location.trim();
+    if loc.is_empty() {
+        bail!("empty HTTP redirect Location header");
+    }
+    let candidate = if loc.starts_with("https://") || loc.starts_with("http://") {
+        loc.to_string()
+    } else if loc.starts_with("//") {
+        format!("https:{loc}")
+    } else if loc.starts_with('/') {
+        let (host, port, _) = parse_allowed_https_url(current_url)?;
+        if port == 443 {
+            format!("https://{host}{loc}")
+        } else {
+            format!("https://{host}:{port}{loc}")
+        }
+    } else {
+        bail!("unsupported redirect Location {loc:?}");
+    };
+    let _ = parse_allowed_https_url(&candidate)?;
+    Ok(candidate)
+}
+
 #[cfg(windows)]
 mod win_http {
     use super::*;
@@ -719,7 +813,11 @@ mod win_http {
     const WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY: u32 = 4;
     const WINHTTP_FLAG_SECURE: u32 = 0x0080_0000;
     const WINHTTP_QUERY_STATUS_CODE: u32 = 19;
+    const WINHTTP_QUERY_LOCATION: u32 = 33;
     const WINHTTP_QUERY_FLAG_NUMBER: u32 = 0x2000_0000;
+    const WINHTTP_OPTION_REDIRECT_POLICY: u32 = 88;
+    const WINHTTP_OPTION_REDIRECT_POLICY_NEVER: u32 = 0;
+    const MAX_REDIRECTS: usize = 5;
 
     #[link(name = "winhttp")]
     unsafe extern "system" {
@@ -736,6 +834,12 @@ mod win_http {
             n_connect_timeout: i32,
             n_send_timeout: i32,
             n_receive_timeout: i32,
+        ) -> i32;
+        fn WinHttpSetOption(
+            h_internet: HInternet,
+            dw_option: u32,
+            lp_buffer: *const c_void,
+            dw_buffer_length: u32,
         ) -> i32;
         fn WinHttpConnect(
             h_session: HInternet,
@@ -795,8 +899,32 @@ mod win_http {
         s.encode_utf16().chain(core::iter::once(0)).collect()
     }
 
+    fn query_location_header(req: HInternet) -> Result<String> {
+        let mut buf = vec![0u16; 4096];
+        let mut byte_len = (buf.len() * core::mem::size_of::<u16>()) as u32;
+        if unsafe {
+            WinHttpQueryHeaders(
+                req,
+                WINHTTP_QUERY_LOCATION,
+                core::ptr::null(),
+                buf.as_mut_ptr().cast(),
+                &mut byte_len,
+                core::ptr::null_mut(),
+            )
+        } == 0
+        {
+            bail!(
+                "WinHttpQueryHeaders(Location) failed ({})",
+                std::io::Error::last_os_error()
+            );
+        }
+        let u16_len = (byte_len as usize) / core::mem::size_of::<u16>();
+        let slice = &buf[..u16_len.min(buf.len())];
+        let trimmed_len = slice.iter().position(|&c| c == 0).unwrap_or(slice.len());
+        String::from_utf16(&slice[..trimmed_len]).context("invalid UTF-16 Location header")
+    }
+
     pub fn https_get(url: &str, extra_headers: Option<&str>) -> Result<Vec<u8>> {
-        let (host, port, path) = parse_allowed_https_url(url)?;
         let agent = to_wide_null("Leiifa60-HE");
         let raw_session = unsafe {
             let h = WinHttpOpen(
@@ -834,106 +962,135 @@ mod win_http {
                 HTTP_TIMEOUT_MS,
             );
         }
-
-        let host_w = to_wide_null(&host);
-        let raw_conn = unsafe { WinHttpConnect(session.0, host_w.as_ptr(), port, 0) };
-        if raw_conn.is_null() {
+        let policy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+        if unsafe {
+            WinHttpSetOption(
+                session.0,
+                WINHTTP_OPTION_REDIRECT_POLICY,
+                (&policy as *const u32).cast(),
+                core::mem::size_of::<u32>() as u32,
+            )
+        } == 0
+        {
             bail!(
-                "WinHttpConnect({host}) failed ({})",
+                "WinHttpSetOption(REDIRECT_POLICY_NEVER) failed ({})",
                 std::io::Error::last_os_error()
             );
         }
-        let conn = Handle(raw_conn);
 
         let verb_w = to_wide_null("GET");
-        let path_w = to_wide_null(&path);
-        let raw_req = unsafe {
-            WinHttpOpenRequest(
-                conn.0,
-                verb_w.as_ptr(),
-                path_w.as_ptr(),
-                core::ptr::null(),
-                core::ptr::null(),
-                core::ptr::null(),
-                WINHTTP_FLAG_SECURE,
-            )
-        };
-        if raw_req.is_null() {
-            bail!(
-                "WinHttpOpenRequest failed ({})",
-                std::io::Error::last_os_error()
-            );
-        }
-        let req = Handle(raw_req);
-
         let headers_w = extra_headers.map(to_wide_null);
         let (hdr_ptr, hdr_len) = match &headers_w {
             Some(w) => (w.as_ptr(), (w.len() - 1) as u32),
             None => (core::ptr::null(), 0),
         };
-        if unsafe { WinHttpSendRequest(req.0, hdr_ptr, hdr_len, core::ptr::null(), 0, 0, 0) } == 0 {
-            bail!(
-                "HTTPS request to {host} failed ({})",
-                std::io::Error::last_os_error()
-            );
-        }
-        if unsafe { WinHttpReceiveResponse(req.0, core::ptr::null_mut()) } == 0 {
-            bail!(
-                "HTTPS response from {host} failed ({})",
-                std::io::Error::last_os_error()
-            );
-        }
 
-        let mut status_code: u32 = 0;
-        let mut status_len = core::mem::size_of::<u32>() as u32;
-        if unsafe {
-            WinHttpQueryHeaders(
-                req.0,
-                WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                core::ptr::null(),
-                (&mut status_code as *mut u32).cast(),
-                &mut status_len,
-                core::ptr::null_mut(),
-            )
-        } == 0
-        {
-            bail!(
-                "WinHttpQueryHeaders failed ({})",
-                std::io::Error::last_os_error()
-            );
-        }
-        if status_code != 200 {
-            bail!("GitHub returned HTTP {status_code}");
-        }
+        let mut current_url = url.to_string();
+        for hop in 0..=MAX_REDIRECTS {
+            let (host, port, path) = parse_allowed_https_url(&current_url)?;
+            let host_w = to_wide_null(&host);
+            let raw_conn = unsafe { WinHttpConnect(session.0, host_w.as_ptr(), port, 0) };
+            if raw_conn.is_null() {
+                bail!(
+                    "WinHttpConnect({host}) failed ({})",
+                    std::io::Error::last_os_error()
+                );
+            }
+            let conn = Handle(raw_conn);
 
-        let mut out = Vec::new();
-        let mut buf = [0u8; 8192];
-        loop {
-            let mut n_read: u32 = 0;
+            let path_w = to_wide_null(&path);
+            let raw_req = unsafe {
+                WinHttpOpenRequest(
+                    conn.0,
+                    verb_w.as_ptr(),
+                    path_w.as_ptr(),
+                    core::ptr::null(),
+                    core::ptr::null(),
+                    core::ptr::null(),
+                    WINHTTP_FLAG_SECURE,
+                )
+            };
+            if raw_req.is_null() {
+                bail!(
+                    "WinHttpOpenRequest failed ({})",
+                    std::io::Error::last_os_error()
+                );
+            }
+            let req = Handle(raw_req);
+
+            if unsafe { WinHttpSendRequest(req.0, hdr_ptr, hdr_len, core::ptr::null(), 0, 0, 0) } == 0 {
+                bail!(
+                    "HTTPS request to {host} failed ({})",
+                    std::io::Error::last_os_error()
+                );
+            }
+            if unsafe { WinHttpReceiveResponse(req.0, core::ptr::null_mut()) } == 0 {
+                bail!(
+                    "HTTPS response from {host} failed ({})",
+                    std::io::Error::last_os_error()
+                );
+            }
+
+            let mut status_code: u32 = 0;
+            let mut status_len = core::mem::size_of::<u32>() as u32;
             if unsafe {
-                WinHttpReadData(
+                WinHttpQueryHeaders(
                     req.0,
-                    buf.as_mut_ptr().cast(),
-                    buf.len() as u32,
-                    &mut n_read,
+                    WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                    core::ptr::null(),
+                    (&mut status_code as *mut u32).cast(),
+                    &mut status_len,
+                    core::ptr::null_mut(),
                 )
             } == 0
             {
                 bail!(
-                    "WinHttpReadData failed ({})",
+                    "WinHttpQueryHeaders failed ({})",
                     std::io::Error::last_os_error()
                 );
             }
-            if n_read == 0 {
-                break;
+            if matches!(status_code, 301 | 302 | 303 | 307 | 308) {
+                if hop == MAX_REDIRECTS {
+                    bail!("too many HTTPS redirects (>{MAX_REDIRECTS})");
+                }
+                let loc = query_location_header(req.0)?;
+                current_url = resolve_redirect_url(&current_url, &loc)?;
+                continue;
             }
-            let n = n_read as usize;
-            if out.len().saturating_add(n) > MAX_HTTP_RESPONSE_BYTES {
-                bail!("download exceeded 256 KB safety limit");
+            if status_code != 200 {
+                bail!("GitHub returned HTTP {status_code}");
             }
-            out.extend_from_slice(&buf[..n]);
+
+            let mut out = Vec::new();
+            let mut buf = [0u8; 8192];
+            loop {
+                let mut n_read: u32 = 0;
+                if unsafe {
+                    WinHttpReadData(
+                        req.0,
+                        buf.as_mut_ptr().cast(),
+                        buf.len() as u32,
+                        &mut n_read,
+                    )
+                } == 0
+                {
+                    bail!(
+                        "WinHttpReadData failed ({})",
+                        std::io::Error::last_os_error()
+                    );
+                }
+                if n_read == 0 {
+                    break;
+                }
+                let n = n_read as usize;
+                if out.len().saturating_add(n) > MAX_HTTP_RESPONSE_BYTES {
+                    bail!("download exceeded 256 KB safety limit");
+                }
+                out.extend_from_slice(&buf[..n]);
+            }
+            return Ok(out);
         }
-        Ok(out)
+        bail!("too many HTTPS redirects (>{MAX_REDIRECTS})")
     }
 }
 
@@ -982,11 +1139,17 @@ fn send_iap_packet(dev: &HidDevice, pkt: &mut [u8; 64], timeout_ms: i32) -> Resu
     out[1..65].copy_from_slice(pkt);
     dev.write(&out).context("HID write to 373B:210D failed")?;
 
+    let deadline = Instant::now() + Duration::from_millis(timeout_ms.max(1) as u64);
     let mut inp = [0u8; 65];
-    for _ in 0..8 {
-        let n = dev.read_timeout(&mut inp, timeout_ms).context("HID read from 373B:210D failed")?;
-        if n == 0 {
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
             bail!("timeout waiting for 0xAA IAP reply");
+        }
+        let wait_ms = left.as_millis().clamp(1, i32::MAX as u128) as i32;
+        let n = dev.read_timeout(&mut inp, wait_ms).context("HID read from 373B:210D failed")?;
+        if n == 0 {
+            continue;
         }
         let slice = if n == 65 && inp[0] == 0x00 { &inp[1..65] } else { &inp[..64.min(n)] };
         if !slice.is_empty() && slice[0] == 0xAA {
@@ -995,7 +1158,6 @@ fn send_iap_packet(dev: &HidDevice, pkt: &mut [u8; 64], timeout_ms: i32) -> Resu
             return Ok(reply);
         }
     }
-    bail!("did not receive 0xAA reply from 373B:210D")
 }
 
 fn find_hid(api: &HidApi, vid: u16, pid: u16, page: u16, usage: u16) -> Option<&hidapi::DeviceInfo> {
@@ -1042,10 +1204,15 @@ pub fn enter_duckbread_iap() -> Result<()> {
 
 /// Wait up to `timeout` for the DuckBread IAP (`373B:210D`, `0x00FF/0x0001`) interface to enumerate.
 pub fn wait_for_iap(timeout: Duration) -> Result<()> {
-    let start = std::time::Instant::now();
+    let start = Instant::now();
+    let mut api = HidApi::new().ok();
     while start.elapsed() < timeout {
-        if let Ok(api) = HidApi::new()
-            && find_hid(&api, BOOT_VID, BOOT_PID, IAP_USAGE_PAGE, IAP_USAGE).is_some()
+        if api.is_none() {
+            api = HidApi::new().ok();
+        }
+        if let Some(a) = api.as_mut()
+            && a.refresh_devices().is_ok()
+            && find_hid(a, BOOT_VID, BOOT_PID, IAP_USAGE_PAGE, IAP_USAGE).is_some()
         {
             return Ok(());
         }
@@ -1291,5 +1458,39 @@ mod tests {
         assert!(parse_allowed_https_url("https://release-assets.githubusercontent.com/a/b?x=1").is_ok());
         assert!(parse_allowed_https_url("http://github.com/Leiifa/Leiifa60-HE").is_err());
         assert!(parse_allowed_https_url("https://evil.example.com/firmware.bin").is_err());
+
+        // Manual redirect target validation
+        assert_eq!(
+            resolve_redirect_url(
+                "https://github.com/Leiifa/Leiifa60-HE/releases/download/v2.12/fw.bin",
+                "https://objects.githubusercontent.com/github-production-release-asset/123"
+            )
+            .unwrap(),
+            "https://objects.githubusercontent.com/github-production-release-asset/123"
+        );
+        assert_eq!(
+            resolve_redirect_url("https://github.com/a/b", "/c/d").unwrap(),
+            "https://github.com/c/d"
+        );
+        assert!(resolve_redirect_url("https://github.com/a/b", "http://objects.githubusercontent.com/x").is_err());
+        assert!(resolve_redirect_url("https://github.com/a/b", "https://evil.example/fw.bin").is_err());
+    }
+
+    #[test]
+    fn atomic_write_creates_and_replaces_existing_file() {
+        let dir = std::env::temp_dir().join(format!("madctl_atomic_test_{}", std::process::id()));
+        let path = dir.join("config.json");
+        atomic_write(&path, b"{\"v\":1}").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"{\"v\":1}");
+        atomic_write(&path, b"{\"v\":2,\"ok\":true}").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"{\"v\":2,\"ok\":true}");
+        // No leftover temp files in directory
+        let leftovers: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "leftover tmp files: {leftovers:?}");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { detectCustomReleaseVersion, type ConnectableMode } from '@/hid';
 import { useStudio, type StudioTab } from '@/state/studioStore';
 import { NavRail, STUDIO_NAV_ITEMS } from './NavRail';
@@ -7,13 +7,6 @@ import { ChangeReviewModal } from './ChangeReviewModal';
 import { QuickSettingsView } from './QuickSettingsView';
 import { ActuationView } from './ActuationView';
 import { SwitchesCalibrationView } from './SwitchesCalibrationView';
-import { LightingView } from './LightingView';
-import { RemapMacrosView } from './RemapMacrosView';
-import { AdvancedKeysView } from './AdvancedKeysView';
-import { GamepadView } from './GamepadView';
-import { SettingsBackupView } from './SettingsBackupView';
-import { HelpView } from './HelpView';
-import { FirmwareHub } from './FirmwareHub';
 import {
   Button,
   Card,
@@ -23,6 +16,36 @@ import {
   ToastStack,
   type StatusTone,
 } from './ui';
+
+const LightingView = lazy(() =>
+  import('./LightingView').then((m) => ({ default: m.LightingView })),
+);
+const RemapMacrosView = lazy(() =>
+  import('./RemapMacrosView').then((m) => ({ default: m.RemapMacrosView })),
+);
+const AdvancedKeysView = lazy(() =>
+  import('./AdvancedKeysView').then((m) => ({ default: m.AdvancedKeysView })),
+);
+const GamepadView = lazy(() =>
+  import('./GamepadView').then((m) => ({ default: m.GamepadView })),
+);
+const SettingsBackupView = lazy(() =>
+  import('./SettingsBackupView').then((m) => ({ default: m.SettingsBackupView })),
+);
+const HelpView = lazy(() =>
+  import('./HelpView').then((m) => ({ default: m.HelpView })),
+);
+const FirmwareHub = lazy(() =>
+  import('./FirmwareHub').then((m) => ({ default: m.FirmwareHub })),
+);
+
+function ViewLoadingFallback() {
+  return (
+    <div className="flex min-h-[240px] w-full items-center justify-center rounded-xl border border-[#1E2430] bg-[#12161E] text-[13px] text-muted">
+      Loading view...
+    </div>
+  );
+}
 
 const CUSTOM_ONLY_TABS: ReadonlySet<StudioTab> = new Set([
   'quick',
@@ -77,7 +100,7 @@ export function StudioShell() {
   );
   const autoCollapsedTabletRef = useRef(false);
 
-  // Auto-collapse Tier 2 panel in tablet range (768px–1023px)
+  // Auto-collapse Tier 2 panel in tablet range (768px-1023px)
   useLayoutEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
       return;
@@ -136,14 +159,14 @@ export function StudioShell() {
     fwPillCompactText = 'Stock';
     fwPillTone = 'warn';
     fwNeedsAttention = true;
-    sidebarStatusText = `Stock HE ${manifest.stock.version}`;
+    sidebarStatusText = `Stock ${manifest.stock.version}`;
     sidebarStatusTone = 'warn';
   } else if (mode === 'bootloader') {
-    fwPillText = 'Bootloader';
-    fwPillCompactText = 'Bootloader';
+    fwPillText = 'Recovery mode';
+    fwPillCompactText = 'Recovery';
     fwPillTone = 'warn';
     fwNeedsAttention = true;
-    sidebarStatusText = 'Bootloader mode';
+    sidebarStatusText = 'Recovery mode';
     sidebarStatusTone = 'warn';
   } else if (mode === 'custom') {
     const ver = draft?.versionString ?? manifest.custom.version;
@@ -158,8 +181,8 @@ export function StudioShell() {
 
   const currentTabTitle =
     activeTab === 'firmware'
-      ? 'Firmware Hub'
-      : STUDIO_NAV_ITEMS.find((n) => n.id === activeTab)?.label ?? 'Quick Settings';
+      ? 'Firmware hub'
+      : STUDIO_NAV_ITEMS.find((n) => n.id === activeTab)?.label ?? 'Quick settings';
 
   const activeProfile = draft ? draft.profile : null;
   const activeProfileName =
@@ -188,17 +211,17 @@ export function StudioShell() {
 
   const lockedTitle =
     mode === 'stock'
-      ? 'LeiifaMLv2 Firmware Required'
+      ? 'LeiifaMLv2 firmware required'
       : mode === 'bootloader'
-      ? 'Keyboard in Bootloader Mode'
-      : 'LeiifaMLv2 Firmware Required';
+      ? 'Keyboard in recovery mode'
+      : 'LeiifaMLv2 firmware required';
 
   const lockedDescription =
     mode === 'stock'
-      ? `Your keyboard is currently running Stock (${manifest.stock.version}). Upgrade to LeiifaMLv2 ${manifest.custom.version} to configure ${currentTabTitle} and unlock per-key Hall tuning.`
+      ? `Your keyboard is running Stock ${manifest.stock.version}. Upgrade to LeiifaMLv2 ${manifest.custom.version} to configure ${currentTabTitle} and per-key magnetic tuning.`
       : mode === 'bootloader'
-      ? `Your keyboard is in recovery bootloader mode. Flash LeiifaMLv2 ${manifest.custom.version} in the Firmware Hub to unlock ${currentTabTitle}.`
-      : `Connect a keyboard running LeiifaMLv2 ${manifest.custom.version} to configure ${currentTabTitle}.`;
+      ? `Your keyboard is in recovery mode. Flash LeiifaMLv2 ${manifest.custom.version} in Firmware hub to unlock ${currentTabTitle}.`
+      : `Connect a MAD60 HE V2 running LeiifaMLv2 ${manifest.custom.version} to configure ${currentTabTitle}.`;
 
   const closeMobileNav = useCallback(() => setMobileNavOpen(false), []);
 
@@ -264,7 +287,7 @@ export function StudioShell() {
                     switchDemoMode(target);
                   }}
                 >
-                  Discard & Switch?
+                  Discard & switch?
                 </Button>
                 <Button
                   size="sm"
@@ -283,8 +306,8 @@ export function StudioShell() {
                 size="xs"
                 options={[
                   { value: 'custom', label: 'LeiifaMLv2' },
-                  { value: 'stock', label: 'Stock' },
-                  { value: 'bootloader', label: 'Bootloader' },
+                  { value: 'stock', label: 'Stock HE 1.01' },
+                  { value: 'bootloader', label: 'Recovery' },
                 ]}
               />
             )}
@@ -298,55 +321,57 @@ export function StudioShell() {
               mode === 'custom' && isDirty ? 'pb-28 sm:pb-24' : 'pb-10'
             }`}
           >
-            {activeTab === 'firmware' && <FirmwareHub />}
+            <Suspense fallback={<ViewLoadingFallback />}>
+              {activeTab === 'firmware' && <FirmwareHub />}
 
-            {isCustomLocked && (
-              <Card highlight>
-                <div className="flex flex-col gap-4">
-                  <CardTitle
-                    icon="backup"
-                    subtitle={`${currentTabTitle} requires LeiifaMLv2 firmware (${manifest.custom.version}).`}
-                  >
-                    {lockedTitle}
-                  </CardTitle>
-
-                  <InfoBox tone="warn" icon="warning">
-                    {lockedDescription}
-                  </InfoBox>
-
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <Button
-                      variant="primary"
+              {isCustomLocked && (
+                <Card highlight>
+                  <div className="flex flex-col gap-4">
+                    <CardTitle
                       icon="backup"
-                      onClick={() => setActiveTab('firmware')}
+                      subtitle={`${currentTabTitle} requires LeiifaMLv2 ${manifest.custom.version}.`}
                     >
-                      Open Firmware Hub to Upgrade
-                    </Button>
-                    <Button
-                      variant="secondary"
-                      icon="settings"
-                      onClick={() => setActiveTab('settings')}
-                    >
-                      General & Backups
-                    </Button>
-                  </div>
-                </div>
-              </Card>
-            )}
+                      {lockedTitle}
+                    </CardTitle>
 
-            {!isCustomLocked && activeTab === 'quick' && <QuickSettingsView />}
-            {!isCustomLocked && activeTab === 'actuation' && <ActuationView />}
-            {!isCustomLocked && activeTab === 'switches' && (
-              <SwitchesCalibrationView />
-            )}
-            {!isCustomLocked && activeTab === 'lighting' && <LightingView />}
-            {!isCustomLocked && activeTab === 'remap' && <RemapMacrosView />}
-            {!isCustomLocked && activeTab === 'advanced' && (
-              <AdvancedKeysView />
-            )}
-            {!isCustomLocked && activeTab === 'gamepad' && <GamepadView />}
-            {activeTab === 'settings' && <SettingsBackupView />}
-            {activeTab === 'help' && <HelpView />}
+                    <InfoBox tone="warn" icon="warning">
+                      {lockedDescription}
+                    </InfoBox>
+
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <Button
+                        variant="primary"
+                        icon="backup"
+                        onClick={() => setActiveTab('firmware')}
+                      >
+                        Open Firmware hub
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        icon="settings"
+                        onClick={() => setActiveTab('settings')}
+                      >
+                        General & backups
+                      </Button>
+                    </div>
+                  </div>
+                </Card>
+              )}
+
+              {!isCustomLocked && activeTab === 'quick' && <QuickSettingsView />}
+              {!isCustomLocked && activeTab === 'actuation' && <ActuationView />}
+              {!isCustomLocked && activeTab === 'switches' && (
+                <SwitchesCalibrationView />
+              )}
+              {!isCustomLocked && activeTab === 'lighting' && <LightingView />}
+              {!isCustomLocked && activeTab === 'remap' && <RemapMacrosView />}
+              {!isCustomLocked && activeTab === 'advanced' && (
+                <AdvancedKeysView />
+              )}
+              {!isCustomLocked && activeTab === 'gamepad' && <GamepadView />}
+              {activeTab === 'settings' && <SettingsBackupView />}
+              {activeTab === 'help' && <HelpView />}
+            </Suspense>
           </div>
         </main>
 
@@ -361,7 +386,7 @@ export function StudioShell() {
                   {diff.changeCount === 1 ? 'change' : 'changes'}
                 </span>
                 <span className="hidden md:inline text-[12px] text-muted truncate">
-                  Review and confirm before writing to flash.
+                  Review and confirm before saving to onboard memory.
                 </span>
               </div>
 
@@ -399,7 +424,7 @@ export function StudioShell() {
                     revert();
                   }}
                 >
-                  {revertArmed ? 'Confirm Revert?' : 'Revert'}
+                  {revertArmed ? 'Confirm revert?' : 'Revert'}
                 </Button>
                 <Button
                   size="sm"
@@ -409,8 +434,8 @@ export function StudioShell() {
                   onClick={() => setReviewModalOpen(true)}
                 >
                   {savingDraft
-                    ? 'Writing…'
-                    : `Review & Save (${diff.changeCount})`}
+                    ? 'Saving...'
+                    : `Review & save (${diff.changeCount})`}
                 </Button>
               </div>
             </div>

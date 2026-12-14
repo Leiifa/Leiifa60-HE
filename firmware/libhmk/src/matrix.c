@@ -26,11 +26,11 @@
 #include "tusb.h"
 
 __attribute__((always_inline)) static inline uint16_t
-matrix_analog_read(uint8_t key) {
+matrix_convert_adc(uint16_t raw) {
 #if defined(MATRIX_INVERT_ADC_VALUES)
-  return (uint16_t)(ADC_MAX_VALUE - analog_read(key));
+  return (uint16_t)(ADC_MAX_VALUE - raw);
 #else
-  return analog_read(key);
+  return raw;
 #endif
 }
 
@@ -144,19 +144,22 @@ void matrix_recalibrate(bool reset_bottom_out_threshold) {
     if (timer_elapsed(calibration_start) < warmup_ms)
       continue;
 
+    const volatile uint16_t *const adc_bank = analog_read_bank_ptr();
     for (uint32_t i = 0U; i < NUM_KEYS; i++) {
-      sum[i] += matrix_analog_read((uint8_t)i);
+      sum[i] += matrix_convert_adc(adc_bank[i]);
     }
     frames++;
   }
 
+  const uint32_t min_cal_rest =
+      (init_rest > 500U) ? ((uint32_t)init_rest - 500U) : 400U;
   const uint32_t max_cal_rest =
       M_MIN((uint32_t)init_rest + 400U, (uint32_t)ADC_MAX_VALUE);
   for (uint32_t i = 0U; i < NUM_KEYS; i++) {
     uint16_t rest = init_rest;
     if (frames > 0U) {
       const uint32_t mean = (sum[i] + (frames >> 1)) / frames;
-      if (mean < max_cal_rest) {
+      if (mean >= min_cal_rest && mean < max_cal_rest) {
         rest = (uint16_t)mean;
       }
     }
@@ -187,29 +190,30 @@ __attribute__((optimize("O2"))) bool matrix_scan(void) {
   if (do_drift)
     last_drift_ms = now_ms;
 
+  const volatile uint16_t *const adc_bank = analog_read_bank_ptr();
 #if defined(MATRIX_RAPTOR_KEY_MASK)
   const uint64_t raptor_mask = switch_types_raptor_mask();
 #endif
   bool any_travel = false;
 
   for (uint32_t i = 0U; i < NUM_KEYS; i++) {
-    const uint16_t raw = matrix_analog_read((uint8_t)i);
+    const uint16_t raw = matrix_convert_adc(adc_bank[i]);
     const int32_t target_q4 = (int32_t)raw << 4;
     int32_t cur_q4 = (int32_t)adc_ema_q4[i];
     const int32_t err_q4 = target_q4 - cur_q4;
     const uint32_t abs_err_q4 = (uint32_t)(err_q4 < 0 ? -err_q4 : err_q4);
 
     // Rounded symmetric adaptive EMA:
-    // - Fast keypresses (|d| >= MATRIX_FAST_DELTA_COUNTS, 24 cnt): alpha = 1/2
-    // - Medium motion   (|d| >= MATRIX_MED_DELTA_COUNTS,  12 cnt): alpha = 1/4
-    // - Quiet / rest    (|d| <  MATRIX_MED_DELTA_COUNTS,  12 cnt): alpha = 1/16
+    // - Fast keypresses (|d| >= MATRIX_FAST_DELTA_COUNTS, 6 cnt): alpha = 1/2
+    // - Medium motion   (|d| >= MATRIX_MED_DELTA_COUNTS,  3 cnt): alpha = 1/4
+    // - Quiet / rest    (|d| <  MATRIX_MED_DELTA_COUNTS,  3 cnt): alpha = 1/8
     int32_t step_q4;
     if (abs_err_q4 >= (MATRIX_FAST_DELTA_COUNTS << 4)) {
       step_q4 = (err_q4 >= 0) ? ((err_q4 + 1) >> 1) : -((-err_q4 + 1) >> 1);
     } else if (abs_err_q4 >= (MATRIX_MED_DELTA_COUNTS << 4)) {
       step_q4 = (err_q4 >= 0) ? ((err_q4 + 2) >> 2) : -((-err_q4 + 2) >> 2);
     } else {
-      step_q4 = (err_q4 >= 0) ? ((err_q4 + 8) >> 4) : -((-err_q4 + 8) >> 4);
+      step_q4 = (err_q4 >= 0) ? ((err_q4 + 4) >> 3) : -((-err_q4 + 4) >> 3);
     }
     cur_q4 += step_q4;
     if (cur_q4 < 0)
@@ -221,8 +225,10 @@ __attribute__((optimize("O2"))) bool matrix_scan(void) {
     key_matrix[i].adc_filtered = new_adc_filtered;
 
     // Gentle idle rest-baseline drift tracking (handles RGB load / thermal
-    // shifts without ever absorbing an intentional finger press)
-    if (do_drift && !key_matrix[i].is_pressed) {
+    // shifts without ever absorbing an intentional finger press or hovering
+    // finger in active Rapid Trigger state)
+    if (do_drift && !key_matrix[i].is_pressed &&
+        key_matrix[i].key_dir == KEY_DIR_INACTIVE) {
       const uint16_t old_rest = key_matrix[i].adc_rest_value;
       const uint16_t old_span =
           (key_matrix[i].adc_bottom_out_value > old_rest)
@@ -335,7 +341,8 @@ __attribute__((optimize("O2"))) bool matrix_scan(void) {
 #endif
     }
 
-    if (key_matrix[i].distance >= 10U) {
+    if (key_matrix[i].distance >= 4U || key_matrix[i].is_pressed ||
+        key_matrix[i].key_dir != KEY_DIR_INACTIVE) {
       any_travel = true;
     }
 
@@ -344,7 +351,8 @@ __attribute__((optimize("O2"))) bool matrix_scan(void) {
         (actuation->actuation_point > 0U) ? actuation->actuation_point : 1U;
 
     if (bitmap_get(rapid_trigger_disabled, i) || (actuation->rt_down == 0U)) {
-      const uint8_t hyst = (act > 6U) ? 6U : (uint8_t)(act >> 1);
+      const uint8_t hyst =
+          (act > 6U) ? 6U : (uint8_t)M_MAX(1U, (uint32_t)(act >> 1));
       const uint8_t release_pt = (uint8_t)(act - hyst);
       key_matrix[i].key_dir = KEY_DIR_INACTIVE;
       if (key_matrix[i].is_pressed) {
@@ -464,13 +472,16 @@ bool matrix_reset_keys_bottom_out(const uint8_t *keys, uint8_t count) {
     if (timer_elapsed(start) < warmup_ms)
       continue;
 
+    const volatile uint16_t *const adc_bank = analog_read_bank_ptr();
     for (uint32_t j = 0U; j < count; j++) {
-      sum[j] += matrix_analog_read(keys[j]);
+      sum[j] += matrix_convert_adc(adc_bank[keys[j]]);
     }
     frames++;
   }
 
   const uint16_t init_rest = matrix_safe_initial_rest();
+  const uint32_t min_cal_rest =
+      (init_rest > 500U) ? ((uint32_t)init_rest - 500U) : 400U;
   const uint32_t max_cal_rest =
       M_MIN((uint32_t)init_rest + 400U, (uint32_t)ADC_MAX_VALUE);
   for (uint32_t j = 0U; j < count; j++) {
@@ -478,7 +489,7 @@ bool matrix_reset_keys_bottom_out(const uint8_t *keys, uint8_t count) {
     uint16_t rest = init_rest;
     if (frames > 0U) {
       const uint32_t mean = (sum[j] + (frames >> 1)) / frames;
-      if (mean < max_cal_rest) {
+      if (mean >= min_cal_rest && mean < max_cal_rest) {
         rest = (uint16_t)mean;
       }
     } else {

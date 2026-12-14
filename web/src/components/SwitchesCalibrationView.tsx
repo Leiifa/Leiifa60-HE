@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { KEYS_61, KEY_COUNT } from '@/layout/keys61';
 import { SWITCH_TRAVEL_PRESETS, type SwitchTravelMm } from '@/hid';
-import { useStudio } from '@/state/studioStore';
+import { useStudio, useTelemetry } from '@/state/studioStore';
 import { Keyboard61, type KeyVisualMeta } from './Keyboard61';
 import { Icon } from './Icon';
 import {
@@ -24,7 +24,6 @@ export function SwitchesCalibrationView() {
   const {
     source,
     draft,
-    depthsMm,
     dirtyKeys,
     selectedKeys,
     handleKeyClick,
@@ -46,6 +45,7 @@ export function SwitchesCalibrationView() {
     demoKeyPressEnd,
     addToast,
   } = useStudio();
+  const { depthsMm } = useTelemetry();
 
   const isDemo = source === 'demo';
   const [confirmIncompleteSave, setConfirmIncompleteSave] = useState(false);
@@ -124,10 +124,9 @@ export function SwitchesCalibrationView() {
   if (!draft) {
     return (
       <Card>
-        <InfoBox tone="neutral" icon="info" title="LeiifaMLv2 Mode Required">
-          Connect in LeiifaMLv2 mode (
-          <code className="font-mono">373B:1123</code>) to configure per-key switch travel and run
-          guided Hall calibration.
+        <InfoBox tone="neutral" icon="info" title="LeiifaMLv2 mode required">
+          Connect MAD60 HE V2 running LeiifaMLv2 to set per-key switch travel and run guided
+          calibration.
         </InfoBox>
       </Card>
     );
@@ -135,6 +134,7 @@ export function SwitchesCalibrationView() {
 
   const keyCal = draft.keyCal ?? [];
   const savedCount = keyCal.filter((c) => c.isSaved).length;
+  const hasOnboardSwitchTypes = draft.switchTypes !== null;
   const sharedTravel: number | null =
     hasSelection &&
     targets.every((k) => Math.abs(getTravelMm(k) - getTravelMm(targets[0])) < 0.02)
@@ -147,7 +147,9 @@ export function SwitchesCalibrationView() {
     addToast(
       'ok',
       `Assigned ${travelMm.toFixed(1)} mm travel`,
-      `Updated ${targets.length} ${targets.length === 1 ? 'key' : 'keys'} (saved locally & included in JSON backups).`,
+      hasOnboardSwitchTypes
+        ? `Updated ${targets.length} ${targets.length === 1 ? 'key' : 'keys'}. Synced to onboard memory and included in JSON backups.`
+        : `Updated ${targets.length} ${targets.length === 1 ? 'key' : 'keys'}. Saved in browser storage and included in JSON backups.`,
     );
   };
 
@@ -161,7 +163,7 @@ export function SwitchesCalibrationView() {
       addToast(
         'warn',
         `Only ${calDoneCount} of ${calTotalCount} keys pressed`,
-        'Press remaining amber keys to bottom-out first, or click "Save Anyway" to persist now.',
+        'Press the remaining amber keys all the way down first, or click "Save anyway" to save now.',
       );
       return;
     }
@@ -179,11 +181,11 @@ export function SwitchesCalibrationView() {
               <Icon name="warning" size={18} className="text-warn" />
               <div>
                 <div className="text-[14px] font-bold text-ink">
-                  Guided Hall Calibration Active · Browser Keyboard Capture ON
+                  Guided calibration active · Browser keyboard capture on
                 </div>
                 <div className="text-[12px] text-ink/90">
-                  Press each amber highlighted key firmly all the way to bottom-out (turns green).
-                  Your keystrokes are temporarily paused from typing in other apps while calibration is active.
+                  Press each amber key firmly all the way down until it turns green. Normal typing
+                  in this tab is paused while calibration runs.
                 </div>
               </div>
             </div>
@@ -196,12 +198,12 @@ export function SwitchesCalibrationView() {
           </div>
 
           <InfoBox tone="warn" icon="info">
-            <strong>Browser OS Shortcut Notice:</strong> Browsers cannot intercept OS-level
-            shortcuts such as <kbd className="rounded border border-line bg-panel px-1 font-mono text-[11px]">Win</kbd> or{' '}
+            Your browser cannot block operating system shortcuts such as{' '}
+            <kbd className="rounded border border-line bg-panel px-1 font-mono text-[11px]">Win</kbd>{' '}
+            or{' '}
             <kbd className="rounded border border-line bg-panel px-1 font-mono text-[11px]">Alt+Tab</kbd>{' '}
-            during full-board calibration. Press <code className="font-mono">Win</code> briefly on
-            its own (not combined with other keys) or use per-key selection when calibrating
-            swapped switches.
+            during full-board calibration. Press <code className="font-mono">Win</code> briefly by
+            itself, or select individual keys when calibrating swapped switches.
           </InfoBox>
         </div>
       )}
@@ -250,7 +252,7 @@ export function SwitchesCalibrationView() {
                 onClick={() => setSelectedKeys(flaggedKeys)}
                 className="rounded-md border border-warn-border bg-warn-bg/60 px-2.5 py-1 font-medium text-warn hover:bg-warn-bg cursor-pointer"
               >
-                Select Flagged ({flaggedKeys.length})
+                Select flagged ({flaggedKeys.length})
               </button>
             )}
             <button
@@ -284,9 +286,10 @@ export function SwitchesCalibrationView() {
         <Card className="lg:col-span-3 flex flex-col gap-3">
           {calibration?.active ? (
             <>
-              <CardTitle icon="rapid">Live Calibration Depth Feed</CardTitle>
+              <CardTitle icon="rapid">Live calibration depth</CardTitle>
               <p className="text-[12px] text-muted">
-                Keys turn green once pressed past 70% travel. Use your mouse to click Finish &amp; Save.
+                Keys turn green after passing 70% travel. Click Finish &amp; save with your mouse
+                when done.
               </p>
               <div className="flex flex-col gap-2 rounded-lg border border-line-subtle bg-field p-3">
                 {liveCalRows.map((row) => {
@@ -333,11 +336,15 @@ export function SwitchesCalibrationView() {
             <>
               <CardTitle
                 icon="switch"
-                subtitle="Assign exact physical travel per key for mixed-switch boards. Saved locally in your browser and included in JSON backups."
+                subtitle={
+                  hasOnboardSwitchTypes
+                    ? 'Match each key to the travel of its installed magnetic switch. Syncs to onboard memory on LeiifaMLv2 v2.10+ and saves in JSON backups.'
+                    : 'Match each key to the travel of its installed magnetic switch. Saves in browser storage and in JSON backups.'
+                }
                 action={
                   <div className="flex flex-wrap items-center justify-end gap-1.5">
-                    <StatusPill tone="neutral" dot={false}>
-                      Browser Local
+                    <StatusPill tone={hasOnboardSwitchTypes ? 'ok' : 'neutral'} dot={false}>
+                      {hasOnboardSwitchTypes ? 'Synced onboard' : 'Browser local'}
                     </StatusPill>
                     <StatusPill tone={hasSelection ? 'accent' : 'neutral'} dot={false}>
                       {hasSelection
@@ -349,7 +356,7 @@ export function SwitchesCalibrationView() {
                   </div>
                 }
               >
-                Physical Switch Travel (3.4 / 3.5 / 4.0 mm)
+                Physical switch travel
               </CardTitle>
 
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
@@ -398,13 +405,13 @@ export function SwitchesCalibrationView() {
             action={
               <div className="flex items-center gap-1.5">
                 <StatusPill tone="accent" dot={false}>
-                  Writes to Flash
+                  Writes to memory
                 </StatusPill>
-                <HelpDot title="Uses LeiifaMLv2 commands 0xE8 (reset calibration) and 0xE9 (read calibration status) to write Hall sensor spans to MCU flash." />
+                <HelpDot title="Resets and saves resting and bottom-out magnetic sensor range in onboard keyboard memory." />
               </div>
             }
           >
-            Guided Key Calibration
+            Guided key calibration
           </CardTitle>
 
           {calibration?.active ? (
@@ -417,9 +424,9 @@ export function SwitchesCalibrationView() {
                 </span>
               </div>
               <p className="text-[12.5px] text-body leading-relaxed">
-                Press each highlighted key firmly to bottom-out 1–2 times, then click{' '}
-                <strong className="text-ink">Finish &amp; Save</strong> to write calibrated Hall
-                spans to flash.
+                Press each highlighted key firmly to the bottom 1 or 2 times, then click{' '}
+                <strong className="text-ink">Finish &amp; save</strong> to store the calibrated
+                sensor range.
               </p>
               <div className="mt-auto flex items-center gap-2 pt-2">
                 <Button
@@ -429,8 +436,8 @@ export function SwitchesCalibrationView() {
                   onClick={handleFinishCalibration}
                 >
                   {confirmIncompleteSave
-                    ? `Save Anyway (${calDoneCount}/${calTotalCount})`
-                    : 'Finish & Save'}
+                    ? `Save anyway (${calDoneCount}/${calTotalCount})`
+                    : 'Finish & save'}
                 </Button>
                 <Button
                   variant="secondary"
@@ -443,17 +450,17 @@ export function SwitchesCalibrationView() {
           ) : (
             <>
               <p className="text-[12.5px] text-body leading-relaxed">
-                Recalibrates each switch&apos;s resting and bottom-out magnetic range so swapped
-                switches read exact millimeter depth.
+                Measures each switch&apos;s resting and bottom-out magnetic range so swapped
+                switches read accurate millimeter depth.
               </p>
               <div className="rounded-lg border border-line-subtle bg-field px-3 py-1">
                 <SpecRow
-                  label="Calibrated Keys"
+                  label="Calibrated keys"
                   value={`${savedCount} / ${KEY_COUNT}`}
                   mono
                 />
                 <SpecRow
-                  label="Flagged / Unsaved"
+                  label="Flagged or unsaved"
                   value={`${flaggedKeys.length}`}
                   mono
                   last
@@ -466,8 +473,8 @@ export function SwitchesCalibrationView() {
                     icon="switch"
                     onClick={() => void startCalibration(targets)}
                   >
-                    Calibrate {targets.length} Selected{' '}
-                    {targets.length === 1 ? 'Key' : 'Keys'}
+                    Calibrate {targets.length} selected{' '}
+                    {targets.length === 1 ? 'key' : 'keys'}
                   </Button>
                 ) : flaggedKeys.length > 0 ? (
                   <Button
@@ -475,8 +482,8 @@ export function SwitchesCalibrationView() {
                     icon="switch"
                     onClick={() => void startCalibration(flaggedKeys)}
                   >
-                    Calibrate {flaggedKeys.length} Flagged{' '}
-                    {flaggedKeys.length === 1 ? 'Key' : 'Keys'}
+                    Calibrate {flaggedKeys.length} flagged{' '}
+                    {flaggedKeys.length === 1 ? 'key' : 'keys'}
                   </Button>
                 ) : null}
                 <Button
@@ -488,7 +495,7 @@ export function SwitchesCalibrationView() {
                   icon="keyboard"
                   onClick={() => void startCalibration()}
                 >
-                  Calibrate All 61 Keys
+                  Calibrate all 61 keys
                 </Button>
               </div>
             </>

@@ -74,11 +74,35 @@ bool deferred_action_push(const deferred_action_t *action) {
 
   deferred_action_t *slot = &queue[queue_size++];
   *slot = *action;
-  slot->ticks = CURRENT_PROFILE.tick_rate;
+  slot->ticks = (uint8_t)M_MAX(1U, (uint32_t)CURRENT_PROFILE.tick_rate);
 
   queue_lock = false;
 
   return true;
+}
+
+bool deferred_action_cancel(uint8_t key, uint8_t keycode, uint8_t type) {
+  if (queue_lock || queue_size == 0)
+    return false;
+
+  queue_lock = true;
+
+  bool cancelled = false;
+  for (uint32_t i = 0; i < queue_size; i++) {
+    if (queue[i].key == key && queue[i].keycode == keycode &&
+        queue[i].type == type) {
+      if (i + 1 < queue_size) {
+        memmove(&queue[i], &queue[i + 1],
+                sizeof(deferred_action_t) * (queue_size - i - 1));
+      }
+      queue_size--;
+      cancelled = true;
+      break;
+    }
+  }
+
+  queue_lock = false;
+  return cancelled;
 }
 
 void deferred_action_process(void) {
@@ -105,7 +129,8 @@ void deferred_action_process(void) {
   // the queue can be unlocked before executing callbacks.
   uint32_t action_count = 0;
   uint32_t remaining_count = 0;
-  const uint8_t max_ticks = CURRENT_PROFILE.tick_rate;
+  const uint8_t max_ticks =
+      (uint8_t)M_MAX(1U, (uint32_t)CURRENT_PROFILE.tick_rate);
 
   for (uint32_t i = 0; i < queue_size; i++) {
     deferred_action_t action = queue[i];

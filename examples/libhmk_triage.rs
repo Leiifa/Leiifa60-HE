@@ -392,8 +392,8 @@ fn run_bench(dev: &LibhmkDevice, rtt_n: usize, sweeps: usize) -> Result<()> {
             }
         }
     }
-    for i in 0..NUM_KEYS {
-        if has_nz[i] {
+    for (i, &nz) in has_nz.iter().enumerate() {
+        if nz {
             nonzero_dist.push(format!("{} ({i})", key_name(i)));
         }
     }
@@ -427,8 +427,7 @@ fn run_bench(dev: &LibhmkDevice, rtt_n: usize, sweeps: usize) -> Result<()> {
     let mut rest_min = f64::INFINITY;
     let mut rest_max = 0.0f64;
 
-    for i in 0..NUM_KEYS {
-        let vals = &adcs[i];
+    for (i, vals) in adcs.iter().enumerate() {
         let mn = *vals.iter().min().unwrap();
         let mx = *vals.iter().max().unwrap();
         let sp = mx.saturating_sub(mn);

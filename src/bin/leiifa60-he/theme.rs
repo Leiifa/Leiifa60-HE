@@ -107,8 +107,7 @@ pub fn set_accent(hex: u32) {
     let clean = hex & 0x00ff_ffff;
     CURRENT_ACCENT.store(clean, Ordering::Relaxed);
     if let Some(path) = accent_config_path() {
-        if let Some(parent) = path.parent() { let _ = std::fs::create_dir_all(parent); }
-        let _ = std::fs::write(path, format!("#{clean:06X}\n"));
+        let _ = madctl::iap::atomic_write(&path, format!("#{clean:06X}\n").as_bytes());
     }
 }
 

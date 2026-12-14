@@ -40,12 +40,12 @@ impl PickerSection {
     pub fn index(self) -> usize { self as usize }
     pub fn title(self) -> &'static str {
         match self {
-            Self::Basic => "Basic Characters",
-            Self::Extended => "Extended Characters",
+            Self::Basic => "Basic characters",
+            Self::Extended => "Extended keys",
             Self::Functions => "Functions",
-            Self::Media => "Media and Audio control",
+            Self::Media => "Media and audio",
             Self::Mouse => "Mouse",
-            Self::Macros => "Macros (M1–M16)",
+            Self::Macros => "Macros M1-M16",
         }
     }
 }
@@ -213,7 +213,7 @@ pub fn layers_rail(app: &Leiifa, cx: &mut Cx) -> Div {
                 }));
             if active { pill.bg(rgb(PANEL_HI)) } else { fx::hover_bg(pill, format!("layer-{}", layer as usize), Some(SURFACE_CHROME), PANEL_HI, true) }
         }))
-        .child(mono("4 layers · HE 1.01", 10.5, FontWeight::NORMAL, FAINT).pt_2().line_height(px(15.)))
+        .child(mono("4 layers · Stock HE 1.01", 10.5, FontWeight::NORMAL, FAINT).pt_2().line_height(px(15.)))
 }
 
 /// Top-level Remap & Macros two-card layout below the keyboard.
@@ -249,7 +249,7 @@ fn remap_keys_body(mut c: Div, app: &Leiifa, cx: &mut Cx) -> Div {
 
     c = c
         .child(card_title("Remap keys", false, true))
-        .child(body_text("Select a key on the keyboard above, then click any binding on the right to remap it on the active layer. Or pick a preset below.", true));
+        .child(body_text("Select a key on the keyboard above, then click a binding on the right to remap it on this layer. You can also pick a preset below.", true));
 
     if loaded && sel_n > 0 {
         let summary_el: AnyElement = if sel_n == 1 {
@@ -257,7 +257,7 @@ fn remap_keys_body(mut c: Div, app: &Leiifa, cx: &mut Cx) -> Div {
             let code = app.draft().map_or(0, |d| d.keymap.layers[layer as usize][i]);
             row()
                 .justify_between().gap_2()
-                .child(txt(format!("{}  →  {}", draft::key_name(i), keymap::describe(code)), 12.5, FontWeight::BOLD, accent()))
+                .child(txt(format!("{} mapped to {}", draft::key_name(i), keymap::describe(code)), 12.5, FontWeight::BOLD, accent()))
                 .child(mono(format!("{code:#06X}"), 10.5, FontWeight::NORMAL, MUTED).flex_none().px(px(6.)).py(px(2.)).rounded_sm().bg(rgb(PANEL)).border_1().border_color(rgb(LINE_SUBTLE)))
                 .into_any_element()
         } else {
@@ -304,9 +304,9 @@ fn remap_keys_body(mut c: Div, app: &Leiifa, cx: &mut Cx) -> Div {
 
     c.child(div().pt_1().child(caps_label("SELECT A PRESET")))
         .child(rows)
-        .when(!is_base_layer, |d| d.child(small_text("Dvorak, Colemak and Workman apply to base layers (Win Base / Mac Base). Default restores this Fn layer.")))
+        .when(!is_base_layer, |d| d.child(small_text("Dvorak, Colemak, and Workman apply to Win Base and Mac Base. Default restores this Fn layer.")))
         .child(div().flex_1())
-        .child(small_text("Keymap changes stay in your draft until Apply changes."))
+        .child(small_text("Keymap changes stay in your draft until you click Apply changes."))
 }
 
 fn macro_step_btn(
@@ -386,7 +386,7 @@ fn macros_body(mut c: Div, app: &Leiifa, cx: &mut Cx) -> Div {
     // Insert mode selector + "+ Delay"
     c = c.child(
         row().gap(px(4.))
-            .child(txt("Click key →", 11.0, FontWeight::NORMAL, MUTED))
+            .child(txt("Add mode", 11.0, FontWeight::NORMAL, MUTED))
             .children([("mm-tap", "Tap", MacroAddMode::Tap), ("mm-dn", "Down", MacroAddMode::Down), ("mm-up", "Up", MacroAddMode::Up)].map(|(id, lbl, mode)| {
                 let on = app.macro_add_mode == mode;
                 div()
@@ -412,7 +412,7 @@ fn macros_body(mut c: Div, app: &Leiifa, cx: &mut Cx) -> Div {
         vec![
             inset_box()
                 .rounded_md().text_size(px(12.)).line_height(px(18.)).text_color(rgb(MUTED))
-                .child(format!("M{} is empty. Click any basic key or mouse button on the right to record steps, or add a delay.", slot + 1))
+                .child(format!("M{} is empty. Click any basic key or mouse button on the right to add steps, or click + Delay.", slot + 1))
                 .into_any_element(),
         ]
     } else {
@@ -488,7 +488,7 @@ fn picker_card(app: &Leiifa, cx: &mut Cx) -> Div {
         .child(
             div().flex_1().min_w_0().text_size(px(14.))
                 .text_color(rgb(if app.remap_search.is_empty() && !search_focused { MUTED } else { TEXT }))
-                .child(search_display(&app.remap_search, search_focused, "Search for a character")),
+                .child(search_display(&app.remap_search, search_focused, "Search for a key")),
         )
         .when(!app.remap_search.is_empty(), |d| {
             d.child(
@@ -571,7 +571,7 @@ fn picker_card(app: &Leiifa, cx: &mut Cx) -> Div {
     card()
         .min_h(px(360.)).p_5().gap_3()
         .child(search_bar)
-        .when(in_macro_tab, |d| d.child(small_text("Macros tab active: click any Basic, Extended or Mouse key below to append it to the selected macro.")))
+        .when(in_macro_tab, |d| d.child(small_text("Macros tab active. Click any Basic, Extended, or Mouse key below to add it to this macro.")))
         .child(col().id("rm-picker-scroll").gap_2().w_full().max_h(px(380.)).overflow_y_scroll().children(sections_el))
 }
 
@@ -599,7 +599,7 @@ pub fn inline_keycode_picker(
                 .child(
                     div().flex_1().text_size(px(12.))
                         .text_color(rgb(if app.adv_key_search.is_empty() && !app.adv_key_search_active { MUTED } else { TEXT }))
-                        .child(search_display(&app.adv_key_search, app.adv_key_search_active, "Filter keycodes…")),
+                        .child(search_display(&app.adv_key_search, app.adv_key_search_active, "Filter keys...")),
                 )
                 .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
                     cx.stop_propagation();

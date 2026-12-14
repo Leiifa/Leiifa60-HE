@@ -82,6 +82,20 @@ bool deferred_action_push(const deferred_action_t *action);
 void deferred_action_process(void);
 
 /**
+ * @brief Cancel one pending deferred action matching (key, keycode, type)
+ *
+ * Used by DKS when releasing or replacing a binding whose deferred PRESS has
+ * not yet executed, preventing a no-op unregister followed by a stuck key.
+ *
+ * @param key Key index
+ * @param keycode Keycode associated with the action
+ * @param type Deferred action type
+ *
+ * @return true if a matching pending action was found and cancelled
+ */
+bool deferred_action_cancel(uint8_t key, uint8_t keycode, uint8_t type);
+
+/**
  * @brief Flush pending release actions and discard pending press/tap actions
  *
  * Called when clearing active advanced keys (e.g. profile switch or reload) so

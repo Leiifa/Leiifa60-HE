@@ -21,152 +21,152 @@ impl Topic {
 
     pub fn help(self) -> Help {
         let (title, text): (&'static str, &'static [&'static str]) = match self {
-            Self::Actuation => ("Actuation Point", &[
+            Self::Actuation => ("Actuation point", &[
                 "Sets how far a key must travel before it registers.",
-                "Use 0.3–1.0 mm for fast competitive response, or 1.2–2.0 mm for comfortable everyday typing.",
+                "Use 0.3 to 1.0 mm for fast game input, or 1.2 to 2.0 mm for everyday typing.",
             ]),
             Self::RapidTrigger => ("Rapid Trigger", &[
-                "Dynamically resets a key the instant it lifts and re-actuates the instant it presses back down.",
-                "Ideal for movement keys like WASD; keep it off on keys you rest on or hold steadily.",
+                "Resets a key as soon as it moves up and presses it again as soon as it moves down.",
+                "Use it on movement keys like WASD. Keep it off on keys you rest your fingers on or hold steady.",
             ]),
-            Self::RtSensitivity => ("Rapid Trigger Sensitivity", &[
-                "Distance a key must move up to release and down to press again once past its actuation point.",
-                "Start around 0.2–0.4 mm, then lower it for a sharper response as needed.",
+            Self::RtSensitivity => ("Rapid Trigger sensitivity", &[
+                "Sets how far a key must move up to release and down to press again once it passes the actuation point.",
+                "Start around 0.2 to 0.4 mm, then lower it if you want shorter travel.",
             ]),
-            Self::RtSplit => ("Split Press & Release", &[
-                "Set independent travel distances for downward actuation and upward release.",
-                "A slightly larger release distance helps prevent accidental resets while holding a key.",
+            Self::RtSplit => ("Split press and release", &[
+                "Sets separate travel distances for pressing down and releasing up.",
+                "A slightly larger release distance helps prevent accidental resets while you hold a key.",
             ]),
             Self::Deadzone => ("Deadzones", &[
-                "Buffers ignored at the top and bottom of key travel to filter out light resting touches and bottom-out wobble.",
-                "Raise the top deadzone to prevent stray presses, or the bottom deadzone to stop Rapid Trigger chatter at full press.",
+                "Ignores small movement at the top and bottom of key travel to filter out resting fingers and bottom-out wobble.",
+                "Raise the top deadzone to stop stray presses, or raise the bottom deadzone to stop Rapid Trigger chatter at full press.",
             ]),
-            Self::Competitive => ("Competitive Mode", &[
-                "Prioritizes raw input speed with finer 0.01 mm actuation and Rapid Trigger steps across the board.",
-                "Best suited for ultra-low thresholds where maximum sensor resolution matters.",
+            Self::Competitive => ("Competitive mode", &[
+                "Uses finer 0.01 mm actuation and Rapid Trigger steps across the whole keyboard.",
+                "Enable it when you want the smallest available sensor steps.",
             ]),
-            Self::FalseTouch => ("False-Touch Prevention", &[
-                "Filters sensor noise near full press so desk vibrations or switch wobble never cause unintended inputs.",
-                "Leave off for the most raw, unfiltered response.",
+            Self::FalseTouch => ("False-touch prevention", &[
+                "Filters sensor noise near full press so desk bumps and switch wobble do not cause stray inputs.",
+                "Leave it off for unfiltered sensor readings.",
             ]),
-            Self::VisualFeedback => ("Live Key Travel", &[
-                "Displays real-time press depth for selected keys straight from the magnetic sensors.",
-                "Keys highlight as they cross the actuation line so you can dial in thresholds by feel.",
+            Self::VisualFeedback => ("Live key travel", &[
+                "Shows real-time press depth for selected keys straight from the magnetic key sensors.",
+                "Each key highlights when it crosses the actuation line.",
             ]),
-            Self::SwitchSelector => ("Switch Selector", &[
-                "Assigns the magnetic switch fitted under each key so sensor readings map accurately to millimeters.",
+            Self::SwitchSelector => ("Switch selector", &[
+                "Matches each key to the magnetic switch installed under it so sensor readings convert accurately to millimeters.",
                 "After changing a switch type, save your changes and calibrate those keys.",
             ]),
-            Self::PickSwitch => ("Switch Model & Travel", &[
-                "Match each key to the exact magnetic switch installed, or choose a profile with the same total travel.",
-                "Accurate travel matching ensures every actuation and Rapid Trigger distance reads true.",
+            Self::PickSwitch => ("Switch model and travel", &[
+                "Pick the exact magnetic switch installed under each key, or pick a profile with the same total travel.",
+                "Matching the total travel keeps actuation and Rapid Trigger distances accurate.",
             ]),
-            Self::Calibration => ("Calibration", &[
-                "Records each switch's resting and bottom-out positions so distance readings stay accurate after swapping switches.",
-                "Press each highlighted key firmly to the bottom 2–3 times, then finish to save.",
+            Self::Calibration => ("Switch calibration", &[
+                "Records each switch's resting and bottom-out positions so millimeter readings stay accurate after swapping switches.",
+                "Press each highlighted key all the way down 2 to 3 times, then finish to save.",
             ]),
-            Self::CheckSwitches => ("Switch Travel Check", &[
-                "Press keys fully down to flag switches whose magnetic travel differs from the factory baseline.",
-                "Use flagged keys as a quick reference before assigning a matching switch profile.",
+            Self::CheckSwitches => ("Switch travel check", &[
+                "Press keys all the way down to spot switches whose magnetic travel differs from the factory baseline.",
+                "Use flagged keys as a guide before you assign a switch profile.",
             ]),
             Self::Lighting => ("Lighting", &[
-                "Choose a backlight effect, tune brightness and speed, or paint individual keys in Custom mode.",
-                "The live board preview updates as you edit; save when your setup is ready.",
+                "Pick a backlight effect, adjust brightness and speed, or paint individual keys in Custom mode.",
+                "The keyboard preview updates as you edit. Save when your setup is ready.",
             ]),
-            Self::LightingEffect => ("Backlight Effects", &[
-                "Switch between built-in ambient and reactive animations, or select Custom to display your per-key colors.",
-                "Dynamic effects follow your chosen speed and primary color.",
+            Self::LightingEffect => ("Backlight effects", &[
+                "Switch between built-in ambient and reactive animations, or pick Custom to show per-key colors.",
+                "Animated effects use your chosen speed and primary color.",
             ]),
-            Self::LightingControls => ("Brightness, Speed & Color", &[
-                "Adjust overall LED brightness, animation speed, and the primary RGB color used by effects.",
+            Self::LightingControls => ("Brightness, speed, and color", &[
+                "Adjust LED brightness, animation speed, and the primary RGB color for effects.",
                 "Keeping brightness moderate helps maintain steady USB power on hubs and long cables.",
             ]),
-            Self::CustomColors => ("Per-Key RGB", &[
-                "Select keys on the board to assign individual RGB colors or switch specific LEDs off.",
-                "Shown whenever lighting is set to Custom mode.",
+            Self::CustomColors => ("Per-key RGB", &[
+                "Select keys on the keyboard to assign individual colors or turn specific LEDs off.",
+                "Per-key colors appear when lighting is set to Custom mode.",
             ]),
             Self::Layers => ("Layers", &[
-                "Expand your 60% layout with Base and Fn layers for arrows, F-keys, and system shortcuts.",
-                "Transparent keys on an Fn layer pass straight through to the base layer underneath.",
+                "Use Base and Fn layers to fit arrows, F-keys, and system shortcuts onto your 60% layout.",
+                "Transparent keys on an Fn layer pass through to the base layer underneath.",
             ]),
-            Self::Remap => ("Key Remapping", &[
-                "Reassign any key across 4 layers by picking or dragging keycodes onto the board, or applying a layout preset.",
+            Self::Remap => ("Key remapping", &[
+                "Reassign any key across 4 layers by clicking or dragging bindings onto the keyboard, or by applying a layout preset.",
                 "Right-click any key to reset it to default.",
             ]),
             Self::Macros => ("Macros", &[
-                "Record timed sequences of key presses, releases, and delays, then bind them to any key.",
-                "Pick a slot, build your sequence in order, and save to store it onboard.",
+                "Build timed sequences of key presses, releases, and delays, then bind them to any key.",
+                "Pick a slot, add your steps in order, and save to store the macro in onboard memory.",
             ]),
-            Self::Advanced => ("Advanced Keys", &[
-                "Configure Rappy Snappy, Snappy Tappy (SOCD), Dynamic Keystroke (DKS), Mod Tap, and Toggle Key.",
-                "Bind multiple actions to press depth, tap vs. hold, or opposing key pairs for sharper control.",
+            Self::Advanced => ("Advanced keys", &[
+                "Set up Rappy Snappy, Snappy Tappy, Dynamic Keystroke, Mod Tap, and Toggle Key.",
+                "Assign multiple actions by press depth, tap and hold timing, or opposing key pairs.",
             ]),
-            Self::KeyboardSwitches => ("Hardware Toggles", &[
-                "Control onboard keyboard modes including NKRO, Win Lock, Mac Mode, and WASD / Arrow Swap.",
+            Self::KeyboardSwitches => ("Hardware toggles", &[
+                "Control onboard keyboard toggles including NKRO, Win Lock, Mac Mode, and WASD arrow swap.",
             ]),
-            Self::Nkro => ("N-Key Rollover (NKRO)", &[
+            Self::Nkro => ("N-key rollover", &[
                 "Registers unlimited simultaneous keypresses over USB for gaming and fast typing.",
-                "Turn off (6KRO) only for older BIOS screens or KVM switches that require 6-key rollover.",
+                "Turn off to use 6-key rollover only for older BIOS screens or KVM switches.",
             ]),
             Self::WinLock => ("Win Lock", &[
-                "Disables the Windows key so accidental taps never interrupt your game.",
-                "Also toggleable directly on the board with Fn + Left Win.",
+                "Disables the Windows key so accidental taps do not interrupt your game.",
+                "You can also toggle it on the keyboard with Fn + Left Win.",
             ]),
             Self::MacMode => ("Mac Mode", &[
-                "Swaps Left Win and Left Alt for macOS Command placement and activates Mac media shortcuts.",
-                "Also toggleable directly on the board with Fn + M.",
+                "Swaps Left Win and Left Alt for macOS Command placement and enables Mac media shortcuts.",
+                "You can also toggle it on the keyboard with Fn + M.",
             ]),
-            Self::WasdSwap => ("WASD / Arrow Swap", &[
-                "Swaps W, A, S, D with the Up, Left, Down, and Right arrow keys.",
-                "Also toggleable directly on the board with Fn + Right Shift.",
+            Self::WasdSwap => ("WASD and arrow swap", &[
+                "Swaps W, A, S, and D with the Up, Left, Down, and Right arrow keys.",
+                "You can also toggle it on the keyboard with Fn + Right Shift.",
             ]),
-            Self::Backups => ("Backups & Restore", &[
+            Self::Backups => ("Backups and restore", &[
                 "Export all profiles, lighting, keymaps, macros, and switch settings to a single backup file.",
-                "Preview any backup's contents before restoring it to your keyboard.",
+                "Inspect any backup before restoring it to your keyboard.",
             ]),
             Self::TachyonMode => ("Tachyon Mode", &[
-                "Freezes RGB animations to eliminate LED update overhead for the most consistent competitive scan latency.",
-                "Static key lighting stays lit—turn Tachyon off anytime to resume moving effects.",
+                "Pauses RGB animations to remove LED update overhead during play.",
+                "Static key lighting stays lit. Turn Tachyon Mode off anytime to resume animated effects.",
             ]),
             Self::ContinuousRt => ("Continuous Rapid Trigger", &[
-                "Keeps Rapid Trigger active all the way until a key fully returns to rest, rather than stopping above actuation.",
-                "Enable for the fastest counter-strafing and repeat inputs.",
+                "Keeps Rapid Trigger active until a key returns all the way to rest, rather than stopping above the actuation point.",
+                "Enable it for fast repeated taps and counter-strafing.",
             ]),
-            Self::CustomProfiles => ("Onboard Profiles (P1–P4)", &[
-                "Store 4 independent setups in onboard memory—each with its own actuation, Rapid Trigger, keymap, advanced keys, and gamepad layout.",
-                "Switch profiles instantly, duplicate a favorite as a starting point, or reset one to defaults.",
+            Self::CustomProfiles => ("Onboard profiles P1 to P4", &[
+                "Store 4 separate setups in onboard memory. Each profile holds its own actuation, Rapid Trigger, keymap, advanced keys, and gamepad layout.",
+                "Switch profiles anytime, copy one as a starting point, or reset a profile to defaults.",
             ]),
-            Self::CustomLayers => ("Layers (Main & Fn)", &[
-                "Use Main Layer for everyday typing and add up to 3 Fn layers for arrows, F-keys, and media controls.",
-                "Transparent keys on any Fn layer automatically fall through to the Main Layer underneath.",
+            Self::CustomLayers => ("Main and Fn layers", &[
+                "Use the Main Layer for everyday typing and add up to 3 Fn layers for arrows, F-keys, and media controls.",
+                "Transparent keys on an Fn layer fall through to the Main Layer underneath.",
             ]),
-            Self::LayeredRgb => ("Lighting Studio", &[
-                "Combine a Base Layer (static, gradient, or per-key paint) with up to 4 stackable Effect Layers, including Live RT Glow.",
-                "Start from a preset or fine-tune each layer's speed, direction, blend mode, and colors.",
+            Self::LayeredRgb => ("Layered lighting", &[
+                "Combine a Base Layer with up to 4 Effect Layers, including RT Glow.",
+                "Start from a preset or adjust each layer's speed, direction, blend mode, and colors.",
             ]),
-            Self::LightingIndicators => ("Caps Lock & Fn Indicators", &[
-                "Lights Caps Lock whenever host Caps Lock is active, and highlights mapped keys while holding Fn 1, Fn 2, or Fn 3.",
-                "Choose a single layer color or automatic Smart Groups (Arrows/Nav, F-Keys, Media, Profiles/Sys) with optional Active Profile highlight and Tachyon-safe event updates.",
+            Self::LightingIndicators => ("Caps Lock and Fn indicators", &[
+                "Lights Caps Lock while system Caps Lock is active, and highlights mapped keys while you hold Fn 1, Fn 2, or Fn 3.",
+                "Choose a single layer color or Smart Groups for Navigation, F-Keys, Media, and System keys. You can also highlight the active profile and show indicators in Tachyon Mode.",
             ]),
-            Self::BrightnessCap => ("Brightness Cap", &[
-                "Caps global brightness at 70% by default to keep USB power rock-solid on hubs and longer cables.",
-                "Unlock 100% on a direct, high-power USB-C port; switch back to 70% if you ever notice flicker.",
+            Self::BrightnessCap => ("Brightness cap", &[
+                "Caps global brightness at 70% by default to keep USB power steady on hubs and long cables.",
+                "Unlock 100% on a direct, high-power USB-C port. Switch back to 70% if you notice flicker.",
             ]),
-            Self::GamepadAnalog => ("Analog Gamepad", &[
-                "Maps magnetic key travel to smooth Xbox controller sticks and triggers for gradual steering, walking, and throttle control.",
-                "Assign keys directly or use a quick preset, then shape the feel with the response curve.",
+            Self::GamepadAnalog => ("Analog gamepad", &[
+                "Maps magnetic key travel to Xbox controller sticks and triggers for gradual steering, walking, and throttle control.",
+                "Assign keys directly or use a preset, then adjust the response curve.",
             ]),
-            Self::PollingRate => ("USB Polling Rate", &[
-                "Choose 8000 Hz (0.125 ms) for minimum latency, or 1000 Hz (1 ms) for legacy BIOS and KVM compatibility.",
-                "Reboot the keyboard after changing this setting for the new rate to take effect.",
+            Self::PollingRate => ("USB polling rate", &[
+                "Choose 8000 Hz at 0.125 ms for lowest latency, or 1000 Hz at 1 ms for older BIOS and KVM compatibility.",
+                "Reboot the keyboard after changing this setting so the new rate takes effect.",
             ]),
-            Self::CustomCalibration => ("Switch Calibration", &[
-                "Measures exact rest and bottom-out points for every magnetic switch so millimeter readings stay precise.",
-                "Calibrate just your swapped or flagged keys—or the full board—while normal typing is safely paused.",
+            Self::CustomCalibration => ("Switch calibration", &[
+                "Measures the rest and bottom-out points for each magnetic switch so millimeter readings stay accurate.",
+                "Calibrate only your swapped or flagged keys, or calibrate all 61 keys. Normal typing is paused until you finish.",
             ]),
-            Self::FirmwareUpdater => ("Firmware Updater", &[
-                "LeiifaMLv2 firmware is built right into this app—install or update over USB-C anytime without needing extra files, or load a standalone .bin with \"Load .bin…\".",
-                "Use \"Check for Updates\" to check GitHub Releases on demand and download verified updates in one click. Built-in factory recovery stays untouched while flashing completes.",
+            Self::FirmwareUpdater => ("Firmware updater", &[
+                "LeiifaMLv2 firmware is built into Leiifa60 HE. Install or update over USB-C without extra files, or load a standalone .bin file with \"Load .bin...\".",
+                "Click \"Check for updates\" to check GitHub Releases on demand and download verified updates in one click. Factory recovery stays untouched during updates.",
             ]),
         };
         Help { title, text, unverified: None }
@@ -183,59 +183,59 @@ pub struct GuideSummary {
 #[allow(dead_code)]
 pub const GUIDES: &[GuideSummary] = &[
     GuideSummary {
-        title: "Performance & Rapid Trigger",
-        summary: "Dial in actuation depth, instant reset sensitivity, and onboard gaming profiles.",
+        title: "Performance and Rapid Trigger",
+        summary: "Set actuation depth, reset sensitivity, and onboard gaming profiles.",
         bullets: &[
-            "Actuation Point sets how far a key must travel to register: 1.2–2.0 mm suits typing; 0.3–1.0 mm suits fast games.",
-            "Rapid Trigger releases a key the instant your finger lifts and re-actuates the instant it dips—ideal for movement keys like WASD.",
-            "Continuous Rapid Trigger keeps Rapid Trigger active all the way until the key fully returns to rest.",
-            "Store 4 independent setups in Profiles P1–P4 and press Save (or Ctrl+S) to write changes onboard.",
+            "Actuation point sets how far a key must travel to register. Use 1.2 to 2.0 mm for typing, or 0.3 to 1.0 mm for fast games.",
+            "Rapid Trigger releases a key as soon as your finger lifts and presses it again as soon as your finger moves down. It works well on movement keys like WASD.",
+            "Continuous Rapid Trigger keeps Rapid Trigger active until the key returns all the way to rest.",
+            "Store 4 separate setups in Profiles P1 to P4 and press Save or Ctrl+S to write changes to onboard memory.",
         ],
     },
     GuideSummary {
-        title: "Switch Travel & Calibration",
-        summary: "Match each key's switch travel and calibrate swapped switches for millimeter accuracy.",
+        title: "Switch travel and calibration",
+        summary: "Match each key's switch travel and calibrate swapped switches for accurate millimeter readings.",
         bullets: &[
-            "Assign the matching switch travel (such as 3.4 mm, 3.5 mm, or 4.0 mm) for swapped keys so every distance reads true.",
-            "Calibration captures each switch's rest and bottom-out points—run just swapped or flagged keys, or all 61 anytime.",
-            "Press each highlighted key firmly to the bottom until it turns green, then save; typing is safely paused during calibration.",
+            "Assign the matching switch travel, such as 3.4 mm, 3.5 mm, or 4.0 mm, for swapped keys so every distance reads accurately.",
+            "Calibration records each switch's rest and bottom-out points. Run it on swapped keys, flagged keys, or all 61 keys.",
+            "Press each highlighted key all the way down until it turns green, then save. Normal typing is paused during calibration.",
         ],
     },
     GuideSummary {
-        title: "Lighting Studio & Tachyon",
-        summary: "Stack per-key colors and reactive layers, configure Caps/Fn indicators, or freeze animations for competitive focus.",
+        title: "Layered lighting and Tachyon Mode",
+        summary: "Stack per-key colors and reactive layers, configure Caps Lock and Fn indicators, or pause animations.",
         bullets: &[
-            "Start from a preset or combine a Base Layer with up to 4 Effect Layers, including Live RT Glow.",
-            "Use LeiifaMLv2 Indicators to light Caps Lock and highlight mapped Fn keys by layer color or Smart Groups (Nav, F-Keys, Media, Profiles).",
-            "Brightness defaults to a 70% cap for rock-solid USB power; unlock 100% on a direct, high-power USB-C port.",
-            "Enable Tachyon Mode to freeze animated effects and eliminate LED update overhead while playing.",
+            "Start from a preset or combine a Base Layer with up to 4 Effect Layers, including RT Glow.",
+            "Use indicators to light Caps Lock and highlight mapped Fn keys by layer color or Smart Groups.",
+            "Brightness defaults to a 70% cap for steady USB power. Unlock 100% on a direct, high-power USB-C port.",
+            "Turn on Tachyon Mode to pause animated effects and remove LED update overhead while playing.",
         ],
     },
     GuideSummary {
-        title: "Remap, Macros & Gamepad",
+        title: "Remap, macros, and gamepad",
         summary: "Customize every key across 4 layers, build macros, or drive analog controller sticks.",
         bullets: &[
-            "Use Main Layer for normal typing and add up to 3 Fn layers for arrows, F-keys, media controls, and shortcuts.",
-            "Macros trigger timed sequences of keystrokes and delays from a single key.",
-            "Analog Gamepad converts magnetic key depth into smooth Xbox controller sticks and triggers with custom response curves.",
+            "Use the Main Layer for normal typing and add up to 3 Fn layers for arrows, F-keys, media controls, and shortcuts.",
+            "Macros run timed sequences of keystrokes and delays from a single key.",
+            "Analog gamepad converts magnetic key depth into Xbox controller sticks and triggers with custom response curves.",
         ],
     },
     GuideSummary {
-        title: "Advanced Keys",
-        summary: "Unlock pro movement helpers and multi-action keys for competitive play and productivity.",
+        title: "Advanced keys",
+        summary: "Set up opposing-key rules and multi-action keys for games and daily work.",
         bullets: &[
-            "Rappy Snappy and Snappy Tappy (SOCD) resolve opposing keys like A and D cleanly for crisp counter-strafing.",
-            "Dynamic Keystroke (DKS) triggers up to 4 actions across press and release depths on a single key.",
-            "Mod Tap sends a normal key on tap and a modifier on hold; Toggle Key latches a key on and off with each press.",
+            "Rappy Snappy and Snappy Tappy resolve opposing keys like A and D for clean counter-strafing.",
+            "Dynamic Keystroke triggers up to 4 actions at different press and release depths on one key.",
+            "Mod Tap sends one key on tap and another on hold. Toggle Key latches a key on and off with each tap.",
         ],
     },
     GuideSummary {
-        title: "Backups & Firmware Safety",
-        summary: "Keep portable backups of your setup and update firmware safely over USB-C.",
+        title: "Backups and firmware safety",
+        summary: "Save portable backups of your setup and update firmware over USB-C.",
         bullets: &[
-            "Backups export all 4 profiles, lighting, macros, and keymaps to a single file and preview contents before restoring.",
-            "Switch between 8000 Hz (lowest latency) and 1000 Hz (broadest compatibility) in General Settings, then reboot the board.",
-            "The Firmware Updater verifies every image, pauses PC sleep, backs up your settings, and never touches factory recovery.",
+            "Backups export all 4 profiles, lighting, macros, and keymaps to one file. Inspect any backup before restoring.",
+            "Switch between 8000 Hz for lowest latency and 1000 Hz for older BIOS or KVM compatibility in General settings, then reboot the keyboard.",
+            "The firmware updater verifies every image, pauses PC sleep, backs up your Stock HE 1.01 settings, and leaves factory recovery untouched.",
         ],
     },
 ];

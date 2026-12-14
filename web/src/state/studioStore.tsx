@@ -14,6 +14,7 @@ import {
   DemoController,
   HidCommandQueue,
   IAP_PACKET_SIZE,
+  LIBHMK_KC_SP_BOOT,
   LIBHMK_PACKET_SIZE,
   LibhmkClient,
   OFFICIAL_STOCK_CDN_URL,
@@ -30,7 +31,6 @@ import {
   createDemoStockBackup,
   createDraft,
   distToMmFor,
-  findBestAuthorizedDevice,
   getKeyTravelMm,
   isWebHidSupported,
   loadLocalPrefs,
@@ -38,6 +38,7 @@ import {
   readFullBackup,
   redoDraft,
   requestKeyboardDevice,
+  restoreFullBackup,
   revertDraft,
   sanitizeSwitchType,
   saveLocalPrefs,
@@ -124,7 +125,7 @@ export interface FirmwareManifest {
     version: string;
     officialDownloadUrl: string;
     expectedSha256Prefix: string;
-    expectedSha256: string;
+    expectedSha256?: string;
     expectedSize: number;
     pages: number;
     notes: string;
@@ -257,6 +258,11 @@ function saveFlashedCustomVersion(tag: string | null): void {
   }
 }
 
+export interface TelemetryContextValue {
+  analogSamples: readonly AnalogKeySample[];
+  depthsMm: readonly number[];
+}
+
 export interface StudioContextValue {
   // Manifest
   manifest: FirmwareManifest;
@@ -267,8 +273,6 @@ export interface StudioContextValue {
   deviceName: string;
   connecting: boolean;
   connectionError: string | null;
-  analogSamples: readonly AnalogKeySample[];
-  depthsMm: readonly number[];
   isPolling: boolean;
 
   // Draft-First Custom State
@@ -322,6 +326,11 @@ export interface StudioContextValue {
     backup: LibhmkBackup,
     applyLocalPrefs?: boolean,
   ) => void;
+  restoreCustomBackupToKeyboard: (
+    backup: LibhmkBackup,
+    applyLocalPrefs?: boolean,
+    onProgress?: (msg: string) => void,
+  ) => Promise<boolean>;
 
   // Multi-Key Selection
   selectedKeys: ReadonlySet<number>;
@@ -406,6 +415,7 @@ export interface StudioContextValue {
 }
 
 const StudioContext = createContext<StudioContextValue | null>(null);
+const TelemetryContext = createContext<TelemetryContextValue | null>(null);
 
 function triggerJsonDownload(filename: string, data: unknown): void {
   const blob = new Blob([JSON.stringify(data, null, 2)], {
@@ -485,7 +495,11 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const demoUnsubsRef = useRef<Array<() => void>>([]);
   const toastIdRef = useRef(1);
   const flashInProgressRef = useRef(false);
+  const savingDraftRef = useRef(false);
+  const connectGenRef = useRef(0);
   const healthBusyRef = useRef(false);
+  const prevDistancesRef = useRef<Uint8Array | null>(null);
+  const prevQuantDepthsRef = useRef<Int16Array | null>(null);
   const modeRef = useRef<DeviceMode>('disconnected');
   const sourceRef = useRef<ConnectionSource>('disconnected');
   const localPrefsRef = useRef<StudioLocalPrefs>(localPrefs);
@@ -554,7 +568,15 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       .then((res) => (res.ok ? res.json() : null))
       .then((data: FirmwareManifest | null) => {
         if (!cancelled && data && data.custom?.sha256) {
-          setManifest(data);
+          setManifest({
+            ...data,
+            stock: {
+              ...FALLBACK_MANIFEST.stock,
+              ...data.stock,
+              expectedSha256:
+                data.stock?.expectedSha256 ?? FALLBACK_MANIFEST.stock.expectedSha256,
+            },
+          });
         }
       })
       .catch(() => {
@@ -635,8 +657,16 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       switchTypeId?: number,
     ) => {
       if (keyIndices.length === 0) return;
+      const prevPrefs = localPrefsRef.current;
+      const prevLiveSwitchTypes = draftStateRef.current?.live.switchTypes
+        ? [...draftStateRef.current.live.switchTypes]
+        : null;
+      const prevDraftSwitchTypes = draftStateRef.current?.draft.switchTypes
+        ? [...draftStateRef.current.draft.switchTypes]
+        : null;
+
       const nextPrefs = setKeysTravelMm(
-        localPrefsRef.current,
+        prevPrefs,
         keyIndices,
         travelMm,
         switchTypeId,
@@ -663,10 +693,31 @@ export function StudioProvider({ children }: { children: ReactNode }) {
               }
             : prev,
         );
-        void hwTarget.setSwitchTypes(nextTypes).catch((err) => {
-          const msg = err instanceof Error ? err.message : String(err);
-          addToast('bad', 'Could not save switch types to keyboard', msg);
-        });
+        void hwTarget
+          .withExclusiveLock(() => hwTarget.setSwitchTypes(nextTypes))
+          .catch((err) => {
+            // Roll back optimistic localPrefs & draft switchTypes on hardware write error
+            localPrefsRef.current = prevPrefs;
+            saveLocalPrefs(prevPrefs);
+            setLocalPrefs(prevPrefs);
+            setDraftState((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    live: {
+                      ...prev.live,
+                      switchTypes: prevLiveSwitchTypes ? [...prevLiveSwitchTypes] : null,
+                    },
+                    draft: {
+                      ...prev.draft,
+                      switchTypes: prevDraftSwitchTypes ? [...prevDraftSwitchTypes] : null,
+                    },
+                  }
+                : prev,
+            );
+            const msg = err instanceof Error ? err.message : String(err);
+            addToast('bad', 'Could not save switch types to keyboard', msg);
+          });
       }
     },
     [addToast],
@@ -684,9 +735,13 @@ export function StudioProvider({ children }: { children: ReactNode }) {
 
   const diff = useMemo<DraftDiffResult>(() => {
     if (!draftState) return EMPTY_DIFF;
-    return computeDraftDiff(draftState.live, draftState.draft, {
-      travelMmByKey: localPrefs.switchTravelMm,
-    });
+    try {
+      return computeDraftDiff(draftState.live, draftState.draft, {
+        travelMmByKey: localPrefs.switchTravelMm,
+      });
+    } catch {
+      return EMPTY_DIFF;
+    }
   }, [draftState, localPrefs.switchTravelMm]);
 
   // F5: Warn before closing/reloading when unsaved draft edits or a firmware flash are active
@@ -709,6 +764,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       label?: string,
       options?: { mergeIntoLast?: boolean },
     ) => {
+      if (savingDraftRef.current) return;
       setDraftState((prev) => {
         if (!prev) return prev;
         return updateDraft(prev, mutator, label, options);
@@ -718,19 +774,23 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   );
 
   const undo = useCallback(() => {
+    if (savingDraftRef.current) return;
     setDraftState((prev) => (prev ? undoDraft(prev) : prev));
   }, []);
 
   const redo = useCallback(() => {
+    if (savingDraftRef.current) return;
     setDraftState((prev) => (prev ? redoDraft(prev) : prev));
   }, []);
 
   const revert = useCallback(() => {
+    if (savingDraftRef.current) return;
     setDraftState((prev) => (prev ? revertDraft(prev) : prev));
     addToast('ok', 'Draft reverted', 'All unsaved edits discarded.');
   }, [addToast]);
 
   const saveDraftToKeyboard = useCallback(async (): Promise<ApplyDiffResult | null> => {
+    if (savingDraftRef.current) return null;
     const st = draftStateRef.current;
     if (!st) return null;
     const target =
@@ -740,6 +800,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       return null;
     }
 
+    savingDraftRef.current = true;
     setSavingDraft(true);
     setSaveProgress(null);
     try {
@@ -756,9 +817,28 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       return res;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
+      // Re-read live hardware state into draftState.live while keeping user's draft intact
+      try {
+        const freshLive =
+          sourceRef.current === 'demo' && demoRef.current
+            ? demoRef.current.getStatus()
+            : libhmkRef.current
+              ? await libhmkRef.current.readStatus({
+                  flashedReleaseHint: loadFlashedCustomVersion(),
+                })
+              : null;
+        if (freshLive) {
+          setDraftState((prev) =>
+            prev ? { ...prev, live: cloneLibhmkStatus(freshLive) } : prev,
+          );
+        }
+      } catch {
+        // Ignore follow-up read error if device disconnected
+      }
       addToast('bad', 'Save to keyboard failed', msg);
       return null;
     } finally {
+      savingDraftRef.current = false;
       setSavingDraft(false);
       setSaveProgress(null);
     }
@@ -901,7 +981,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       const key = e.key.toLowerCase();
 
       if (mod && key === 'z') {
-        if (modeRef.current !== 'custom') return;
+        if (modeRef.current !== 'custom' || savingDraftRef.current) return;
         e.preventDefault();
         if (e.shiftKey) {
           redo();
@@ -912,21 +992,25 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       }
 
       if (mod && key === 'y') {
-        if (modeRef.current !== 'custom') return;
+        if (modeRef.current !== 'custom' || savingDraftRef.current) return;
         e.preventDefault();
         redo();
         return;
       }
 
       if (mod && key === 's') {
-        if (modeRef.current !== 'custom') return;
+        if (modeRef.current !== 'custom' || savingDraftRef.current) return;
         e.preventDefault();
         const st = draftStateRef.current;
         if (st) {
-          const d = computeDraftDiff(st.live, st.draft, {
-            travelMmByKey: localPrefsRef.current.switchTravelMm,
-          });
-          if (d.isDirty) setReviewModalOpen(true);
+          try {
+            const d = computeDraftDiff(st.live, st.draft, {
+              travelMmByKey: localPrefsRef.current.switchTravelMm,
+            });
+            if (d.isDirty) setReviewModalOpen(true);
+          } catch {
+            // Ignore malformed draft diff on shortcut
+          }
         }
         return;
       }
@@ -963,12 +1047,33 @@ export function StudioProvider({ children }: { children: ReactNode }) {
 
   const handleDepthFrame = useCallback((samples: readonly AnalogKeySample[]) => {
     const prefs = localPrefsRef.current;
-    const scaled = samples.map((s) => {
+    const n = samples.length;
+    const prevDist = prevDistancesRef.current;
+    const prevQuant = prevQuantDepthsRef.current;
+    const scaled = new Array<number>(n);
+    const nextDist = new Uint8Array(n);
+    const nextQuant = new Int16Array(n);
+    let changed = !prevDist || !prevQuant || prevDist.length !== n || prevQuant.length !== n;
+
+    for (let i = 0; i < n; i++) {
+      const s = samples[i];
       const travel = getKeyTravelMm(prefs, s.keyIndex);
-      return distToMmFor(s.distance, travel);
-    });
-    setAnalogSamples(samples);
-    setDepthsMm(scaled);
+      const mm = distToMmFor(s.distance, travel);
+      const q = Math.round(mm * 100);
+      scaled[i] = mm;
+      nextDist[i] = s.distance;
+      nextQuant[i] = q;
+      if (!changed && (prevDist![i] !== s.distance || prevQuant![i] !== q)) {
+        changed = true;
+      }
+    }
+
+    if (changed) {
+      prevDistancesRef.current = nextDist;
+      prevQuantDepthsRef.current = nextQuant;
+      setAnalogSamples(samples);
+      setDepthsMm(scaled);
+    }
 
     // Track keys pressed past 70% bottom-out during guided calibration
     const cal = calibrationRef.current;
@@ -1071,8 +1176,10 @@ export function StudioProvider({ children }: { children: ReactNode }) {
 
   const attachWebHidDevice = useCallback(
     async (device: HIDDevice, detectedMode: ConnectableMode) => {
+      const gen = ++connectGenRef.current;
       await teardownHardware();
       teardownDemo();
+      if (gen !== connectGenRef.current) return;
 
       const packetSize =
         detectedMode === 'stock'
@@ -1083,6 +1190,14 @@ export function StudioProvider({ children }: { children: ReactNode }) {
 
       const transport = new WebHidTransport(device, packetSize);
       await transport.open();
+      if (gen !== connectGenRef.current) {
+        try {
+          await transport.close();
+        } catch {
+          // ignore close error on superseded attach
+        }
+        return;
+      }
       const queue = new HidCommandQueue(transport);
 
       hidDeviceRef.current = device;
@@ -1091,6 +1206,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       sourceRef.current = 'webhid';
       modeRef.current = detectedMode;
 
+      prevDistancesRef.current = null;
+      prevQuantDepthsRef.current = null;
       setSource('webhid');
       setMode(detectedMode);
       setDeviceName(device.productName || 'MAD60 HE V2');
@@ -1106,6 +1223,10 @@ export function StudioProvider({ children }: { children: ReactNode }) {
           const st = await client.readStatus({
             flashedReleaseHint: loadFlashedCustomVersion(),
           });
+          if (gen !== connectGenRef.current) {
+            client.stopDepthPolling();
+            return;
+          }
           syncSwitchPrefsFromHardware(st.switchTypes);
           setDraftState(createDraft(st));
           setActiveTabState((prev) => {
@@ -1130,10 +1251,25 @@ export function StudioProvider({ children }: { children: ReactNode }) {
             `Live 60 Hz telemetry & full Draft Studio active (${st.options.highPollingRateEnabled ? '8 kHz' : '1 kHz'} USB).`,
           );
         } catch (err) {
+          if (gen !== connectGenRef.current) return;
           const msg = err instanceof Error ? err.message : String(err);
+          await teardownHardware();
+          if (gen !== connectGenRef.current) return;
+          sourceRef.current = 'disconnected';
+          modeRef.current = 'disconnected';
+          prevDistancesRef.current = null;
+          prevQuantDepthsRef.current = null;
+          setSource('disconnected');
+          setMode('disconnected');
+          setDraftState(null);
+          setDepthsMm(ZERO_DEPTHS);
+          setAnalogSamples([]);
+          setConnectionError(
+            `Could not read keyboard status (${msg}). Ensure leiifa60-he.exe or hub.f.gg is closed.`,
+          );
           addToast(
-            'warn',
-            'Custom HID connected, read incomplete',
+            'bad',
+            'Custom HID read failed',
             `${msg}. Ensure leiifa60-he.exe or hub.f.gg is closed.`,
           );
         }
@@ -1159,6 +1295,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       addToast,
       handleDepthFrame,
       refreshBoardHealthInternal,
+      setActiveTab,
       syncSwitchPrefsFromHardware,
       teardownDemo,
       teardownHardware,
@@ -1173,8 +1310,11 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         if (hidDeviceRef.current && detected.device === hidDeviceRef.current) {
           if (flashInProgressRef.current) return;
           void teardownHardware().then(() => {
+            connectGenRef.current += 1;
             sourceRef.current = 'disconnected';
             modeRef.current = 'disconnected';
+            prevDistancesRef.current = null;
+            prevQuantDepthsRef.current = null;
             setSource('disconnected');
             setMode('disconnected');
             setDraftState(null);
@@ -1191,6 +1331,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   // Cleanup on unmount
   useEffect(() => {
     return () => {
+      connectGenRef.current += 1;
       void teardownHardware();
       teardownDemo();
     };
@@ -1209,13 +1350,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       try {
         const picked = await requestKeyboardDevice(modeFilter);
         if (!picked) {
-          if (modeFilter) {
-            const existing = await findBestAuthorizedDevice(modeFilter);
-            if (existing && existing.mode === modeFilter) {
-              await attachWebHidDevice(existing.device, existing.mode);
-              return existing.mode;
-            }
-          }
+          // User explicitly cancelled the browser WebHID picker — NEVER auto-fallback
           return null;
         }
         if (
@@ -1246,10 +1381,13 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   );
 
   const disconnect = useCallback(async () => {
+    connectGenRef.current += 1;
     await teardownHardware();
     teardownDemo();
     sourceRef.current = 'disconnected';
     modeRef.current = 'disconnected';
+    prevDistancesRef.current = null;
+    prevQuantDepthsRef.current = null;
     setSource('disconnected');
     setMode('disconnected');
     setDraftState(null);
@@ -1258,7 +1396,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     setAnalogSamples([]);
     setConnectionError(null);
     setActiveTab('quick');
-  }, [teardownDemo, teardownHardware]);
+  }, [setActiveTab, teardownDemo, teardownHardware]);
 
   const refreshCustomStatus = useCallback(async () => {
     if (sourceRef.current === 'demo' && demoRef.current) {
@@ -1506,6 +1644,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
 
   const loadCustomBackupIntoDraft = useCallback(
     (backup: LibhmkBackup, applyPrefs = true) => {
+      if (savingDraftRef.current) return;
       const currentDraft = draftStateRef.current;
       if (!currentDraft) {
         addToast('warn', 'No active LeiifaMLv2 session', 'Connect in LeiifaMLv2 mode first.');
@@ -1522,6 +1661,19 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       );
       // Keep the currently selected profile index so diff applies cleanly to current slot
       restored.profile = activeProf;
+
+      // Sanitize any SP_BOOT (0xD4) entries where live hardware doesn't already have SP_BOOT
+      let strippedSpBootCount = 0;
+      for (let l = 0; l < restored.keymaps.length; l++) {
+        const liveLayer = currentDraft.live.keymaps[l];
+        const nextLayer = restored.keymaps[l];
+        for (let k = 0; k < nextLayer.length; k++) {
+          if (nextLayer[k] === LIBHMK_KC_SP_BOOT && liveLayer?.[k] !== LIBHMK_KC_SP_BOOT) {
+            nextLayer[k] = liveLayer?.[k] ?? 0x00;
+            strippedSpBootCount += 1;
+          }
+        }
+      }
 
       setDraftState((prev) =>
         prev
@@ -1569,9 +1721,17 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         }
       }
 
+      if (strippedSpBootCount > 0) {
+        addToast(
+          'warn',
+          'Protected bootloader key preserved',
+          `Skipped ${strippedSpBootCount} SP_BOOT (0xD4) keymap binding${strippedSpBootCount === 1 ? '' : 's'} that did not match live hardware.`,
+        );
+      }
+
       addToast(
         'ok',
-        'Backup loaded into Draft',
+        'Active profile loaded into Draft',
         'Review changes in the Change Review Modal before saving to keyboard.',
       );
       setReviewModalOpen(true);
@@ -1579,15 +1739,113 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     [addToast],
   );
 
+  const restoreCustomBackupToKeyboard = useCallback(
+    async (
+      backup: LibhmkBackup,
+      applyPrefs = true,
+      onProgress?: (msg: string) => void,
+    ): Promise<boolean> => {
+      if (savingDraftRef.current) return false;
+      const isDemo = sourceRef.current === 'demo' && demoRef.current !== null;
+      const client = libhmkRef.current;
+      if (!isDemo && !client) {
+        addToast('warn', 'No active LeiifaMLv2 session', 'Connect in LeiifaMLv2 mode first.');
+        return false;
+      }
+
+      savingDraftRef.current = true;
+      setSavingDraft(true);
+      try {
+        let fresh: LibhmkStatus;
+        if (isDemo) {
+          onProgress?.('Restoring all 4 onboard profiles (Demo)…');
+          demoRef.current!.restoreFullBackup(backup);
+          fresh = demoRef.current!.getStatus();
+        } else {
+          await restoreFullBackup(client!, backup, (p) => {
+            onProgress?.(p.message);
+          });
+          onProgress?.('Refreshing keyboard state…');
+          const prevScanHz = draftStateRef.current?.live.measuredScanHz ?? null;
+          fresh = await client!.readStatus({
+            flashedReleaseHint: loadFlashedCustomVersion(),
+          });
+          if (fresh.health && fresh.measuredScanHz == null && prevScanHz != null) {
+            fresh.measuredScanHz = prevScanHz;
+          }
+        }
+
+        setDraftState(createDraft(fresh));
+
+        if (applyPrefs && backup.local_prefs) {
+          const normalized = normalizeLocalPrefs(backup.local_prefs);
+          saveLocalPrefs(normalized);
+          localPrefsRef.current = normalized;
+          setLocalPrefs(normalized);
+          saveAccent(normalized.accentHex);
+        } else if (
+          applyPrefs &&
+          Array.isArray(backup.switch_types) &&
+          backup.switch_types.length >= KEY_COUNT &&
+          !fresh.switchTypes
+        ) {
+          const switchTypeIds = backup.switch_types.slice(0, KEY_COUNT).map(sanitizeSwitchType);
+          const switchTravelMm = switchTypeIds.map(switchTypeIdToTravelMm);
+          const nextPrefs = updateLocalPrefs(localPrefsRef.current, {
+            switchTravelMm,
+            switchTypeIds,
+          });
+          localPrefsRef.current = nextPrefs;
+          setLocalPrefs(nextPrefs);
+        }
+
+        // Always keep browser switch travel synced with onboard v2.10+ switch_types if present
+        if (fresh.switchTypes) {
+          syncSwitchPrefsFromHardware(fresh.switchTypes);
+        }
+
+        setReviewModalOpen(false);
+        addToast(
+          'ok',
+          'Restored all 4 profiles to keyboard',
+          `All 4 onboard profiles, global options, RGB${fresh.switchTypes ? ', and onboard switch types' : ''} synced cleanly.`,
+        );
+        return true;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        // Re-sync live status if partial write happened
+        try {
+          if (libhmkRef.current && sourceRef.current === 'webhid') {
+            const liveFresh = await libhmkRef.current.readStatus({
+              flashedReleaseHint: loadFlashedCustomVersion(),
+            });
+            setDraftState(createDraft(liveFresh));
+          }
+        } catch {
+          // Ignore follow-up read error
+        }
+        addToast('bad', 'Full 4-profile restore failed', msg);
+        return false;
+      } finally {
+        savingDraftRef.current = false;
+        setSavingDraft(false);
+      }
+    },
+    [addToast, syncSwitchPrefsFromHardware],
+  );
+
   // ---------------- Demo Mode ----------------
 
   const enterDemoMode = useCallback(
     (initialMode: ConnectableMode = 'custom') => {
+      connectGenRef.current += 1;
       void teardownHardware();
       teardownDemo();
 
       const ctrl = new DemoController(initialMode);
       demoRef.current = ctrl;
+      prevDistancesRef.current = null;
+      prevQuantDepthsRef.current = null;
 
       const unsubState = ctrl.subscribeState((st) => {
         modeRef.current = st.mode;
@@ -1598,7 +1856,33 @@ export function StudioProvider({ children }: { children: ReactNode }) {
             if (!prev || prev.live.profile !== st.customStatus.profile) {
               return createDraft(st.customStatus);
             }
-            return prev;
+            // Sync read-only telemetry (keyCal / health / measuredScanHz) without clobbering user draft edits
+            const calChanged =
+              JSON.stringify(prev.live.keyCal) !== JSON.stringify(st.customStatus.keyCal);
+            const healthChanged =
+              prev.live.health?.frameSeq !== st.customStatus.health?.frameSeq ||
+              prev.live.measuredScanHz !== st.customStatus.measuredScanHz;
+            if (!calChanged && !healthChanged) return prev;
+            const nextKeyCal = st.customStatus.keyCal
+              ? st.customStatus.keyCal.map((c) => ({ ...c }))
+              : null;
+            const nextHealth = st.customStatus.health ? { ...st.customStatus.health } : null;
+            const nextScanHz = st.customStatus.measuredScanHz ?? null;
+            return {
+              ...prev,
+              live: {
+                ...prev.live,
+                keyCal: nextKeyCal,
+                health: nextHealth,
+                measuredScanHz: nextScanHz,
+              },
+              draft: {
+                ...prev.draft,
+                keyCal: nextKeyCal ? nextKeyCal.map((c) => ({ ...c })) : null,
+                health: nextHealth ? { ...nextHealth } : null,
+                measuredScanHz: nextScanHz,
+              },
+            };
           });
         } else {
           setDraftState(null);
@@ -1611,31 +1895,33 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       sourceRef.current = 'demo';
       modeRef.current = initialMode;
       setSource('demo');
-      setMode(initialMode);
-      setDeviceName(ctrl.getState().productName);
-      setDraftState(initialMode === 'custom' ? createDraft(ctrl.getStatus()) : null);
       setCalibration(null);
       setIsPolling(initialMode === 'custom');
       setConnectionError(null);
       setActiveTab(initialMode === 'custom' ? 'quick' : 'firmware');
     },
-    [handleDepthFrame, teardownDemo, teardownHardware],
+    [handleDepthFrame, setActiveTab, teardownDemo, teardownHardware],
   );
 
-  const switchDemoMode = useCallback((nextMode: ConnectableMode) => {
-    const ctrl = demoRef.current;
-    if (!ctrl) return;
-    ctrl.switchMode(nextMode);
-    modeRef.current = nextMode;
-    setIsPolling(nextMode === 'custom');
-    setCalibration(null);
-    if (nextMode === 'custom') {
-      setDraftState(createDraft(ctrl.getStatus()));
-    } else {
-      setDraftState(null);
-    }
-    setActiveTab(nextMode === 'custom' ? 'quick' : 'firmware');
-  }, []);
+  const switchDemoMode = useCallback(
+    (nextMode: ConnectableMode) => {
+      const ctrl = demoRef.current;
+      if (!ctrl) return;
+      prevDistancesRef.current = null;
+      prevQuantDepthsRef.current = null;
+      ctrl.switchMode(nextMode);
+      modeRef.current = nextMode;
+      setIsPolling(nextMode === 'custom');
+      setCalibration(null);
+      if (nextMode === 'custom') {
+        setDraftState(createDraft(ctrl.getStatus()));
+      } else {
+        setDraftState(null);
+      }
+      setActiveTab(nextMode === 'custom' ? 'quick' : 'firmware');
+    },
+    [setActiveTab],
+  );
 
   const demoKeyPressStart = useCallback((keyIdx: number) => {
     demoRef.current?.setKeyPressed(keyIdx, true);
@@ -1948,113 +2234,212 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     );
   }, [addToast, teardownHardware]);
 
-  const value: StudioContextValue = {
-    manifest,
-    source,
-    mode,
-    deviceName,
-    connecting,
-    connectionError,
-    analogSamples,
-    depthsMm,
-    isPolling,
+  const telemetryValue = useMemo<TelemetryContextValue>(
+    () => ({
+      analogSamples,
+      depthsMm,
+    }),
+    [analogSamples, depthsMm],
+  );
 
-    liveStatus,
-    draft,
-    customStatus: draft,
-    diff,
-    isDirty: diff.isDirty,
-    dirtyKeys: diff.dirtyKeys,
-    dirtyTabs: diff.dirtyTabs,
-    canUndo,
-    canRedo,
-    mutateDraft,
-    undo,
-    redo,
-    revert,
-    reviewModalOpen,
-    setReviewModalOpen,
-    savingDraft,
-    saveProgress,
-    saveDraftToKeyboard,
+  const value = useMemo<StudioContextValue>(
+    () => ({
+      manifest,
+      source,
+      mode,
+      deviceName,
+      connecting,
+      connectionError,
+      isPolling,
 
-    switchProfile,
-    duplicateProfile,
-    resetProfile,
-    rebootKeyboard,
+      liveStatus,
+      draft,
+      customStatus: draft,
+      diff,
+      isDirty: diff.isDirty,
+      dirtyKeys: diff.dirtyKeys,
+      dirtyTabs: diff.dirtyTabs,
+      canUndo,
+      canRedo,
+      mutateDraft,
+      undo,
+      redo,
+      revert,
+      reviewModalOpen,
+      setReviewModalOpen,
+      savingDraft,
+      saveProgress,
+      saveDraftToKeyboard,
 
-    healthBusy,
-    refreshBoardHealth,
+      switchProfile,
+      duplicateProfile,
+      resetProfile,
+      rebootKeyboard,
 
-    calibration,
-    startCalibration,
-    finishCalibration,
-    cancelCalibration,
+      healthBusy,
+      refreshBoardHealth,
 
-    exportCustomBackup,
-    loadCustomBackupIntoDraft,
+      calibration,
+      startCalibration,
+      finishCalibration,
+      cancelCalibration,
 
-    selectedKeys,
-    selectedKeyIndex,
-    handleKeyClick,
-    setKeySelected,
-    setSelectedKeyIndex,
-    setSelectedKeys,
-    selectAllKeys,
-    selectWasdKeys,
-    clearKeySelection,
+      exportCustomBackup,
+      loadCustomBackupIntoDraft,
+      restoreCustomBackupToKeyboard,
 
-    localPrefs,
-    updateProfileMeta,
-    setKeyTravelMm,
-    getTravelMm,
-    boardFinish,
-    setBoardFinish,
-    accentHex,
-    setAccentHex,
-    resetAccent,
+      selectedKeys,
+      selectedKeyIndex,
+      handleKeyClick,
+      setKeySelected,
+      setSelectedKeyIndex,
+      setSelectedKeys,
+      selectAllKeys,
+      selectWasdKeys,
+      clearKeySelection,
 
-    activeTab,
-    setActiveTab,
-    sidebarCollapsed,
-    setSidebarCollapsed,
-    udevModalOpen,
-    setUdevModalOpen,
+      localPrefs,
+      updateProfileMeta,
+      setKeyTravelMm,
+      getTravelMm,
+      boardFinish,
+      setBoardFinish,
+      accentHex,
+      setAccentHex,
+      resetAccent,
 
-    toasts,
-    addToast,
-    dismissToast,
+      activeTab,
+      setActiveTab,
+      sidebarCollapsed,
+      setSidebarCollapsed,
+      udevModalOpen,
+      setUdevModalOpen,
 
-    stockBackupSaved,
-    stockBackupTimestamp,
-    verifiedStockBin,
-    setVerifiedStockBin,
-    flashInProgress,
-    setFlashInProgress,
+      toasts,
+      addToast,
+      dismissToast,
 
-    connectWebHid,
-    disconnect,
+      stockBackupSaved,
+      stockBackupTimestamp,
+      verifiedStockBin,
+      setVerifiedStockBin,
+      flashInProgress,
+      setFlashInProgress,
 
-    enterDemoMode,
-    switchDemoMode,
-    demoKeyPressStart,
-    demoKeyPressEnd,
+      connectWebHid,
+      disconnect,
 
-    fetchBundledCustomFirmware,
-    downloadStockBackup,
-    rebootCurrentDeviceToBootloader,
-    executeIapFlash,
-    runStockImport,
-    runStockFactoryReset,
-  };
+      enterDemoMode,
+      switchDemoMode,
+      demoKeyPressStart,
+      demoKeyPressEnd,
 
-  return <StudioContext.Provider value={value}>{children}</StudioContext.Provider>;
+      fetchBundledCustomFirmware,
+      downloadStockBackup,
+      rebootCurrentDeviceToBootloader,
+      executeIapFlash,
+      runStockImport,
+      runStockFactoryReset,
+    }),
+    [
+      manifest,
+      source,
+      mode,
+      deviceName,
+      connecting,
+      connectionError,
+      isPolling,
+      liveStatus,
+      draft,
+      diff,
+      canUndo,
+      canRedo,
+      mutateDraft,
+      undo,
+      redo,
+      revert,
+      reviewModalOpen,
+      savingDraft,
+      saveProgress,
+      saveDraftToKeyboard,
+      switchProfile,
+      duplicateProfile,
+      resetProfile,
+      rebootKeyboard,
+      healthBusy,
+      refreshBoardHealth,
+      calibration,
+      startCalibration,
+      finishCalibration,
+      cancelCalibration,
+      exportCustomBackup,
+      loadCustomBackupIntoDraft,
+      restoreCustomBackupToKeyboard,
+      selectedKeys,
+      selectedKeyIndex,
+      handleKeyClick,
+      setKeySelected,
+      setSelectedKeyIndex,
+      setSelectedKeys,
+      selectAllKeys,
+      selectWasdKeys,
+      clearKeySelection,
+      localPrefs,
+      updateProfileMeta,
+      setKeyTravelMm,
+      getTravelMm,
+      boardFinish,
+      setBoardFinish,
+      accentHex,
+      setAccentHex,
+      resetAccent,
+      activeTab,
+      setActiveTab,
+      sidebarCollapsed,
+      udevModalOpen,
+      toasts,
+      addToast,
+      dismissToast,
+      stockBackupSaved,
+      stockBackupTimestamp,
+      verifiedStockBin,
+      flashInProgress,
+      connectWebHid,
+      disconnect,
+      enterDemoMode,
+      switchDemoMode,
+      demoKeyPressStart,
+      demoKeyPressEnd,
+      fetchBundledCustomFirmware,
+      downloadStockBackup,
+      rebootCurrentDeviceToBootloader,
+      executeIapFlash,
+      runStockImport,
+      runStockFactoryReset,
+    ],
+  );
+
+  return (
+    <StudioContext.Provider value={value}>
+      <TelemetryContext.Provider value={telemetryValue}>
+        {children}
+      </TelemetryContext.Provider>
+    </StudioContext.Provider>
+  );
 }
 
 export function useStudio(): StudioContextValue {
   const ctx = useContext(StudioContext);
   if (!ctx) {
     throw new Error('useStudio must be used inside <StudioProvider>');
+  }
+  return ctx;
+}
+
+export function useTelemetry(): TelemetryContextValue {
+  const ctx = useContext(TelemetryContext);
+  if (!ctx) {
+    throw new Error('useTelemetry must be used inside <StudioProvider>');
   }
   return ctx;
 }

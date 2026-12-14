@@ -72,7 +72,7 @@ bool flash_write(uint32_t addr, const void *buf, uint32_t len) {
       addr > ((uint32_t)FLASH_SIZE - len * 4U))
     return false;
 
-  const uint32_t *buf32 = buf;
+  const uint8_t *buf8 = (const uint8_t *)buf;
 
   flash_unlock();
   flash_flag_clear(FLASH_PRGMERR_FLAG | FLASH_EPPERR_FLAG);
@@ -81,7 +81,9 @@ bool flash_write(uint32_t addr, const void *buf, uint32_t len) {
     if ((i & 0xFFU) == 0U)
       board_watchdog_feed();
 #endif
-    if (flash_word_program(FLASH_BASE + addr + i * 4, buf32[i]) !=
+    uint32_t word;
+    memcpy(&word, buf8 + i * 4U, sizeof(word));
+    if (flash_word_program(FLASH_BASE + addr + i * 4U, word) !=
         FLASH_OPERATE_DONE) {
       flash_lock();
       return false;

@@ -28,6 +28,7 @@ import {
   type RgbColor,
 } from './libhmk';
 import {
+  LIBHMK_KC_SP_BOOT,
   changedRanges,
   computeRgbIndicatorsFlags,
   sanitizeSwitchType,
@@ -520,6 +521,15 @@ export function parseAndValidateLibhmkBackup(input: string | unknown): LibhmkBac
         for (let l = 0; l < prof.keymaps.length; l++) {
           if (!Array.isArray(prof.keymaps[l]) || prof.keymaps[l].length !== LIBHMK_LIMITS.NUM_KEYS) {
             errors.push(`profile ${pn} keymap layer ${l} length invalid (expected ${LIBHMK_LIMITS.NUM_KEYS})`);
+          } else {
+            for (let k = 0; k < prof.keymaps[l].length; k++) {
+              const kc = prof.keymaps[l][k];
+              if (kc === LIBHMK_KC_SP_BOOT && !(l === 1 && k === 27)) {
+                errors.push(
+                  `profile ${pn} keymap layer ${l} key ${k}: Refused to bind SP_BOOT (0xD4) outside factory Fn1 '\\' slot`,
+                );
+              }
+            }
           }
         }
       }
@@ -582,7 +592,7 @@ export function parseAndValidateLibhmkBackup(input: string | unknown): LibhmkBac
 
   const validBackup = b as LibhmkBackup;
   if (!validBackup.local_prefs) {
-    warnings.push('Desktop backup without Web Studio local_prefs — keeping current nicknames and switch travel labels.');
+    warnings.push('Desktop backup has no browser preferences; keeping your current nicknames and switch travel labels.');
   }
   return {
     ok: true,

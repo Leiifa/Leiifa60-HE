@@ -1,227 +1,158 @@
 # Advanced keys and other settings
 
-This covers the **Advanced Key** tab of the web driver, the on/off switches
-under **Performance > Performance**, and the **Other Settings** tab.
+This guide explains Advanced Keys, onboard hardware switches, profiles, and reset tools on the MAD60 HE V2.
 
-Rust code: `src/features/advanced.rs`.
+The protocol tables and limits below document Stock HE 1.01 across the **Advanced Key** tab, the **Performance** sub-tab under **Performance**, and the **Other Settings** tab in `hub.f.gg`. The Rust implementation lives in `src/features/advanced.rs`. When you upgrade to LeiifaMLv2, the board expands from 20 total slots across 1 profile to 32 advanced key slots per profile across 4 onboard profiles, or 128 slots total.
 
-## The 20-key limit
+## The 20-key limit on Stock HE 1.01
 
-You can have at most **20 advanced keys** in total. Every DKS, MT, TGL, RS and
-SOCD entry counts as one, on any layer. The web driver shows this as
-"Current binding item: 0/20".
+Stock HE 1.01 supports at most 20 advanced keys in total. Every DKS, MT, TGL, RS, and SOCD binding counts toward that limit across all layers. The `hub.f.gg` interface displays this count as "Current binding item: 0/20".
 
-## Where advanced keys live
+## How Stock HE 1.01 stores advanced keys
 
-There are two kinds of storage. This matters when you back up, copy or remove
-them.
+Stock HE 1.01 stores advanced keys in two different ways, which affects how you back up, copy, or remove them:
 
-- **DKS, MT and TGL are keycodes.** The settings go into a numbered slot, and
-  the key gets a special keycode that points at the slot. Because they are
-  keycodes, they belong to one layer. A DKS on "Win Base" does nothing on
-  "Mac Base" unless you put it there too.
-  - DKS slot 0 to 19 = keycode `0x7E05` to `0x7E18`.
-  - MT slot 0 to 19 = keycode `0x5700` to `0x5713`.
-  - TGL slot 20 and up = keycode `0x5714` and up.
-- **RS and SOCD are key pairs.** There are 20 pair slots. Each one names its
-  two keys by position. Nothing changes in the keymap. The web driver only
-  lets you set them on layer 0 ("Win Base").
+- **DKS, MT, and TGL use keymap slots.** The board saves the trigger settings in a numbered slot and assigns a special keycode to the key on one specific layer. A DKS key on Win Base does nothing on Mac Base unless you assign it there too. DKS slots 0 to 19 map to keycodes `0x7E05` to `0x7E18`. MT slots 0 to 19 map to keycodes `0x5700` to `0x5713`. TGL slots 20 and above map to keycodes `0x5714` and above.
+- **RS and SOCD use key-pair slots.** The board holds 20 pair slots that reference two physical keys by row and column without altering the keymap. The `hub.f.gg` app allows creating RS and SOCD pairs only on layer 0, Win Base.
 
-Removing a DKS, MT or TGL from a key just puts a normal keycode back on that
-key. The slot keeps its old contents but nothing uses it any more.
+Removing a DKS, MT, or TGL binding restores a normal keycode on that key. The old slot data stays in memory but no key references it.
 
-New slots are numbered upward from the highest one in use. Gaps from removed
-keys are not reused. Reset the keymap (see Other Settings) if you run out.
+Stock HE 1.01 allocates each new slot above the highest slot number in use and never reuses deleted gaps. If you run out of slot numbers, reset the keymap under Other Settings.
 
-## Dynamic Keystroke (DKS)
+## Dynamic Keystroke
 
-**What it does:** one key sends up to four different keys, depending on how
-far you press it and how far you let it back up.
+Dynamic Keystroke, or DKS, lets 1 physical key send up to 4 different keycodes based on how far you press it down and how far you lift it back up.
 
-There are four points along the key's travel:
+Stock HE 1.01 fixes 4 trigger points along the stroke:
 
-| Point | When | Depth shown in the web driver |
-|---|---|---|
-| 1 | Pressing down, passing the first point | 1.0 mm |
+| Point | Stroke phase | Depth shown in `hub.f.gg` |
+| :--- | :--- | :--- |
+| 1 | Pressing down past the upper point | 1.0 mm |
 | 2 | Bottomed out | 3.0 mm |
-| 3 | Starting to come back up from the bottom | 3.0 mm |
-| 4 | Back up, passing the first point again | 1.0 mm |
+| 3 | Lifting back up from bottom-out | 3.0 mm |
+| 4 | Returning up past the upper point | 1.0 mm |
 
-The web driver does not let you move these points on this keyboard, and the
-packet has no field for them.
+The `hub.f.gg` app does not let you move those 4 depths on Stock HE 1.01, and the USB packet has no field for custom depths.
 
-For each of the four keys you choose what happens at each point:
+For each of the 4 mapped keys, choose one action at each point:
 
-- **Nothing.**
-- **Tap:** a quick press and release of that key, right at that point.
-- **Hold until point N:** the key goes down at this point and stays down until
-  you reach a later point. In the web driver this is the bar you drag to the
-  right.
+- **Nothing.** Leave the key inactive at that point.
+- **Tap.** Send a quick press and release at that point.
+- **Hold until a later point.** Hold the key down starting at this point until travel reaches the chosen release point. In `hub.f.gg`, you drag the timeline bar to the right.
 
-A hold covers the points it passes over, so those points cannot have their
-own action for the same key.
+A hold occupies every point it spans, so the same mapped key cannot hold another action on those intermediate points.
 
-**Example:** put DKS on `W`. Key 1 = `W`, hold from point 1 until point 4. Key
-2 = `Left Shift`, hold from point 2 until point 3. A light press walks; pushing
-all the way down sprints, and easing off a little stops sprinting while you
-keep walking.
+For example, bind DKS on `W` with Key 1 set to `W` held from point 1 to point 4, and Key 2 set to `Left Shift` held from point 2 to point 3. A light press walks, a full press sprints, and lifting slightly stops sprinting while walking continues.
 
-**Storage:** each of the four keys has a keycode and a 10-bit timeline.
-Bit `3p` = "down at point p+1", bit `3p+1` = "still down on the way to the next
-point", bit `3p+2` = "stays down through the next point". Bit 8 is never used.
-The Rust type `DksBinding` converts between this and the tap/hold form.
+In firmware storage, each of the 4 mapped keys holds a keycode and a 10-bit timeline. Bit `3p` marks the key down at point `p + 1`, bit `3p + 1` keeps it down on the way to the next point, and bit `3p + 2` keeps it down through the next point. Bit 8 is unused. The Rust struct `DksBinding` converts between this bitmask and tap or hold actions.
 
-## Hold/Click (MT)
+## Hold and click
 
-The web driver calls this "Hold/Click (MT) Key Magnetic Axis Advanced Keys".
+The `hub.f.gg` interface labels this feature "Hold/Click (MT) Key Magnetic Axis Advanced Keys". Mod-Tap, or MT, sends one key on a short tap and a different key when held.
 
-**What it does:** a short press sends one key, holding sends another.
+For example, bind `Caps Lock` to send `Esc` on a tap and `Left Ctrl` when held.
 
-**Example:** `Caps Lock` that sends `Esc` on a tap and `Left Ctrl` when held.
+- **Basic keys only.** Both the tap key and hold key must be standard keys such as letters, numbers, modifiers, or F-keys. The `hub.f.gg` app discards any other keycode.
+- **Hold timer.** Set how long you must hold the key before it registers as a hold, from 10 to 1000 ms in 10 ms steps. The default is 10 ms.
 
-- **Tap key** and **hold key:** basic keys only (letters, numbers, modifiers,
-  F-keys and so on). The web driver drops anything else.
-- **Hold time:** how long you must hold before it counts as a hold.
-  10 to 1000 ms, in steps of 10. Default 10 ms.
+A tap fires slightly later than a standard key because the keyboard must wait to see whether you hold the key. Enabling Rapid Trigger with a short release distance reduces that delay, but MT remains slower than a plain key. Avoid putting MT on keys where single-millisecond latency matters.
 
-A tap is sent a little later than a normal key press, because the keyboard has
-to wait to see whether you are holding. Turning on rapid trigger for that key
-and using a short release distance helps, but it will still be slower than a
-plain key. Do not use MT on keys where every millisecond counts.
+## Toggle switch
 
-## Toggle (TGL)
+The `hub.f.gg` interface labels this feature "Toggle Switch (TGL)". A short press latches the assigned key down, and the next short press releases it. Holding the key works like a normal press.
 
-The web driver calls this "Toggle Switch (TGL)".
+For example, assign TGL to `Left Shift` so a single tap toggles walking or crouching without holding the key down.
 
-**What it does:** a short press latches the key down. The next short press
-lets it go. Holding the key works like a normal key.
+- Any keycode can be assigned to TGL.
+- The `hub.f.gg` app always writes a fixed 200 ms timer that cannot be changed.
 
-**Example:** put TGL on `Left Shift` for games where you walk or crouch for
-long stretches, so you do not have to keep holding it.
+## Rappy Snappy
 
-- **Key:** any key.
-- The web driver always stores a 200 ms timer with it. You cannot change it.
+Rappy Snappy, or RS, compares two keys at once. While both keys are pressed, only the deeper key registers. As soon as the other key presses deeper, it takes over.
 
-## Rappy Snappy (RS)
+For example, pair `A` and `D` for strafing. Hold `A`, then press `D` deeper so `D` takes over at once. Lift `D` and `A` resumes on the next scan.
 
-**What it does:** you pick two keys. When both are pressed, only the one
-pressed **deeper** counts. As soon as the other one goes deeper, it takes
-over.
+Pair settings in `hub.f.gg`:
 
-**Example:** `A` and `D` for strafing. Hold `A`, then push `D` further down:
-`D` takes over at once. Let `D` up and `A` comes back.
-
-Settings for the pair:
-
-- **Key 1 and key 2:** must be different keys.
-- **Trigger travel:** how far down the pair must be pressed to count.
-  0.10 to 3.50 mm, step 0.02 mm. If you leave the slider alone, the web driver
-  uses your current global actuation point.
-- **Quick trigger:** turns rapid trigger on for both keys of the pair.
-- **Follow global:** the web driver always sets this to on for new pairs and
-  shows no switch for it. Its exact effect is not documented.
+- **Two distinct keys.** Key 1 and Key 2 must be different physical keys.
+- **Trigger travel.** Sets how deep either key must travel to activate, from 0.10 to 3.50 mm in 0.02 mm steps. Leaving the slider untouched uses your global actuation point.
+- **Quick trigger.** Turns Rapid Trigger on for both keys in the pair.
+- **Follow global.** The `hub.f.gg` app always sets this byte to 1 on new pairs and shows no toggle for it. Its firmware behavior is undocumented.
 
 ## SOCD
 
-The web driver calls this "Sappy Tnappy (SOCD)". It is SOCD (Simultaneous
-Opposing Cardinal Directions) handling.
+SOCD stands for Simultaneous Opposing Cardinal Directions. The `hub.f.gg` interface labels it "Sappy Tnappy (SOCD)". You pick two opposing keys such as `A` and `D` and choose what the board sends when both keys are pressed at the same time:
 
-**What it does:** you pick two keys, usually opposite directions like `A` and
-`D`. You choose what happens when both are down:
-
-| Mode | When both keys are down |
-|---|---|
-| Last input priority | The key you pressed last wins. |
+| Mode | Output when both keys are pressed |
+| :--- | :--- |
+| Last input priority | The key pressed most recently wins. |
 | Absolute key 1 priority | Key 1 always wins. |
 | Absolute key 2 priority | Key 2 always wins. |
 | Neutral | Neither key is sent. |
 
-The other settings (keys, trigger travel, quick trigger) work like RS. You
-must pick a mode before saving. The web driver notes that you cannot change
-the mode after saving; delete the pair and add it again instead.
+Key selection, trigger travel, and quick trigger work the same as in RS. You must choose a mode before saving. On `hub.f.gg`, you cannot change the mode of an existing SOCD pair, so delete the pair and recreate it if you want a different mode.
 
-Check the rules of the game you play. Some games and tournaments do not allow
-SOCD or "snap tap" style key handling.
+Check your game and tournament rules before enabling SOCD. Several competitive games restrict SOCD and snap-tap input handling.
 
-The firmware also knows a seventh mode, **OKS** (one key fires when the other
-is released). The web driver does not offer it on this keyboard, so `madctl`
-refuses to write it.
+Stock HE 1.01 also contains mode 6, OKS, which fires one key when the other releases. Because `hub.f.gg` never exposes OKS on the MAD60 HE V2, `madctl` refuses to write mode 6.
 
 ## Keyboard switches
 
-These are in **Performance > Performance** in the web driver. All four are
-stored together in one packet. The web driver reads all of them, changes one
-and writes all of them back.
+These four switches live in the **Performance** sub-tab under **Performance** in `hub.f.gg`. Stock HE 1.01 stores all of them in a single packet, so changing one requires reading the whole block, flipping one byte, and writing the block back.
 
-| Switch | What it does | Default |
-|---|---|---|
-| Swap WASD | `W A S D` and the arrow keys swap places. | Off |
-| Mac mode | The base layer becomes "Mac Base" (layer 2): Win and Alt swap, F1 to F12 become media keys, and Fn + F1 to F12 gives normal F-keys. | Off |
-| Win lock | The Windows key does nothing, so you cannot tab out of a game by accident. | Off |
-| 6-key rollover | Off = every key can be held at once (NKRO). On = at most 6 keys at once, for old BIOS screens or KVM switches that do not understand NKRO. | Off (NKRO) |
+| Switch | Behavior | Default |
+| :--- | :--- | :--- |
+| Swap WASD | Swaps `W`, `A`, `S`, `D` with the arrow keys. | Off |
+| Mac mode | Switches the base layer to Mac Base on layer 2, swaps Win and Alt, sets F1 to F12 as media keys, and puts standard F-keys on Fn plus F1 to F12. | Off |
+| Win lock | Disables the Windows key so accidental presses do not leave a game. | Off |
+| 6-key rollover | Off enables full N-key rollover, or NKRO, so any number of keys register at once. On limits simultaneous presses to 6 keys for legacy BIOS screens or KVM switches. | Off, NKRO enabled |
 
-The firmware stores NKRO the other way round: `nkro = 1` means "all keys". The
-web driver flips it for display.
+Stock HE 1.01 stores NKRO with `nkro = 1` meaning all keys, and `hub.f.gg` inverts the bit when displaying the 6-key rollover toggle.
 
-There is a fifth byte, `rgbArea`. The lighting page reads it and greys out the
-key lighting controls when it is 1. The web driver never changes it; it
-writes back whatever it read. `madctl` does the same.
+A fifth byte in the same packet holds `rgbArea`. When `rgbArea` is 1, the Lighting tab in `hub.f.gg` disables lighting controls. Both `hub.f.gg` and `madctl` preserve whatever `rgbArea` value they read back.
 
-When you change one of these with the Fn key shortcuts on the keyboard, the
-keyboard sends an unrequested report `02 96 14 <type>` (2 = WASD, 3 = Mac,
-4 = Win lock, 5 = NKRO, 1 = layer). The web driver then reads the switches
-again.
+When you toggle any of these switches using an Fn shortcut on the keyboard, Stock HE 1.01 sends an unsolicited report `02 96 14 <type>` where 1 is layer, 2 is WASD swap, 3 is Mac mode, 4 is Win lock, and 5 is NKRO. The `hub.f.gg` app responds by re-reading the switch block.
 
-"False touch prevention" and "Competitive mode" on the same page are separate
-settings; see the performance guide.
+False touch prevention and Competitive mode sit on the same page in `hub.f.gg` but use separate USB commands documented in [Performance and calibration](performance.md).
 
 ## Profiles
 
-The keyboard holds **one** set of settings. The "profiles" in the web driver
-are copies saved in your browser. Switching profile there writes every setting
-back to the keyboard. `madctl backup` and `madctl restore` do the same job with
-a file.
+Stock HE 1.01 stores 1 active configuration on the keyboard. Profiles inside `hub.f.gg` live in browser storage, so switching profiles rewrites every setting to the board. The `madctl backup` and `madctl restore` commands do the same with local JSON files. LeiifaMLv2 replaces this with 4 onboard hardware profiles, P1 to P4.
 
-## Other Settings
+## Other settings
 
-- **Restore default key:** puts every key on every layer back to its factory
-  keycode. This also takes every DKS, MT and TGL off its key. RS and SOCD
-  pairs, actuation, rapid trigger and lighting stay as they are. The web
-  driver waits 3 seconds afterwards.
-- **Restore factory settings:** wipes everything. Blocked in `madctl`.
-- **Firmware update:** blocked in `madctl`.
-- **Skin:** only changes the keyboard picture in the web driver. Nothing is
-  sent to the keyboard.
+- **Restore default key.** Resets every key on all 4 layers back to its factory keycode and removes every DKS, MT, and TGL assignment from the keymap. RS pairs, SOCD pairs, actuation, Rapid Trigger, and lighting stay unchanged. The `hub.f.gg` app waits 3 seconds after sending this command.
+- **Restore factory settings.** Wipes all onboard settings. Blocked in `madctl`.
+- **Firmware update.** Blocked in `madctl` on the Stock HE 1.01 channel.
+- **Skin.** Changes only the keyboard graphic inside `hub.f.gg` and sends no packets to the keyboard.
 
 ## Packet table
 
-All requests are 32 bytes, padded with zeros. Numbers are hex. "Safe read"
-means a pure read that the web driver also sends when it opens the keyboard.
+All requests are 32 bytes, zero-padded, with hex values. Safe read means a read-only command that `hub.f.gg` sends on startup.
 
 | Direction | Bytes | Meaning |
-|---|---|---|
-| Host to keyboard | `12 HH LL 1C` | Read keymap, 28 bytes from offset `HHLL`. 20 packets cover 4 layers x 5 x 14. Safe read. |
-| Keyboard to host | `12 HH LL 1C` + 14 keycodes | Keycodes are 2 bytes each, big-endian, from byte 4. |
-| Host to keyboard | `05 LY RR CC KH KL` | Put keycode `KHKL` on layer `LY`, row `RR`, column `CC`. |
-| Host to keyboard | `02 96 0F 00 00 01 SS` | Read DKS slot `SS` (0 to 13). Safe read; the web driver only reads slots the keymap uses. |
-| Keyboard to host | `02 96 0F 00 00 01 SS` + 4 x `T1 T2 KH KL` | From byte 7: per key, 10-bit timeline `T1T2` then keycode `KHKL`. |
-| Host to keyboard | `03 96 0F 00 00 03 SS` + 4 x `T1 T2 KH KL` | Write DKS slot `SS`. Then write keycode `7E 05+SS` to the key. |
-| Host to keyboard | `FE 0D 01 II` | Read tap-dance slot `II`. Safe read; only slots the keymap uses. |
-| Keyboard to host | `FE 0D 01 II TH TL HH HL MH ML` | Tap keycode, hold keycode, timer in ms. All big-endian. |
-| Host to keyboard | `FE 0D 02 II TH TL HH HL MH ML` | Write tap-dance slot. MT: slot 00 to 13, tap/hold basic keys, timer 10 to 1000 ms. TGL: slot 14 and up, hold 0000, timer 00C8 (200 ms). Then write keycode `57 II` to the key. |
-| Host to keyboard | `02 96 20 00 00 01 SS 00 SS` | Read RS/SOCD pair slot `SS` (0 to 13). Safe read; the web driver reads all 20. |
-| Keyboard to host | `02 96 20 00 00 01 SS MD ID TH TL GS RT R1 C1 R2 C2 LY` | Mode, id, travel in 0.01 mm (big-endian), follow global, quick trigger, key 1 row/col, key 2 row/col, layer. |
-| Host to keyboard | `03 96 20 00 00 03 SS MD SS TH TL GS RT R1 C1 R2 C2 LY` | Write pair slot. Mode: 0 none, 1 RS, 2 last input, 3 key 1 wins, 4 key 2 wins, 5 neutral (6 OKS, not offered). Id byte = slot. Layer always 0. Delete = mode 0 and all other fields 0. |
-| Host to keyboard | `02 96 11` | Read switches. Safe read. |
-| Keyboard to host | `02 96 11 RA WS MC WL NK` | rgbArea, WASD swap, Mac mode, Win lock, NKRO (1 = all keys). |
-| Host to keyboard | `03 96 11 RA WS MC WL NK` | Write all five switches. |
+| :--- | :--- | :--- |
+| Host to keyboard | `12 HH LL 1C` | Read 28 keymap bytes from offset `HHLL`. Twenty packets cover 4 layers by 5 rows by 14 columns. Safe read. |
+| Keyboard to host | `12 HH LL 1C` plus 14 keycodes | Keycodes occupy 2 bytes each, big-endian, starting at byte 4. |
+| Host to keyboard | `05 LY RR CC KH KL` | Write keycode `KHKL` to layer `LY`, row `RR`, column `CC`. |
+| Host to keyboard | `02 96 0F 00 00 01 SS` | Read DKS slot `SS` from `0x00` to `0x13`. Safe read for slots referenced by the keymap. |
+| Keyboard to host | `02 96 0F 00 00 01 SS` plus 4 x `T1 T2 KH KL` | Starting at byte 7, each mapped key holds 10-bit timeline `T1T2` and keycode `KHKL`. |
+| Host to keyboard | `03 96 0F 00 00 03 SS` plus 4 x `T1 T2 KH KL` | Write DKS slot `SS`, then write keycode `7E (05 + SS)` to the key. |
+| Host to keyboard | `FE 0D 01 II` | Read tap-dance slot `II`. Safe read for slots referenced by the keymap. |
+| Keyboard to host | `FE 0D 01 II TH TL HH HL MH ML` | Tap keycode, hold keycode, and timer in milliseconds, all big-endian. |
+| Host to keyboard | `FE 0D 02 II TH TL HH HL MH ML` | Write tap-dance slot. MT uses slots `0x00` to `0x13` with 10 to 1000 ms timers. TGL uses slot `0x14` and up with hold `0000` and timer `00C8` for 200 ms. Then write keycode `57 II` to the key. |
+| Host to keyboard | `02 96 20 00 00 01 SS 00 SS` | Read RS or SOCD pair slot `SS` from `0x00` to `0x13`. Safe read across all 20 slots. |
+| Keyboard to host | `02 96 20 00 00 01 SS MD ID TH TL GS RT R1 C1 R2 C2 LY` | Mode, ID, big-endian travel in 0.01 mm units, follow global, quick trigger, key 1 row and col, key 2 row and col, and layer. |
+| Host to keyboard | `03 96 20 00 00 03 SS MD SS TH TL GS RT R1 C1 R2 C2 LY` | Write pair slot. Mode values are 0 none, 1 RS, 2 last input, 3 key 1 wins, 4 key 2 wins, 5 neutral, and 6 OKS unused. ID equals slot and layer is always 0. Deleting sets mode and all other fields to 0. |
+| Host to keyboard | `02 96 11` | Read hardware switches. Safe read. |
+| Keyboard to host | `02 96 11 RA WS MC WL NK` | `rgbArea`, WASD swap, Mac mode, Win lock, and NKRO where 1 means all keys. |
+| Host to keyboard | `03 96 11 RA WS MC WL NK` | Write all five switch bytes. |
 | Host to keyboard | `02 96 13` | Read active base layer. Safe read. |
-| Keyboard to host | `02 96 13 MK` | Bit mask: 01 or 02 = Windows layers, 04 or 08 = Mac layers. |
-| Keyboard to host | `02 96 14 TY` | Sent by the keyboard on its own when a switch changes from the keyboard. |
-| Host to keyboard | `06` | Restore default keymap on all layers. Wait 3 s. |
-| Host to keyboard | `03 96 15` | Restore factory settings. **Blocked.** |
-| Host to keyboard | `xx 98 ...` | Firmware update channel. **Blocked.** |
-| Host to keyboard | `0A`, `0B` | VIA EEPROM reset and bootloader jump. **Blocked.** |
+| Keyboard to host | `02 96 13 MK` | Bit mask `01` or `02` for Windows layers, `04` or `08` for Mac layers. |
+| Keyboard to host | `02 96 14 TY` | Unsolicited report sent when an Fn shortcut changes a switch on the keyboard. |
+| Host to keyboard | `06` | Restore default keymap on all layers. Wait 3 seconds. |
+| Host to keyboard | `03 96 15` | Restore factory settings. Blocked in `madctl`. |
+| Host to keyboard | `xx 98 ...` | Firmware update channel. Blocked in `madctl`. |
+| Host to keyboard | `0A`, `0B` | VIA EEPROM reset and bootloader jump. Blocked in `madctl`. |
 
-No advanced-key write needs a start or save command, and the web driver adds
-no delay between these packets.
+Advanced-key writes require no start or save command, and `hub.f.gg` adds no delay between these packets.

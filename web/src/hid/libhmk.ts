@@ -289,7 +289,7 @@ export function detectCustomReleaseVersion(
         ? (status.health as { fwMinor: number }).fwMinor
         : 0;
     const detected = rawFwMinor >= 12 ? `v2.${rawFwMinor}` : 'v2.11';
-    const releaseVersion = hint ?? detected;
+    const releaseVersion = rawFwMinor >= 12 ? detected : (hint ?? detected);
     const isLatest =
       rawFwMinor >= 12 ||
       (hint !== null && /^v?2\.(1[2-9]|[2-9]\d)/i.test(hint));
@@ -769,9 +769,16 @@ export class LibhmkClient implements LibhmkWriteTarget {
         [cmd, profile, off & 0xff, (off >>> 8) & 0xff, 0],
         `${label}(p=${profile}, off=${off})`,
       );
-      const n = Math.min(rep[1], total - off, 62);
+      if (rep.length < 2) {
+        throw new Error(`Short ${label} reply (${rep.length} < 2) at offset ${off}`);
+      }
+      const declaredLen = rep[1];
+      const n = Math.min(declaredLen, total - off, 62);
       if (n <= 0) {
         throw new Error(`${label} returned empty chunk at offset ${off}`);
+      }
+      if (rep.length < 2 + n) {
+        throw new Error(`Short ${label} chunk (${rep.length} < ${2 + n}) at offset ${off}`);
       }
       raw.set(rep.subarray(2, 2 + n), off);
       off += n;
@@ -786,6 +793,9 @@ export class LibhmkClient implements LibhmkWriteTarget {
 
   async getProfile(): Promise<number> {
     const rep = await this.xferExpect([LIBHMK_CMD.GET_PROFILE], 'get_profile');
+    if (rep.length < 2) {
+      throw new Error(`Short CMD_GET_PROFILE reply (${rep.length} < 2)`);
+    }
     return rep[1];
   }
 
@@ -799,6 +809,11 @@ export class LibhmkClient implements LibhmkWriteTarget {
       [LIBHMK_CMD.GET_KEYMAP, profile, layer, 0, 0],
       `get_keymap(p=${profile}, l=${layer})`,
     );
+    if (rep.length < 1 + LIBHMK_LIMITS.NUM_KEYS) {
+      throw new Error(
+        `Short CMD_GET_KEYMAP reply (${rep.length} < ${1 + LIBHMK_LIMITS.NUM_KEYS})`,
+      );
+    }
     return Array.from(rep.subarray(1, 1 + LIBHMK_LIMITS.NUM_KEYS));
   }
 
@@ -846,6 +861,11 @@ export class LibhmkClient implements LibhmkWriteTarget {
       [LIBHMK_CMD.GET_GAMEPAD_BUTTONS, profile, 0, 0],
       `get_gamepad_buttons(p=${profile})`,
     );
+    if (rep.length < 1 + LIBHMK_LIMITS.NUM_KEYS) {
+      throw new Error(
+        `Short CMD_GET_GAMEPAD_BUTTONS reply (${rep.length} < ${1 + LIBHMK_LIMITS.NUM_KEYS})`,
+      );
+    }
     return Array.from(rep.subarray(1, 1 + LIBHMK_LIMITS.NUM_KEYS));
   }
 
@@ -877,6 +897,11 @@ export class LibhmkClient implements LibhmkWriteTarget {
         [LIBHMK_CMD.RGB_GET_PER_KEY, offset, count],
         `rgb_get_per_key(${offset}, ${count})`,
       );
+      if (rep.length < 1 + count * 3) {
+        throw new Error(
+          `Short CMD_RGB_GET_PER_KEY reply (${rep.length} < ${1 + count * 3})`,
+        );
+      }
       for (let i = 0; i < count; i++) {
         const b = 1 + i * 3;
         out.push({ r: rep[b], g: rep[b + 1], b: rep[b + 2] });
@@ -1356,13 +1381,12 @@ export class LibhmkClient implements LibhmkWriteTarget {
 
   /**
    * Write v2.10+ onboard per-key physical switch types (`0xED`).
-   * Sanitizes each slot (`3..9`, else `4`) before transmitting under `withExclusiveLock`.
+   * Sanitizes each slot (`3..9`, else `4`) before transmitting.
+   * Callers performing standalone writes may wrap with `withExclusiveLock()`.
    */
   async setSwitchTypes(types: readonly number[]): Promise<void> {
     const req = encodeSwitchTypesRequest(types);
-    await this.queue.withExclusiveLock(async () => {
-      await this.xferExpect(Array.from(req), 'set_switch_types');
-    });
+    await this.xferExpect(Array.from(req), 'set_switch_types');
   }
 
   /**

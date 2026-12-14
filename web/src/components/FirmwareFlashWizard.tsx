@@ -86,6 +86,7 @@ export function FirmwareFlashWizard({
 }: FirmwareFlashWizardProps) {
   const [step, setStep] = useState<WizardStep>('reboot');
   const [initialMode, setInitialMode] = useState<DeviceMode>(currentMode);
+  const [rebootedToBootloader, setRebootedToBootloader] = useState(false);
   const [battery, setBattery] = useState<BatteryCheckResult | null>(null);
   const [busyAction, setBusyAction] = useState(false);
   const [progress, setProgress] = useState<IapFlashProgress | null>(null);
@@ -100,6 +101,7 @@ export function FirmwareFlashWizard({
     if (!open || !job) return;
     const modeAtOpen = currentModeRef.current;
     setInitialMode(modeAtOpen);
+    setRebootedToBootloader(modeAtOpen === 'bootloader');
     setErrorMsg(null);
     setProgress(null);
     setFlashResult(null);
@@ -141,6 +143,7 @@ export function FirmwareFlashWizard({
     setErrorMsg(null);
     try {
       await onRebootToBootloader();
+      setRebootedToBootloader(true);
       setStep('pick_bootloader');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
@@ -528,7 +531,11 @@ export function FirmwareFlashWizard({
               variant="secondary"
               onClick={() => {
                 setErrorMsg(null);
-                setStep(currentMode === 'bootloader' ? 'pick_bootloader' : 'reboot');
+                setStep(
+                  currentMode === 'bootloader' || rebootedToBootloader
+                    ? 'pick_bootloader'
+                    : 'reboot',
+                );
               }}
             >
               Retry

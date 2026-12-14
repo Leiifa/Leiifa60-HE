@@ -18,6 +18,8 @@
 #include "eeconfig.h"
 #include "wear_leveling.h"
 
+#if defined(EECONFIG_LEGACY_MIGRATION)
+
 #define MIGRATION_V1_0_GLOBAL_CONFIG_SIZE 12
 #define MIGRATION_V1_0_ADVANCED_KEY_SIZE 12
 #define MIGRATION_V1_0_PROFILE_CONFIG_SIZE                                     \
@@ -404,3 +406,9 @@ bool v1_5_profile_config_func(uint8_t profile, uint8_t *dst,
 
   return true;
 }
+
+#else
+
+bool migration_try_migrate(void) { return false; }
+
+#endif

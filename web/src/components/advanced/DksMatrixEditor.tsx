@@ -90,7 +90,7 @@ export function DksMatrixEditor({
     <div className="flex flex-col gap-3">
       {/* Quick DKS Presets */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <CapsLabel>4-Point Press / Release Matrix</CapsLabel>
+        <CapsLabel>4-point press and release matrix</CapsLabel>
         <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
@@ -230,7 +230,7 @@ export function DksMatrixEditor({
                     key={stageIdx}
                     type="button"
                     disabled={cellDisabled}
-                    title="Click to cycle: Hold → Press → Release → Tap"
+                    title="Click to cycle: Hold, Press, Release, Tap"
                     onClick={() => {
                       const nextAction = cycleDksStageAction(action);
                       const nextBmp = [...bitmap] as [number, number, number, number];
@@ -276,9 +276,9 @@ export function DksMatrixEditor({
       </div>
 
       <p className="text-[11.5px] text-muted">
-        Click any matrix cell to cycle: <span className="text-ink font-mono">Hold</span> →{' '}
-        <span className="text-accent font-mono">Press</span> →{' '}
-        <span className="text-ok font-mono">Release</span> →{' '}
+        Click any matrix cell to cycle through <span className="text-ink font-mono">Hold</span>,{' '}
+        <span className="text-accent font-mono">Press</span>,{' '}
+        <span className="text-ok font-mono">Release</span>, and{' '}
         <span className="text-accent font-mono">Tap</span>.
       </p>
     </div>

@@ -1,8 +1,6 @@
 # Leiifa60 HE
 
-An open-source firmware (**LeiifaMLv2**) and configurator for the **MADLIONS MAD60 HE V2** Hall-effect keyboard.
-
-Use it straight in your browser with no install, or download the offline Windows app. No account required, no background bloat, and no tracking.
+Leiifa60 HE is an open-source firmware and configurator suite for the MADLIONS MAD60 HE V2 Hall-effect keyboard. It pairs the LeiifaMLv2 firmware with Leiifa60 HE Web in your browser and Leiifa60 HE on Windows. Neither app requires an account, tracking, or background services.
 
 <p align="center">
   <a href="https://github.com/Leiifa/Leiifa60-HE/releases/latest/download/Leiifa60-HE-v2.12-Windows-x64.zip">
@@ -17,9 +15,9 @@ Use it straight in your browser with no install, or download the offline Windows
 </p>
 
 <p align="center">
-  <a href="https://github.com/Leiifa/Leiifa60-HE/releases/latest">All Downloads &amp; Releases</a> ·
-  <a href="https://leiifa.pages.dev">Launch Web Configurator</a> ·
-  <a href="https://ko-fi.com/leiifa">Buy me a coffee on Ko-fi</a>
+  <a href="https://github.com/Leiifa/Leiifa60-HE/releases/latest">All Downloads &amp; Releases</a> |
+  <a href="https://leiifa.pages.dev">Launch Leiifa60 HE Web</a> |
+  <a href="https://ko-fi.com/leiifa">Support on Ko-fi</a>
 </p>
 
 <p align="center">
@@ -28,203 +26,214 @@ Use it straight in your browser with no install, or download the offline Windows
 
 ---
 
-## Pick how you want to use it
+## Choose an app
 
-- **Web App ([leiifa.pages.dev](https://leiifa.pages.dev))** *(Windows, Linux, and macOS)*: Open it in Chrome, Edge, Brave, or Opera and plug in your keyboard. Nothing to install, full feature parity with the desktop app, and you can try Demo Mode even without plugging the board in.
-- **Windows Desktop App ([Download `Leiifa60-HE-v2.12-Windows-x64.zip`](https://github.com/Leiifa/Leiifa60-HE/releases/latest/download/Leiifa60-HE-v2.12-Windows-x64.zip))** *(Windows 10/11 64-bit)*: A portable `.zip` bundle that runs 100% offline with the desktop app (which embeds the verified `LeiifaMLv2 v2.12` firmware directly inside `leiifa60-he.exe`), built-in help guides, and an optional on-demand GitHub update checker. No installer, no account, and no browser tabs needed.
+- **Leiifa60 HE Web runs in the browser on Windows, Linux, and macOS.** Open [leiifa.pages.dev](https://leiifa.pages.dev) in Chrome, Edge, Brave, or Opera and connect your MAD60 HE V2. It requires no installation, includes every setting available in the Windows app, and offers a Demo Mode that works without a connected keyboard.
+- **Leiifa60 HE runs offline on 64-bit Windows 10 and 11.** Download [`Leiifa60-HE-v2.12-Windows-x64.zip`](https://github.com/Leiifa/Leiifa60-HE/releases/latest/download/Leiifa60-HE-v2.12-Windows-x64.zip). The portable archive embeds the verified LeiifaMLv2 v2.12 firmware inside `leiifa60-he.exe`, includes local help guides, and checks GitHub for updates only when you request a check.
 
-*(Using Linux or macOS? The native desktop app is Windows-only right now, so use the **[Web App](https://leiifa.pages.dev)** in any Chromium browser instead.)*
+Linux and macOS users should use Leiifa60 HE Web in a Chromium browser because the native desktop app builds for Windows only.
 
-Both the desktop app and the web app work with the **LeiifaMLv2 v2.12** firmware and stay in sync automatically because your profiles, lighting, and switch types live right on the keyboard.
-
----
-
-## Why replace the factory firmware?
-
-Your $50 keyboard is sitting on a genuinely great chipset (a fast 196 MHz Cortex-M4F with native High-Speed USB), and the factory `HE 1.01` firmware is completely wasting it. After testing and inspecting the stock firmware directly on the board, here is what it is actually doing out of the box:
-
-- **Half-speed scanning dressed up as 8 kHz**: It sends USB reports at 8,000 Hz, but the board only scans your switches at **4,000 Hz** (so half the USB polls just repeat stale data) and puts a **1 ms filter and deadband** on top of every key.
-- **Noisy, inconsistent USB timing**: Measured USB jitter on stock firmware sits at **190.6 us**, over 10x rougher than what this chip is actually capable of.
-- **"Competitive Mode" is a placebo**: Turning Competitive Mode on in the official driver does not change how the keyboard scans or triggers keys at all. It only flips a flag so the website unlocks `0.01 mm` sliders, while the firmware quietly clamps Rapid Trigger back up to `0.02 mm` across most of the keystroke anyway.
-- **Locked down and buggy switch support**: The official web app locks the whole keyboard to `3.5 mm` switches even if you swap in `3.4 mm` or `4.0 mm` switches, and two of the stock firmware's own switch slots (types 10 and 11) were left uninitialized and turn any key assigned to them completely dead (`0 mm`).
-- **Barebones features and no updates**: You only get 1 onboard profile, basic Rapid Trigger (no Continuous Rapid Trigger), basic single-effect lighting, no analog gamepad mode, and MADLIONS never released a single update past `HE 1.01`.
+Both apps work with LeiifaMLv2 v2.12. They read your profiles, lighting, and switch types straight from the onboard memory on the MAD60 HE V2.
 
 ---
 
-## Stock Firmware vs. LeiifaMLv2 (v2.12)
+## Why replace Stock HE 1.01
 
-All MAD60 HE V2 numbers below were measured directly on hardware (`research/benchmarks/*.json`). Wooting 60HE specs are included for reference.
+The MAD60 HE V2 has a 196 MHz Cortex-M4F microcontroller and a native High-Speed USB controller. Hardware benchmarks and firmware inspection on the board show five limits in the factory Stock HE 1.01 firmware:
+
+- **USB repeats stale scans.** Stock HE 1.01 sends USB packets at 8,000 Hz, but it scans the magnetic switches at 4,000 Hz. Half of its USB reports repeat the previous scan, and the firmware adds a 1 ms filter and deadband to every key.
+- **USB timing has high jitter.** Measured USB jitter on Stock HE 1.01 is 190.6 us, with spikes up to 4,215 us.
+- **Competitive Mode does not alter scanning.** Turning on Competitive Mode in `hub.f.gg` flips a software flag so the site unlocks 0.01 mm sliders. Stock HE 1.01 still clamps Rapid Trigger to 0.02 mm across most of the keystroke.
+- **Switch support is locked and incomplete.** The `hub.f.gg` site locks the board to 3.5 mm switches even if you install 3.4 mm or 4.0 mm switches. Switch slots 10 and 11 in Stock HE 1.01 have uninitialized calibration tables, so assigning either slot stops the key from registering.
+- **Onboard storage and controls are limited.** Stock HE 1.01 stores 1 onboard profile, lacks Continuous Rapid Trigger, runs 1 global lighting effect, has no analog gamepad mode, and has received no updates past version 1.01.
+
+---
+
+## Stock HE 1.01 versus LeiifaMLv2 v2.12
+
+We measured all MAD60 HE V2 numbers directly on hardware and saved the raw benchmark files in `research/benchmarks/*.json`. Published Wooting 60HE specifications appear below for reference.
 
 <p align="center">
   <img src="docs/screenshots/benchmark-comparison.svg" alt="MAD60 HE V2 Hardware Benchmarks: Stock HE 1.01 vs LeiifaMLv2" width="100%" />
 </p>
 
-| Capability | Stock (`HE 1.01`) | LeiifaMLv2 (`v2.12`) | Wooting 60HE+ (`v1`) | Wooting 60HE (`v2`) |
+| Capability | Stock HE 1.01 | LeiifaMLv2 v2.12 | Wooting 60HE+ v1 | Wooting 60HE v2 |
 | :--- | :--- | :--- | :--- | :--- |
-| **Hall Scan Pipeline** | `4,000 Hz` (ADC overclocked) | **`~4,044 Hz` tear-free** (`28 MHz` true in-spec ADC, `0/61` ghosts, hardware `TMR3` trigger) | `1,000 Hz` | `8,000 Hz` |
-| **USB Polling Rate** | `8,000 Hz` (2:1 repeat) | **`8,000 Hz`** native HS (`0` timer IRQs, `0 ns` active-burst wake-up delay) | `1,000 Hz` | `8,000 Hz` |
-| **USB Jitter / Max Spike** | `190.6 us` / `4,215 us` | **`10.9-18.8 us`** / **`470-539 us`** | N/A | N/A |
-| **Thermal & Power** | 100% busy loop, RGB always on | **`1.2V` `168 MHz` + `__WFI()` sleep** (`10 ms` grace, `2 ms` PC-sleep wake), idle-zero RGB, hardware LED shutdown, live die temp `°C` | Standard | Standard |
-| **Filter Delay / Rest Noise** | `1,000 us` + deadband | **Adaptive EMA**, zero ghosting, `1.31 um` rest noise (`0.46 cnt` mean SD) | Zero deadband | Zero deadband |
-| **Full 61-Key Readout** | `130.4 /s` (`7.74 ms` p50) | **`889.3 /s`** (`1.12 ms` p50) | N/A | N/A |
-| **Actuation Range** | `0.10-3.50 mm` (app cap) | **`0.10-4.00 mm`** (`0.01 mm` steps) | `0.10-4.00 mm` | `0.10-4.00 mm` |
-| **Mixed-Switch Storage** | Stock only (types 10/11 broken) | **Saved onboard + dynamic Hall curves** (3.4 / 3.5 / 4.0 mm) | Onboard | Onboard |
-| **Rapid Trigger** | Standard RT (clamped to `0.02 mm`) | **`0.01 mm` Continuous RT** (split press/release) | Continuous RT | Continuous RT |
-| **Tachyon Mode** | Cosmetic flag | **Real Tachyon** (`0 Hz` idle RGB SPI, `0` timer IRQs) | Tachyon Mode | Tachyon Mode |
-| **Onboard Profiles** | 1 | **4 (`P1-P4`)** | 4 | 4 |
-| **Advanced Keys & Macros** | 20 slots total | **32 slots/profile** (128 total) + 128-node macros | RS, SOCD, DKS, MT, TGL | RS, SOCD, DKS, MT, TGL |
-| **RGB Lighting** | 1 global effect | **Per-key base + 4 layers + RT glow + dynamic GCCR + indicators** | Layered RGB | Layered RGB |
-| **Analog Gamepad** | No | **XInput** (sticks, triggers, custom curves) | Yes | Yes |
-| **Configurator** | Cloud web (`hub.f.gg`) | **Offline Desktop & Web App** (live Board Health, built-in updater, Undo/Redo) | Wootility | Wootility |
+| Hall scan pipeline | 4,000 Hz, ADC overclocked | ~4,044 Hz tear-free at 28 MHz in-spec ADC, 0/61 ghosts, hardware `TMR3` trigger | 1,000 Hz | 8,000 Hz |
+| USB polling rate | 8,000 Hz, 2:1 repeat | 8,000 Hz native High-Speed, 0 timer IRQs, 0 ns active-burst wake-up delay | 1,000 Hz | 8,000 Hz |
+| USB jitter and max spike | 190.6 us jitter, 4,215 us max spike | 10.9 to 18.8 us jitter, 470 to 539 us max spike | N/A | N/A |
+| Power and thermals | 100% busy loop, RGB always active | 1.2 V at 168 MHz, `__WFI()` sleep with 10 ms grace and 2 ms PC-sleep wake, idle-zero RGB, hardware LED shutdown, live chip temperature in C | Standard | Standard |
+| Filter delay and rest noise | 1,000 us filter plus deadband | Adaptive EMA filter, zero ghosting, 1.31 um rest noise at 0.46 cnt mean SD | Zero deadband | Zero deadband |
+| Full 61-key readout | 130.4 /s, 7.74 ms p50 | 889.3 /s, 1.12 ms p50 | N/A | N/A |
+| Actuation range | 0.10 to 3.50 mm, app cap | 0.10 to 4.00 mm in 0.01 mm steps | 0.10 to 4.00 mm | 0.10 to 4.00 mm |
+| Mixed-switch storage | Stock only, types 10 and 11 broken | Saved onboard with dynamic Hall curves for 3.4, 3.5, and 4.0 mm switches | Onboard | Onboard |
+| Rapid Trigger | Standard RT clamped to 0.02 mm | 0.01 mm Continuous Rapid Trigger with split press and release | Continuous RT | Continuous RT |
+| Tachyon mode | Cosmetic flag | Real Tachyon with 0 Hz idle RGB SPI traffic and 0 timer IRQs | Tachyon Mode | Tachyon Mode |
+| Onboard profiles | 1 | 4 profiles, P1 to P4 | 4 | 4 |
+| Advanced keys and macros | 20 slots total | 32 slots per profile, 128 total, plus 128-node macros | RS, SOCD, DKS, MT, TGL | RS, SOCD, DKS, MT, TGL |
+| RGB lighting | 1 global effect | Per-key base, 4 effect layers, Rapid Trigger glow, dynamic GCCR, Caps Lock and Fn indicators | Layered RGB | Layered RGB |
+| Analog gamepad | No | XInput sticks, triggers, and custom curves | Yes | Yes |
+| Configurator | Cloud web at `hub.f.gg` | Leiifa60 HE and Leiifa60 HE Web with Board Health, built-in updater, and Undo/Redo | Wootility | Wootility |
+
+In the table above, `us` means microseconds, `um` means micrometers, ADC is the analog-to-digital converter that reads magnetic sensor voltages, and EMA is an exponential moving average filter that smooths electrical noise without adding fixed lag.
 
 ---
 
-## Quick Preview
+## Quick preview
 
 <table>
   <tr>
     <td width="50%">
       <img src="docs/screenshots/actuation.png" alt="Actuation Point and Live Travel Feedback" />
       <br />
-      <strong>Actuation &amp; Live Travel</strong><br />
-      Set per-key actuation and Rapid Trigger with live press-depth feedback and mixed switch support (3.4 / 3.5 / 4.0 mm).
+      <strong>Actuation and live travel</strong><br />
+      Set per-key actuation and Rapid Trigger with live press-depth meters and mixed 3.4, 3.5, and 4.0 mm switch profiles.
     </td>
     <td width="50%">
       <img src="docs/screenshots/lighting.png" alt="Layered Lighting Studio" />
       <br />
-      <strong>Layered Lighting Studio</strong><br />
-      Paint individual keys, stack up to 4 animated effect layers, and customize Caps Lock and Fn layer indicators.
+      <strong>Layered lighting studio</strong><br />
+      Paint individual keys, stack up to 4 animated effect layers, and configure Caps Lock and Fn layer indicators.
     </td>
   </tr>
   <tr>
     <td width="50%">
       <img src="docs/screenshots/general.png" alt="Settings and Firmware Manager" />
       <br />
-      <strong>Settings &amp; Firmware Manager</strong><br />
-      Pick your accent color, switch between Black and White board themes, manage backups, and update firmware safely.
+      <strong>Settings and firmware manager</strong><br />
+      Pick an accent color, switch between Black and White board themes, manage backups, and install firmware updates.
     </td>
     <td width="50%">
       <img src="docs/screenshots/help.png" alt="Built-in Guides and Help" />
       <br />
-      <strong>Built-in Guides</strong><br />
-      Click any <code>?</code> icon for a quick explanation, or browse the built-in guides whenever you need help.
+      <strong>Built-in guides</strong><br />
+      Click any <code>?</code> icon for a short explanation, or read the full guides inside the app.
     </td>
   </tr>
 </table>
 
 ---
 
-## Compatibility & Safety
+## Compatibility and safety
 
-> **Important: MAD60 HE V2 only!**
-> Do **not** try to flash this onto a MAD60 HE **V1** or any other keyboard. Both apps automatically block V1 USB IDs to keep your board safe.
+> **MAD60 HE V2 only.**
+> Do not flash LeiifaMLv2 onto a MAD60 HE V1 or any other keyboard. Both Leiifa60 HE and Leiifa60 HE Web block V1 USB device IDs before flashing can start.
 
-- **Factory recovery stays untouched**: **LeiifaMLv2** only installs into the app partition (`0x08010000`). The keyboard's original 32 KB factory recovery bootloader is never erased or overwritten.
-- **Built-in safety checks before every flash**: Every firmware file is checked offline (checksum, header, size limits, and integrity CRC32) before flashing starts. The app also checks laptop battery/power and prevents Windows or your browser from going to sleep mid-update.
-- **Want to go back to Stock later?** Proprietary MADLIONS stock firmware is not redistributed in this repo. Before upgrading from Stock, both the web and desktop apps guide you to back up your Stock settings (`stock-default.json`) and save the official Stock `.bin` from the manufacturer so you can revert and restore your original settings anytime.
+- **Factory recovery stays untouched.** LeiifaMLv2 installs only into the application partition at `0x08010000`. It never erases or modifies the original 32 KB factory recovery bootloader.
+- **Offline checks run before every flash.** Both apps verify the firmware checksum, header, size limits, and CRC32 integrity offline before sending data. They also check laptop battery power and block system or browser sleep during an update.
+- **Reverting to Stock HE 1.01 requires your own firmware copy.** This repository does not redistribute proprietary MADLIONS firmware files. Before upgrading, both apps prompt you to export `stock-default.json` and keep your manufacturer Stock `.bin` file so you can restore Stock HE 1.01 later.
 
 ---
 
-## Step-by-Step Getting Started Guide
+## Getting started
 
-New to this? Follow the steps below for whichever version you want to use.
+### Leiifa60 HE Web on Windows, Linux, and macOS
 
-### Option 1: Web App (Windows, Linux, and macOS)
+1. Close `hub.f.gg` and `leiifa60-he.exe` so only one program accesses the keyboard over USB.
+2. On Linux, open [leiifa.pages.dev](https://leiifa.pages.dev), click the Linux USB help link on the landing screen, and run the single `udev` command for vendor ID `373b`. Unplug and reconnect the keyboard once after running it.
+3. Open [leiifa.pages.dev](https://leiifa.pages.dev) in Chrome, Edge, Brave, or Opera. Firefox and Safari do not support WebHID.
+4. Plug in your MAD60 HE V2, click **Connect Keyboard**, pick the keyboard in the browser popup, and click **Connect**.
 
-1. **Close other keyboard apps** (such as `hub.f.gg` or `leiifa60-he.exe`) so only one app talks to your keyboard at a time.
-2. **Linux users only (one-time USB permission setup)**: Open [https://leiifa.pages.dev](https://leiifa.pages.dev), click the Linux USB help link on the landing screen, and run the one-line `udev` command it shows so your browser can access vendor ID `373b`. Unplug and replug your keyboard once after running it.
-3. **Open the Web App**: Go to **[https://leiifa.pages.dev](https://leiifa.pages.dev)** in a Chromium browser (**Chrome**, **Edge**, **Brave**, or **Opera**). *(Firefox and Safari do not support WebHID.)*
-4. **Connect your keyboard**: Plug in your MAD60 HE V2, click **Connect Keyboard**, pick your keyboard from the browser popup, and click **Connect**.
+### Leiifa60 HE on Windows
 
-### Option 2: Windows Desktop App (100% Offline)
+1. Click the **Download Desktop App** badge at the top of this page, or download `Leiifa60-HE-v2.12-Windows-x64.zip` from the [Latest Release](https://github.com/Leiifa/Leiifa60-HE/releases/latest) page. Ignore GitHub's `Source code` archives.
+2. Right-click the `.zip` file, click **Extract All...**, and unpack it to a regular folder such as Documents or Desktop. Because LeiifaMLv2 v2.12 is embedded inside `leiifa60-he.exe`, you can move `leiifa60-he.exe` to any folder and still flash firmware or check for updates.
+3. Close `hub.f.gg` and `leiifa.pages.dev` so the desktop app has exclusive USB access.
+4. Plug in your MAD60 HE V2 with a USB cable.
+5. Open the extracted `Leiifa60-HE-v2.12` folder and launch `leiifa60-he.exe`. If Windows shows a blue "Windows protected your PC" prompt, click **More info**, then click **Run anyway**. Windows displays that prompt because this free project does not pay for a code-signing certificate.
+6. Confirm your keyboard status under **MAD60 HE V2** in the left sidebar.
 
-1. **Download the ZIP**: Click the yellow **Download Desktop App** button at the top of this page (or grab **`Leiifa60-HE-v2.12-Windows-x64.zip`** from the **[Latest Release](https://github.com/Leiifa/Leiifa60-HE/releases/latest)**; you can ignore GitHub's `Source code` files).
-2. **Extract the ZIP**: Right-click the downloaded `.zip` file, click **Extract All...**, and extract it to a normal folder (like your Desktop or Documents).
-   *Tip: `LeiifaMLv2 v2.12` is embedded directly inside `leiifa60-he.exe`, so you can even move `leiifa60-he.exe` anywhere on your PC and it will still be able to flash and check for updates.*
-3. **Close browser tabs using the keyboard**: Close `hub.f.gg` or `leiifa.pages.dev` so the desktop app has clean USB access.
-4. **Plug in your MAD60 HE V2** with a USB cable.
-5. **Launch the app**: Open the extracted `Leiifa60-HE-v2.12` folder and double-click **`leiifa60-he.exe`**.
-   - If Windows shows a blue **"Windows protected your PC"** popup, click **More info**, then click **Run anyway**. This happens only because the app is free and indie-built without a paid signing certificate.
-6. **Check your connection**: Your keyboard status will appear under **MAD60 HE V2** in the left sidebar.
+### Upgrade from Stock HE 1.01 to LeiifaMLv2 v2.12
 
-### Upgrading from Stock (`HE 1.01`) to LeiifaMLv2 (`v2.12`)
-
-If your keyboard is still on the factory MADLIONS firmware (`HE 1.01`), you can upgrade in about 10 seconds inside either app:
+Upgrading a MAD60 HE V2 from Stock HE 1.01 takes about 10 seconds inside either app:
 
 1. Open **Setup** in the left sidebar, then click **Firmware**.
-2. **Save a backup of your Stock settings**: Click the backup button to save `stock-default.json`.
-   *(If you think you might ever want to revert to factory Stock firmware later, also keep a copy of the official MADLIONS/ATK Stock `.bin`.)*
-3. **Click Upgrade to LeiifaMLv2 v2.12**: You do not need to download a separate `.bin` file. Both the Web App and `leiifa60-he.exe` already include the verified `LeiifaMLv2 v2.12` firmware and check it automatically before flashing.
-4. **Wait about 10 seconds without unplugging**:
-   - **On the Web App**: Your keyboard briefly switches USB modes (`Stock` -> `Bootloader` -> `LeiifaMLv2 v2.12`), so Chrome will ask you to pick the keyboard in the popup when it enters Bootloader mode and once more after it restarts. Just pick it and click **Connect** each time.
-   - **On the Windows Desktop App**: It reconnects on its own.
-5. **Customize and Save**: Set your actuation point, Rapid Trigger, lighting, or mixed switch types (3.4 mm / 3.5 mm / 4.0 mm), then click **Save** in the top-right corner to write your changes to the keyboard. You can also check **General Settings -> Board Health** (or run `madctl health`) to see live chip temperature, 3.3 V rail voltage, and live scan rate.
+2. Click the backup button to save `stock-default.json`. Keep a copy of the official MADLIONS Stock `.bin` if you want the option to revert to Stock HE 1.01 later.
+3. Click **Upgrade to LeiifaMLv2 v2.12**. You do not need to download a separate `.bin` file because both Leiifa60 HE Web and `leiifa60-he.exe` bundle and verify LeiifaMLv2 v2.12 offline.
+4. Wait about 10 seconds without unplugging the cable.
+   - In Leiifa60 HE Web, the keyboard switches USB modes from Stock HE 1.01 to Bootloader and then to LeiifaMLv2 v2.12. Select the keyboard in the browser popup when it enters Bootloader mode and click **Connect**. Repeat that step once more after the board restarts.
+   - In Leiifa60 HE, the app reconnects without prompts.
+5. Set your actuation point, Rapid Trigger, lighting, or mixed 3.4, 3.5, and 4.0 mm switch types, then click **Save** in the top-right corner. Open **General Settings** and then **Board Health**, or run `madctl health`, to inspect live chip temperature, 3.3 V rail voltage, and scan rate.
 
-**What if I unplug the cable by accident mid-flash?**
-Your keyboard is still safe. The original 32 KB factory recovery bootloader is never touched. If an update gets interrupted, the board simply stays in recovery mode (`373B:210D`) where you can reconnect in either app and flash `LeiifaMLv2 v2.12` again.
+### Recovering from an interrupted flash
+
+An interrupted flash does not brick the keyboard because the 32 KB factory recovery bootloader remains untouched. If the USB cable disconnects mid-update, the MAD60 HE V2 stays in recovery mode under USB ID `373B:210D`. Reconnect in either app and flash LeiifaMLv2 v2.12 again.
 
 ---
 
-## Building from Source (For Developers)
+## Documentation
 
-### Desktop App & CLI (Rust, Windows x64)
-Requires Rust (edition 2024). Release builds of the GPUI app need `fxc.exe` (`GPUI_FXC_PATH`) for DirectX shaders; debug builds work out of the box.
+The `docs/` folder contains plain-language guides for MAD60 HE V2 settings and USB protocol details:
+
+- [Performance and calibration](docs/performance.md) explains actuation points, Rapid Trigger, deadzones, calibration, and switch curves.
+- [Lighting](docs/lighting.md) explains the LeiifaMLv2 layered RGB engine, Caps Lock and Fn indicators, and Stock HE 1.01 backlight effects.
+- [Keymap and macros](docs/keymap-and-macros.md) explains layers, remapping, matrix positions, and macro storage.
+- [Advanced keys and other settings](docs/advanced-keys-and-other.md) explains DKS, MT, TGL, RS, SOCD, and onboard switches.
+
+---
+
+## Build from source
+
+### Desktop app and CLI in Rust on Windows x64
+
+Building requires Rust edition 2024. Release builds of the GPUI desktop app require `fxc.exe` via `GPUI_FXC_PATH` to compile DirectX shaders. Debug builds compile without `fxc.exe`.
+
+The `madctl` command-line tool also includes `madctl overlay`, which starts a local OBS browser-source key overlay and browser configuration page on Windows for displaying live key presses and travel.
 
 ```powershell
 # Run the desktop app in debug mode
 cargo run --features leiifa --bin leiifa60-he
 
-# Build release desktop app and CLI
+# Build the release desktop app and madctl CLI
 cargo build --release --features leiifa --bin leiifa60-he --bin madctl
 
-# Run all 84 Rust tests
+# Run all 94 Rust tests
 cargo test --all-targets --features leiifa
 ```
 
-### Web App (React 19 + TypeScript + Vite + Tailwind v4)
+### Leiifa60 HE Web with React 19, TypeScript, Vite, and Tailwind v4
 
 ```powershell
 cd web
 npm install
 npm run dev      # local dev server
-npm test         # 72 unit tests
+npm test         # 77 unit tests
 npm run build    # production bundle in web/dist/
 ```
 
-### LeiifaMLv2 Firmware (`firmware/libhmk`, PlatformIO)
+### LeiifaMLv2 firmware with PlatformIO
 
 ```powershell
 cd firmware/libhmk
-python setup.py -k mad60he-v2   # generates platformio.ini (gitignored)
+python setup.py -k mad60he-v2   # generates gitignored platformio.ini
 pio run -e mad60he-v2
 ```
 
-A pre-verified **LeiifaMLv2 v2.12** IAP image is already included at `firmware/builds/mad60he-v2-stage4-rgb-iap.bin`, embedded inside `leiifa60-he.exe`, and bundled into `web/public/firmware/`.
+The repository includes a pre-verified LeiifaMLv2 v2.12 IAP image at `firmware/builds/mad60he-v2-stage4-rgb-iap.bin`. Both `leiifa60-he.exe` and `web/public/firmware/` bundle this binary.
 
 ---
 
-## Repo Layout
+## Repository layout
 
 ```text
-├── src/                  # Rust core library, madctl CLI, and native GPUI desktop app
-├── web/                  # Browser WebHID studio hosted at leiifa.pages.dev
+├── src/                  # Rust core library, madctl CLI with OBS overlay, and GPUI desktop app
+├── web/                  # Leiifa60 HE Web configurator hosted at leiifa.pages.dev
 ├── firmware/
-│   ├── libhmk/           # LeiifaMLv2 AT32F405 Hall-effect & layered RGB firmware
+│   ├── libhmk/           # LeiifaMLv2 AT32F405 Hall-effect and layered RGB firmware
 │   └── builds/           # Pre-verified LeiifaMLv2 v2.12 IAP firmware binary
-├── docs/                 # Plain-English guides, roadmap, and screenshots
-├── research/             # Hardware notes, pinouts, and benchmark results
+├── docs/                 # User guides, roadmap, and screenshots
+├── research/             # Hardware notes, pinouts, and benchmark logs
 └── tools/                # Offline firmware verifier and calibration scripts
 ```
 
 ---
 
-## Support & Credits
+## Support and credits
 
-If this project made your MAD60 HE V2 feel better to use and you want to support my work:
+Support development on [Ko-fi](https://ko-fi.com/leiifa).
 
-- **Ko-fi**: [https://ko-fi.com/leiifa](https://ko-fi.com/leiifa)
+Credits and license details:
 
-Credits and disclaimer:
-- LeiifaMLv2 builds on [**peppapighs/libhmk**](https://github.com/peppapighs/libhmk) (GPL-3.0, see [`firmware/libhmk/LICENSE`](firmware/libhmk/LICENSE)).
-- UI icons include Google **Material Symbols** (Apache-2.0, see [`assets/icons/LICENSE-material-symbols.txt`](assets/icons/LICENSE-material-symbols.txt)).
-- Leiifa60 HE is an independent community project and is not affiliated with MADLIONS, FGG, ATK, or Wooting. Flashing third-party firmware always carries some hardware risk, so please keep a backup and use at your own discretion.
+- LeiifaMLv2 builds on [peppapighs/libhmk](https://github.com/peppapighs/libhmk) under GPL-3.0. See [`firmware/libhmk/LICENSE`](firmware/libhmk/LICENSE).
+- UI icons use Google Material Symbols under Apache-2.0. See [`assets/icons/LICENSE-material-symbols.txt`](assets/icons/LICENSE-material-symbols.txt).
+- Leiifa60 HE is an independent community project with no affiliation with MADLIONS, FGG, ATK, or Wooting. Flashing third-party firmware carries hardware risk, so keep a settings backup before updating.

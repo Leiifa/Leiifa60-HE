@@ -115,6 +115,16 @@ void analog_task(void);
 uint16_t analog_read(uint8_t key);
 
 /**
+ * @brief Return a pointer to the currently published tear-free ADC bank
+ *
+ * Snapshotting this pointer once per scan guarantees single-frame coherence
+ * across all keys and avoids per-key cross-TU calls in the hot loop.
+ *
+ * @return Pointer to `NUM_KEYS` raw ADC readings for the active read bank
+ */
+const volatile uint16_t *analog_read_bank_ptr(void);
+
+/**
  * @brief Return the monotonic count of completed full-board ADC scan frames
  *
  * Increments once each time all multiplexer channels (or raw inputs) have been
@@ -134,7 +144,7 @@ typedef struct __attribute__((packed)) {
   int16_t temp_deci_c;
   uint16_t sysclk_mhz;
   uint8_t brownout_active;
-  uint8_t reserved; // Firmware minor revision (0 = v2.11, 12 = v2.12, ...)
+  uint8_t reserved; // Firmware minor revision (0 = v2.11, 12 = v2.12, 13 = v2.13, ...)
   uint32_t frame_seq;
 } analog_health_t;
 

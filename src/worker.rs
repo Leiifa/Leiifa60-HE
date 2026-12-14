@@ -161,7 +161,7 @@ impl WorkerState {
 
     fn clear_live(&mut self, sh: &Shared) {
         self.clear_live_cache();
-        *sh.live.lock().unwrap() = None;
+        *sh.live.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
     /// Handle a libhmk I/O error: drop handle/live cache, back off retry, and refresh `usb_mode`.
@@ -178,7 +178,7 @@ impl WorkerState {
         self.usb_mode = mode;
         self.last_check = now;
         self.clear_live(sh);
-        let mut c = sh.conn.lock().unwrap();
+        let mut c = sh.conn.lock().unwrap_or_else(|e| e.into_inner());
         c.connected = false;
         c.usb_mode = mode;
         true
@@ -236,7 +236,7 @@ fn mark_lost(st: &mut WorkerState, sh: &Shared, msg: String) {
     st.clear_live(sh);
     let mode = st.detect_mode();
     st.usb_mode = mode;
-    let mut c = sh.conn.lock().unwrap();
+    let mut c = sh.conn.lock().unwrap_or_else(|e| e.into_inner());
     c.connected = false;
     c.usb_mode = mode;
     c.error = Some(msg);
@@ -262,7 +262,7 @@ fn connect(st: &mut WorkerState, sh: &Shared) -> Result<bool, String> {
         if mode != UsbMode::CustomLibhmk {
             st.hmk = None;
         }
-        let mut c = sh.conn.lock().unwrap();
+        let mut c = sh.conn.lock().unwrap_or_else(|e| e.into_inner());
         let next_err = if mode == UsbMode::Disconnected {
             Some("MAD60 HE V2 not found".to_string())
         } else {
@@ -291,7 +291,7 @@ fn connect(st: &mut WorkerState, sh: &Shared) -> Result<bool, String> {
     });
     match opened {
         Ok((kb, he)) => {
-            let mut c = sh.conn.lock().unwrap();
+            let mut c = sh.conn.lock().unwrap_or_else(|e| e.into_inner());
             c.connected = true;
             c.product = kb.product.clone();
             c.caps = firmware::capabilities(&he);
@@ -307,7 +307,7 @@ fn connect(st: &mut WorkerState, sh: &Shared) -> Result<bool, String> {
             let mode = st.detect_mode();
             st.usb_mode = mode;
             let msg = format!("{e:#}");
-            let mut c = sh.conn.lock().unwrap();
+            let mut c = sh.conn.lock().unwrap_or_else(|e| e.into_inner());
             let changed = c.connected || c.usb_mode != mode || c.error.as_deref() != Some(msg.as_str());
             c.connected = false;
             c.usb_mode = mode;
@@ -342,7 +342,7 @@ fn idle(st: &mut WorkerState, sh: &Shared) -> bool {
                                 }
                             }
                         }
-                        *sh.live.lock().unwrap() = Some((out, Instant::now()));
+                        *sh.live.lock().unwrap_or_else(|e| e.into_inner()) = Some((out, Instant::now()));
                         return true;
                     }
                     Err(_) => return st.handle_hmk_err(sh, 500, true),
@@ -386,7 +386,7 @@ fn idle(st: &mut WorkerState, sh: &Shared) -> bool {
                     return false;
                 }
                 st.last_stock_raw = Some(raw);
-                *sh.live.lock().unwrap() = Some((v, Instant::now()));
+                *sh.live.lock().unwrap_or_else(|e| e.into_inner()) = Some((v, Instant::now()));
                 true
             }
             Err(e) => {
@@ -478,12 +478,12 @@ impl Worker {
 
     /// Current connection info (cheap clone).
     pub fn info(&self) -> ConnInfo {
-        self.shared.conn.lock().unwrap().clone()
+        self.shared.conn.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// The "allow writes anyway" choice for firmware madctl hasn't checked.
     pub fn set_override_unverified(&self, on: bool) {
-        self.shared.conn.lock().unwrap().override_unverified = on;
+        self.shared.conn.lock().unwrap_or_else(|e| e.into_inner()).override_unverified = on;
         (self.shared.wake)();
     }
 
@@ -491,7 +491,7 @@ impl Worker {
     pub fn set_live(&self, on: bool) {
         let prev = self.shared.want_live.swap(on, Ordering::Relaxed);
         if !on {
-            *self.shared.live.lock().unwrap() = None;
+            *self.shared.live.lock().unwrap_or_else(|e| e.into_inner()) = None;
         } else if !prev {
             let _ = self.tx.send(Msg::WakeLive);
         }
@@ -505,7 +505,7 @@ impl Worker {
 
     /// The newest live reading since the last call, if any.
     pub fn take_live(&self) -> Option<Vec<LiveKey>> {
-        self.shared.live.lock().unwrap().take().map(|(v, _)| v)
+        self.shared.live.lock().unwrap_or_else(|e| e.into_inner()).take().map(|(v, _)| v)
     }
 
     fn enqueue<T: Send + 'static>(&self, f: impl FnOnce(&mut WorkerState, &Shared) -> Result<T, String> + Send + 'static) -> Task<T> {
@@ -526,10 +526,10 @@ impl Worker {
         self.enqueue(move |st, sh| {
             st.hmk = None;
             if let Err(e) = connect(st, sh) {
-                let why = if e.is_empty() { sh.conn.lock().unwrap().error.clone().unwrap_or_default() } else { e };
+                let why = if e.is_empty() { sh.conn.lock().unwrap_or_else(|e| e.into_inner()).error.clone().unwrap_or_default() } else { e };
                 return Err(format!("keyboard not connected: {why}"));
             }
-            let caps = sh.conn.lock().unwrap().effective_caps();
+            let caps = sh.conn.lock().unwrap_or_else(|e| e.into_inner()).effective_caps();
             let r = f(st.kb.as_mut().expect("connected"), &caps).map_err(|e| format!("{e:#}"));
             if let Err(msg) = &r
                 && is_connection_error(msg)
@@ -551,7 +551,7 @@ impl Worker {
             match connect(st, sh) {
                 Ok(_) => Ok(()),
                 Err(_) if st.usb_mode == UsbMode::CustomLibhmk => Ok(()),
-                Err(e) if e.is_empty() => Err(sh.conn.lock().unwrap().error.clone().unwrap_or_default()),
+                Err(e) if e.is_empty() => Err(sh.conn.lock().unwrap_or_else(|e| e.into_inner()).error.clone().unwrap_or_default()),
                 Err(e) => Err(e),
             }
         })
@@ -611,7 +611,7 @@ impl Worker {
             // Refresh USB mode snapshot after raw USB operation
             let mode = if st.kb.is_some() { UsbMode::StockHe101 } else { st.detect_mode() };
             st.usb_mode = mode;
-            let mut c = sh.conn.lock().unwrap();
+            let mut c = sh.conn.lock().unwrap_or_else(|e| e.into_inner());
             c.usb_mode = mode;
             if st.kb.is_none() {
                 c.connected = false;

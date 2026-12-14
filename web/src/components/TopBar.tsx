@@ -38,8 +38,8 @@ export interface TopBarProps {
 
 const DEMO_MODES: readonly { value: ConnectableMode; label: string }[] = [
   { value: 'custom', label: 'LeiifaMLv2' },
-  { value: 'stock', label: 'Stock' },
-  { value: 'bootloader', label: 'Bootloader' },
+  { value: 'stock', label: 'Stock HE 1.01' },
+  { value: 'bootloader', label: 'Recovery' },
 ];
 
 export function TopBar({
@@ -179,7 +179,7 @@ export function TopBar({
                 setManageExpanded(false);
                 setConfirmAction(null);
               }}
-              title="Manage onboard profiles (P1–P4)"
+              title="Manage onboard profiles (P1-P4)"
               aria-label={`Active profile: ${curName} (P${curProf + 1})`}
               className="hidden sm:flex h-7 w-7 shrink-0 items-center justify-center rounded-full border-2 bg-chrome cursor-pointer transition-transform hover:scale-105"
               style={{ borderColor: curGlow }}
@@ -333,7 +333,7 @@ export function TopBar({
                     }}
                     className="flex h-8 w-full items-center justify-between rounded-md px-2 text-left text-[12.5px] text-body hover:bg-panel-hi hover:text-ink cursor-pointer"
                   >
-                    <span>Manage icons & profiles…</span>
+                    <span>Manage icons & profiles...</span>
                     <Icon name="settings" size={13} className="text-muted" />
                   </button>
 
@@ -419,7 +419,7 @@ export function TopBar({
                                     style={{ backgroundColor: PROFILE_GLOW[dst] }}
                                   />
                                 )}
-                                <span>{armed ? `Copy→P${dst + 1}?` : `P${dst + 1}`}</span>
+                                <span>{armed ? `Copy to P${dst + 1}?` : `P${dst + 1}`}</span>
                               </button>
                             );
                           })}
@@ -499,7 +499,7 @@ export function TopBar({
                       : 'text-muted hover:text-ink'
                   }`}
                 >
-                  {armed ? 'Discard & Switch?' : opt.label}
+                  {armed ? 'Discard & switch?' : opt.label}
                 </button>
               );
             })}
@@ -510,7 +510,7 @@ export function TopBar({
           <StatusPill
             tone={fwPillTone}
             onClick={onJumpToFirmware}
-            title="Open Firmware Hub"
+            title="Open Firmware hub"
             className="px-2 sm:px-2.5 text-[11px] sm:text-[11.5px]"
           >
             {fwPillCompactText ? (
@@ -532,7 +532,7 @@ export function TopBar({
               icon="keyboard"
               onClick={onConnectHardware}
               className="px-2 sm:px-2.5"
-              title="Connect Keyboard via WebHID"
+              title="Connect keyboard via WebHID"
             >
               <span className="sr-only sm:not-sr-only">Connect</span>
             </Button>
@@ -545,7 +545,7 @@ export function TopBar({
                   : 'text-muted hover:text-ink'
               }`}
             >
-              {disconnectArmed ? 'Discard & Exit?' : 'Exit'}
+              {disconnectArmed ? 'Discard & exit?' : 'Exit'}
             </button>
           </div>
         ) : (
@@ -554,7 +554,7 @@ export function TopBar({
             variant={disconnectArmed ? 'danger' : 'ghost'}
             onClick={handleDisconnectClick}
           >
-            {disconnectArmed ? 'Discard & Disconnect?' : 'Disconnect'}
+            {disconnectArmed ? 'Discard & disconnect?' : 'Disconnect'}
           </Button>
         )}
       </div>

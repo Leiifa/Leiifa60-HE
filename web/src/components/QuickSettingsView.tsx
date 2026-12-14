@@ -7,7 +7,7 @@ import {
   mmToDistFor,
   type LibhmkStatus,
 } from '@/hid';
-import { useStudio } from '@/state/studioStore';
+import { useStudio, useTelemetry } from '@/state/studioStore';
 import { Keyboard61, type KeyVisualMeta } from './Keyboard61';
 import {
   Button,
@@ -182,7 +182,6 @@ export function QuickSettingsView() {
   const {
     source,
     draft,
-    depthsMm,
     dirtyKeys,
     mutateDraft,
     selectedKeys,
@@ -198,6 +197,7 @@ export function QuickSettingsView() {
     setActiveTab,
     addToast,
   } = useStudio();
+  const { depthsMm } = useTelemetry();
 
   const isDemo = source === 'demo';
 
@@ -263,9 +263,8 @@ export function QuickSettingsView() {
 
   if (!draft) {
     return (
-      <InfoBox tone="neutral" icon="info" title="LeiifaMLv2 Mode Required">
-        Connect your MAD60 HE V2 in LeiifaMLv2 mode (
-        <code className="font-mono">373B:1123</code>) or switch Demo Mode to LeiifaMLv2.
+      <InfoBox tone="neutral" icon="info" title="LeiifaMLv2 mode required">
+        Connect MAD60 HE V2 running LeiifaMLv2 or switch demo mode to LeiifaMLv2.
       </InfoBox>
     );
   }
@@ -292,13 +291,13 @@ export function QuickSettingsView() {
     mutateDraft((d) => {
       preset.apply(d, localPrefs.switchTravelMm);
     }, `Apply Performance Preset: ${preset.name}`);
-    addToast('ok', `Applied "${preset.name}"`, 'Review & Save in the bottom draft bar.');
+    addToast('ok', `Applied "${preset.name}"`, 'Review and save in the bottom draft bar.');
   };
 
   const actRangeText =
     Math.abs(boardStats.minAct - boardStats.maxAct) < 0.02
       ? `${boardStats.minAct.toFixed(2)} mm`
-      : `${boardStats.minAct.toFixed(2)}–${boardStats.maxAct.toFixed(2)} mm`;
+      : `${boardStats.minAct.toFixed(2)}-${boardStats.maxAct.toFixed(2)} mm`;
 
   return (
     <div className="flex flex-col gap-4 w-full">
@@ -378,9 +377,9 @@ export function QuickSettingsView() {
       {/* 2. One-Click Performance Presets */}
       <div>
         <div className="mb-2.5 flex items-baseline justify-between">
-          <CapsLabel>Performance Presets</CapsLabel>
+          <CapsLabel>Performance presets</CapsLabel>
           <span className="text-[11.5px] text-muted">
-            Stage full-board actuation &amp; Rapid Trigger curves into draft
+            Stage board-wide actuation and Rapid Trigger settings into your draft.
           </span>
         </div>
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
@@ -423,7 +422,7 @@ export function QuickSettingsView() {
         <Card className="flex flex-col gap-3.5">
           <div className="flex items-center justify-between gap-2">
             <h2 className="font-display text-[14.5px] font-semibold text-ink">
-              Active Actuation &amp; RT
+              Active actuation &amp; RT
             </h2>
             <StatusPill tone={boardStats.rtCount > 0 ? 'accent' : 'neutral'} dot={false}>
               {boardStats.rtCount > 0 ? `${boardStats.rtCount} RT` : 'RT Off'}
@@ -431,13 +430,13 @@ export function QuickSettingsView() {
           </div>
 
           <p className="text-[12.5px] leading-relaxed text-muted">
-            Live overview of your board&apos;s actuation points and Rapid Trigger sensitivity.
+            Current actuation range and Rapid Trigger key counts for this profile.
           </p>
 
           <div className="pt-1 border-t border-line-subtle">
-            <SpecRow label="Actuation Range" value={actRangeText} mono />
+            <SpecRow label="Actuation range" value={actRangeText} mono />
             <SpecRow
-              label="Rapid Trigger Keys"
+              label="Rapid Trigger keys"
               value={`${boardStats.rtCount} / ${KEY_COUNT}`}
               mono
             />
@@ -456,7 +455,7 @@ export function QuickSettingsView() {
               className="w-full"
               onClick={() => setActiveTab('actuation')}
             >
-              Fine-Tune Per-Key Actuation &amp; RT →
+              Tune per-key actuation &amp; RT
             </Button>
           </div>
         </Card>
@@ -465,7 +464,7 @@ export function QuickSettingsView() {
         <Card className="flex flex-col gap-3.5">
           <div className="flex items-center justify-between gap-2">
             <h2 className="font-display text-[14.5px] font-semibold text-ink">
-              Tachyon Mode &amp; USB Polling
+              Tachyon Mode &amp; USB polling
             </h2>
             <Switch
               label="Enable Tachyon Mode"
@@ -475,22 +474,22 @@ export function QuickSettingsView() {
           </div>
 
           <p className="text-[12.5px] leading-relaxed text-muted">
-            Tachyon Mode maximizes input speed by prioritizing keypress scanning and pausing dynamic RGB animations.
+            Tachyon Mode pauses animated LED updates to keep key scan timing steady.
           </p>
 
           <div className="mt-auto pt-1 border-t border-line-subtle">
             <SpecRow
-              label="USB Polling"
+              label="USB polling"
               value={draft.options.highPollingRateEnabled ? '8,000 Hz' : '1,000 Hz'}
               mono
             />
             <SpecRow
-              label="Dynamic RGB"
+              label="Animated RGB"
               value={tachyonOn ? 'Paused' : 'Active'}
             />
             <SpecRow
-              label="Input Priority"
-              value={tachyonOn ? 'Ultra-Low Latency' : 'Standard'}
+              label="Scan mode"
+              value={tachyonOn ? 'Tachyon' : 'Standard'}
               last
             />
           </div>
@@ -500,7 +499,7 @@ export function QuickSettingsView() {
         <Card className="flex flex-col gap-3.5">
           <div className="flex items-center justify-between gap-2">
             <h2 className="font-display text-[14.5px] font-semibold text-ink">
-              Quick Lighting &amp; Shortcuts
+              Lighting &amp; shortcuts
             </h2>
             <StatusPill tone={rgbBrightnessPct > 0 && !tachyonOn ? 'ok' : 'neutral'} dot={false}>
               {tachyonOn ? 'Paused' : `${rgbBrightnessPct}%`}
@@ -508,18 +507,18 @@ export function QuickSettingsView() {
           </div>
 
           <p className="text-[12.5px] leading-relaxed text-muted">
-            Jump straight to layered per-key lighting or custom keymaps and Fn layers.
+            Open layered lighting or remap keys and Fn layers.
           </p>
 
           <div className="pt-1 border-t border-line-subtle">
-            <SpecRow label="RGB Scene" value={rgbModeLabel} />
+            <SpecRow label="RGB scene" value={rgbModeLabel} />
             <SpecRow
               label="Brightness"
               value={tachyonOn ? `${rgbBrightnessPct}% (Tachyon)` : `${rgbBrightnessPct}%`}
               mono
             />
             <SpecRow
-              label="Advanced Keys"
+              label="Advanced keys"
               value={`${boardStats.advCount} / 32`}
               mono
               last
@@ -533,7 +532,7 @@ export function QuickSettingsView() {
               className="flex-1"
               onClick={() => setActiveTab('lighting')}
             >
-              Open Lighting Studio →
+              Open lighting
             </Button>
             <Button
               variant="secondary"
@@ -541,7 +540,7 @@ export function QuickSettingsView() {
               className="flex-1"
               onClick={() => setActiveTab('remap')}
             >
-              Open Remap →
+              Open remap
             </Button>
           </div>
         </Card>

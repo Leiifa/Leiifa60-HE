@@ -123,12 +123,22 @@ static uint16_t analog_states[10];
 // Access analog states using the button index
 #define ANALOG_STATE(button) analog_states[(button) - GP_BUTTON_LS_UP]
 
-static xinput_report_t report = {.report_size = sizeof(xinput_report_t)};
+CFG_TUSB_MEM_SECTION CFG_TUSB_MEM_ALIGN static xinput_report_t tx_report = {
+    .report_size = sizeof(xinput_report_t),
+};
+static xinput_report_t last_report = {.report_size = sizeof(xinput_report_t)};
+
+static void xinput_reset_reports(void) {
+  memset(&tx_report, 0, sizeof(tx_report));
+  tx_report.report_size = sizeof(xinput_report_t);
+  memset(&last_report, 0, sizeof(last_report));
+  last_report.report_size = sizeof(xinput_report_t);
+}
 
 void xinput_init(void) {
   pending_buttons = 0;
   memset(analog_states, 0, sizeof(analog_states));
-  report.buttons = 0;
+  xinput_reset_reports();
 }
 
 bool xinput_is_active(void) { return endpoint_in != 0; }
@@ -160,23 +170,26 @@ void xinput_process(uint8_t key) {
   }
 }
 
-void xinput_task(void) {
+__attribute__((optimize("O2"))) void xinput_task(void) {
   if (!eeconfig->options.xinput_enabled || endpoint_in == 0) {
     pending_buttons = 0;
+    memset(analog_states, 0, sizeof(analog_states));
     return;
   }
 
-  static xinput_report_t last_report = {.report_size = sizeof(xinput_report_t)};
+  // Assemble the next report in a stack-local buffer so an in-flight USB IN
+  // transfer from `tx_report` can never be torn by a subsequent scan.
+  xinput_report_t next_report = {.report_size = sizeof(xinput_report_t)};
 
   // Commit digital buttons accumulated during this scan
-  report.buttons = pending_buttons;
+  next_report.buttons = pending_buttons;
   pending_buttons = 0;
 
   bool is_key_end_deadzone = false;
   // Update trigger states in the report
-  report.lz =
+  next_report.lz =
       apply_analog_curve(ANALOG_STATE(GP_BUTTON_LT), &is_key_end_deadzone);
-  report.rz =
+  next_report.rz =
       apply_analog_curve(ANALOG_STATE(GP_BUTTON_RT), &is_key_end_deadzone);
 
   // lx, ly, rx, ry
@@ -249,27 +262,31 @@ void xinput_task(void) {
     // Assign signed joystick values to the report, reaching full [-32768, 32767]
     if (ANALOG_STATE(pos_axis) > ANALOG_STATE(neg_axis)) {
       // Positive axis
-      report.joysticks[i] = ((uint32_t)joystick_states[i] >= 255U)
-                                ? 32767
-                                : (int16_t)(joystick_states[i] << 7);
+      next_report.joysticks[i] = ((uint32_t)joystick_states[i] >= 255U)
+                                     ? 32767
+                                     : (int16_t)(joystick_states[i] << 7);
     } else {
       // Negative axis
-      report.joysticks[i] = ((uint32_t)joystick_states[i] >= 255U)
-                                ? -32768
-                                : (int16_t)-(int32_t)(joystick_states[i] << 7);
+      next_report.joysticks[i] = ((uint32_t)joystick_states[i] >= 255U)
+                                     ? -32768
+                                     : (int16_t)-(int32_t)(joystick_states[i] << 7);
     }
   }
 
   if (tud_ready() && endpoint_in != 0 &&
       !usbd_edpt_busy(BOARD_TUD_RHPORT, endpoint_in) &&
       // Only send report if it has changed
-      memcmp(&report, &last_report, sizeof(xinput_report_t)) != 0) {
-    usbd_edpt_claim(BOARD_TUD_RHPORT, endpoint_in);
-    usbd_edpt_xfer(BOARD_TUD_RHPORT, endpoint_in, (uint8_t *)&report,
-                   sizeof(xinput_report_t));
-    usbd_edpt_release(BOARD_TUD_RHPORT, endpoint_in);
-    // Update the last report to the current one
-    memcpy(&last_report, &report, sizeof(xinput_report_t));
+      memcmp(&next_report, &last_report, sizeof(xinput_report_t)) != 0) {
+    if (usbd_edpt_claim(BOARD_TUD_RHPORT, endpoint_in)) {
+      tx_report = next_report;
+      if (usbd_edpt_xfer(BOARD_TUD_RHPORT, endpoint_in, (uint8_t *)&tx_report,
+                         sizeof(xinput_report_t))) {
+        // Update the last report only after the transfer is queued
+        last_report = next_report;
+      } else {
+        (void)usbd_edpt_release(BOARD_TUD_RHPORT, endpoint_in);
+      }
+    }
   }
 
   // Reset analog states for the next scan
@@ -288,6 +305,7 @@ static void xinput_driver_reset(uint8_t rhport) {
   endpoint_out = 0;
   pending_buttons = 0;
   memset(analog_states, 0, sizeof(analog_states));
+  xinput_reset_reports();
 }
 
 static uint16_t xinput_driver_open(uint8_t rhport,

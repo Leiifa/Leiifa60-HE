@@ -741,7 +741,7 @@ export async function importStockBackup(
           if (BLOCKED_STOCK_SWITCH_TYPES.has(wanted)) {
             blockedSwitchKeys.push({ row, col, switchType: wanted });
             warnings.push(
-              `Blocked switch type ${wanted} at (${row},${col}): HE 1.01 NULL vtable bug causes dead key — skipped.`,
+              `Blocked switch type ${wanted} at (${row},${col}): incompatible with Stock HE 1.01, skipped.`,
             );
             continue;
           }
@@ -844,7 +844,7 @@ export async function importStockBackup(
     // 5. Backlight (hardware-verified, read-back verified, preserves empty slot (2,12) custom color)
     if (selected.has('backlight')) {
       if (!backup.lighting) {
-        warnings.push('Backup JSON has no lighting section — skipped Backlight.');
+        warnings.push('Backup JSON has no lighting section; skipped Backlight.');
         skippedSections.push('backlight');
       } else {
         report('Restoring backlight effect & custom per-key RGB…');
@@ -913,7 +913,7 @@ export async function importStockBackup(
     // 7. Macros (opt-in; blocks 0x7C00/0x7C03 in ExtTap/ExtDown/ExtUp)
     if (selected.has('macros')) {
       if (!backup.macros) {
-        warnings.push('Backup JSON has no macros section — skipped Macros.');
+        warnings.push('Backup JSON has no macros section; skipped Macros.');
         skippedSections.push('macros');
       } else {
         report('Restoring onboard macros…');
@@ -934,7 +934,7 @@ export async function importStockBackup(
                     : null;
             if (extCode !== null && BLOCKED_STOCK_KEYCODES.has(extCode)) {
               warnings.push(
-                `Blocked dangerous keycode 0x${extCode.toString(16).toUpperCase().padStart(4, '0')} in macro M${i + 1} — skipped.`,
+                `Blocked unsafe keycode 0x${extCode.toString(16).toUpperCase().padStart(4, '0')} in macro M${i + 1}; skipped.`,
               );
               continue;
             }
@@ -964,7 +964,7 @@ export async function importStockBackup(
           const blockedBinding = d.bindings.find((b) => BLOCKED_STOCK_KEYCODES.has(b.keycode));
           if (blockedBinding) {
             warnings.push(
-              `Blocked dangerous keycode 0x${blockedBinding.keycode.toString(16).toUpperCase().padStart(4, '0')} in DKS slot ${slot} — skipped.`,
+              `Blocked unsafe keycode 0x${blockedBinding.keycode.toString(16).toUpperCase().padStart(4, '0')} in DKS slot ${slot}; skipped.`,
             );
             continue;
           }
@@ -982,7 +982,7 @@ export async function importStockBackup(
           if (BLOCKED_STOCK_KEYCODES.has(td.tap) || BLOCKED_STOCK_KEYCODES.has(td.hold)) {
             const badCode = BLOCKED_STOCK_KEYCODES.has(td.tap) ? td.tap : td.hold;
             warnings.push(
-              `Blocked dangerous keycode 0x${badCode.toString(16).toUpperCase().padStart(4, '0')} in Tap-Dance slot ${slot} — skipped.`,
+              `Blocked unsafe keycode 0x${badCode.toString(16).toUpperCase().padStart(4, '0')} in Tap-Dance slot ${slot}; skipped.`,
             );
             continue;
           }
@@ -1046,7 +1046,7 @@ export async function importStockBackup(
             const code = backup.keymap[l][idx];
             if (BLOCKED_STOCK_KEYCODES.has(code)) {
               warnings.push(
-                `Blocked dangerous keycode 0x${code.toString(16).toUpperCase().padStart(4, '0')} at L${l} (${row},${col}) — skipped.`,
+                `Blocked unsafe keycode 0x${code.toString(16).toUpperCase().padStart(4, '0')} at L${l} (${row},${col}); skipped.`,
               );
               continue;
             }

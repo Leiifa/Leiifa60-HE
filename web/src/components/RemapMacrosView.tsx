@@ -17,7 +17,7 @@ import {
   type KeycodeEntry,
 } from '@/data/keycodes';
 import { KEYS_61 } from '@/layout/keys61';
-import { useStudio } from '@/state/studioStore';
+import { useStudio, useTelemetry } from '@/state/studioStore';
 import { Keyboard61, type KeyVisualMeta } from '@/components/Keyboard61';
 import { Icon, type IconName } from '@/components/Icon';
 import {
@@ -142,11 +142,11 @@ export function RemapMacrosView() {
     setSelectedKeys,
     selectAllKeys,
     clearKeySelection,
-    depthsMm,
     boardFinish,
     accentHex,
     addToast,
   } = useStudio();
+  const { depthsMm } = useTelemetry();
 
   const [subTab, setSubTab] = useState<RemapSubTab>('remap');
   const [activeLayer, setActiveLayer] = useState<number>(0);
@@ -269,8 +269,8 @@ export function RemapMacrosView() {
         },
         `Remap ${LAYER_LABELS[activeLayer]}: ${
           targets.length === 1
-            ? `${KEYS_61[targets[0]]?.shortLabel ?? `Key ${targets[0]}`} → ${formatKeycode(code)}`
-            : `${targets.length} keys → ${formatKeycode(code)}`
+            ? `${KEYS_61[targets[0]]?.shortLabel ?? `Key ${targets[0]}`} to ${formatKeycode(code)}`
+            : `${targets.length} keys to ${formatKeycode(code)}`
         }`,
       );
     },
@@ -419,9 +419,10 @@ export function RemapMacrosView() {
   if (!draft) {
     return (
       <div className="rounded-xl border border-[#1E2430] bg-[#12161E] p-5">
-        <div className="text-[15px] font-semibold text-ink">Remap & Macros</div>
+        <div className="text-[15px] font-semibold text-ink">Remap &amp; macros</div>
         <p className="mt-2 text-[13px] text-muted">
-          Connect a keyboard running LeiifaMLv2 firmware (or enter Demo Mode) to remap keys and edit 128-node macros.
+          Connect MAD60 HE V2 running LeiifaMLv2 or enter Demo mode to remap keys and edit
+          128-step macros.
         </p>
       </div>
     );
@@ -465,14 +466,14 @@ export function RemapMacrosView() {
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#1E2430] bg-[#12161E] px-4 py-2.5">
         <div className="flex items-center gap-2.5 min-w-0">
           <span className="text-[14px] font-semibold text-ink whitespace-nowrap">
-            Remap & Macros
+            Remap &amp; macros
           </span>
-          <HelpDot title="Edit 4 onboard keymap layers (Main + Fn1–Fn3) or bind 128-node hardware macros. Transparent (▽) keys fall through to Main Layer." />
+          <HelpDot title="Edit 4 onboard keymap layers (Main and Fn1-Fn3) or bind 128-step hardware macros. Transparent keys fall through to Main Layer." />
           <span className="h-3.5 w-[1px] bg-[#242B38]" />
           <span className="text-[12.5px] text-muted truncate">
             {subTab === 'remap'
-              ? 'Select keys above to rebind or drag from palette'
-              : `Editing 128-node macros on ${LAYER_LABELS[activeLayer]}`}
+              ? 'Select keys above to rebind or drag from the palette.'
+              : `Editing 128-step macros on ${LAYER_LABELS[activeLayer]}`}
           </span>
         </div>
 
@@ -617,7 +618,7 @@ export function RemapMacrosView() {
                     return (
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-[12.5px] font-semibold text-accent truncate">
-                          Editing key: {KEYS_61[idx]?.shortLabel ?? `Key ${idx}`} →{' '}
+                          Editing key: {KEYS_61[idx]?.shortLabel ?? `Key ${idx}`} ={' '}
                           {formatKeycode(code)}
                         </span>
                         <span className="shrink-0 rounded border border-[#1E2430] bg-[#12161E] px-1.5 py-0.5 font-mono text-[10.5px] text-muted">
@@ -680,7 +681,7 @@ export function RemapMacrosView() {
                   className="flex items-center justify-between gap-2 rounded-lg border border-[#1E2430] bg-[#0E1118] px-3 py-2 text-left transition-colors hover:border-[#2C3445] cursor-pointer"
                 >
                   <div className="flex items-center gap-2 min-w-0">
-                    <CapsLabel>Layout Presets</CapsLabel>
+                    <CapsLabel>Layout presets</CapsLabel>
                     <span className="text-[11.5px] text-body truncate">
                       {activePresetMeta ? activePresetMeta.label : `${STUDIO_REMAP_PRESETS.length} presets`}
                     </span>
@@ -746,7 +747,7 @@ export function RemapMacrosView() {
               </div>
 
               <p className="mt-auto pt-1 text-[11px] text-muted">
-                <span className="font-medium text-ink">Bootloader key (protected)</span> is excluded from remapping for safety.
+                The protected bootloader key is excluded from remapping for safety.
               </p>
             </>
           ) : (
@@ -776,7 +777,7 @@ export function RemapMacrosView() {
               {/* Bound Macros on Active Layer */}
               {boundMacrosOnLayer.length > 0 && (
                 <div className="flex flex-col gap-1.5">
-                  <CapsLabel>Bound Macros on {LAYER_SHORT[activeLayer]}</CapsLabel>
+                  <CapsLabel>Bound macros on {LAYER_SHORT[activeLayer]}</CapsLabel>
                   <div className="flex flex-col gap-1 max-h-[118px] overflow-y-auto pr-1">
                     {boundMacrosOnLayer.map((entry) => {
                       const isSelected = singleSelectedKey === entry.keyIndex;
@@ -786,7 +787,7 @@ export function RemapMacrosView() {
                           : `${entry.steps
                               .slice(0, 4)
                               .map((s) => formatKeycode(s.keycode, { compact: true }))
-                              .join(' → ')}${
+                              .join(', ')}${
                               entry.steps.length > 4
                                 ? ` +${entry.steps.length - 4}`
                                 : ''
@@ -873,7 +874,7 @@ export function RemapMacrosView() {
                       recording ? 'bg-white animate-pulse' : 'bg-on-accent'
                     }`}
                   />
-                  {recording ? 'Stop' : 'Record Macro'}
+                  {recording ? 'Stop' : 'Record macro'}
                 </Button>
                 <label className="flex items-center gap-1.5 text-[11.5px] text-body cursor-pointer select-none">
                   <input
@@ -891,13 +892,14 @@ export function RemapMacrosView() {
 
               {recording && (
                 <InfoBox tone="bad" icon="warning" className="py-2 text-[11.5px]">
-                  <strong>Recording…</strong> Your keystrokes are captured here while recording and paused from typing in other apps. Click <strong>Stop</strong> when done.
+                  <strong>Recording...</strong> Keystrokes are captured here and paused from typing
+                  in other apps. Click <strong>Stop</strong> when done.
                 </InfoBox>
               )}
 
               {/* Step Sequence Header */}
               <div className="flex items-center justify-between gap-2">
-                <CapsLabel>Macro Steps</CapsLabel>
+                <CapsLabel>Macro steps</CapsLabel>
                 <div className="flex items-center gap-1">
                   {lastClearedDraft !== null && macroDraft.length === 0 && (
                     <button
@@ -908,7 +910,7 @@ export function RemapMacrosView() {
                       }}
                       className="px-2 py-0.5 rounded border border-accent/50 bg-accent/10 text-[11px] font-semibold text-accent hover:bg-accent/20 cursor-pointer"
                     >
-                      Undo Clear
+                      Undo clear
                     </button>
                   )}
                   <button
@@ -960,7 +962,7 @@ export function RemapMacrosView() {
               <div className="flex flex-col gap-1 max-h-[210px] overflow-y-auto pr-1 flex-1">
                 {macroDraft.length === 0 ? (
                   <div className="rounded-lg border border-[#1E2430] bg-[#0E1118] p-3 text-[12px] text-muted leading-relaxed">
-                    Click <strong>Record Macro</strong> or click keys on the right to add steps, or pick a bound macro above.
+                    Click <strong>Record macro</strong> or click keys on the right to add steps, or pick a bound macro above.
                   </div>
                 ) : (
                   macroDraft.map((step, idx) => {
@@ -1087,7 +1089,7 @@ export function RemapMacrosView() {
         <div className="flex-1 min-w-0 rounded-xl border border-[#1E2430] bg-[#12161E] p-4 flex flex-col gap-3">
           {subTab === 'macros' && (
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-[15px] font-semibold text-ink">Add Steps</span>
+              <span className="text-[15px] font-semibold text-ink">Add steps</span>
               <div className="flex flex-wrap items-center gap-2">
                 <div className="flex gap-0.5 rounded-md border border-[#1E2430] bg-[#0E1118] p-0.5">
                   {(
@@ -1146,8 +1148,8 @@ export function RemapMacrosView() {
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder={
                   subTab === 'remap'
-                    ? 'Search bindings or drag onto any key…'
-                    : 'Filter macro-allowed keys (Letters, Modifiers, Navigation, F-Keys, Media, Mouse)…'
+                    ? 'Search bindings or drag onto any key...'
+                    : 'Filter keys for macros (letters, modifiers, navigation, F-keys, media, mouse)...'
                 }
                 aria-label="Search keycodes"
                 className="h-9 w-full rounded-lg border border-[#1E2430] bg-[#0E1118] pl-9 pr-8 text-[13px] text-ink placeholder:text-muted focus:border-accent focus:outline-none"
@@ -1223,7 +1225,7 @@ export function RemapMacrosView() {
           <div className="max-h-[380px] overflow-y-auto pr-1">
             {paletteEntries.length === 0 ? (
               <div className="py-10 text-center text-[13px] text-muted">
-                No keys matching &ldquo;{searchQuery.trim()}&rdquo;
+                No keys matching &quot;{searchQuery.trim()}&quot;
               </div>
             ) : (
               <div className="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-8 gap-1.5">

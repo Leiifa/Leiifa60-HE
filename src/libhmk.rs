@@ -1439,8 +1439,13 @@ impl LibhmkDevice {
     }
 
     pub fn rgb_set_per_key_range(&self, offset: usize, colors: &[RgbColor]) -> Result<()> {
-        ensure!(!colors.is_empty() && colors.len() <= 20 && offset + colors.len() <= RGB_LED_COUNT,
-            "rgb_set_per_key_range({offset}, {}) out of range", colors.len());
+        ensure!(
+            !colors.is_empty()
+                && colors.len() <= 20
+                && offset.checked_add(colors.len()).is_some_and(|end| end <= RGB_LED_COUNT),
+            "rgb_set_per_key_range({offset}, {}) out of range",
+            colors.len()
+        );
         let mut req = [0u8; 64];
         req[..3].copy_from_slice(&[CMD_RGB_SET_PER_KEY, offset as u8, colors.len() as u8]);
         for (i, &c) in colors.iter().enumerate() {
@@ -1557,8 +1562,13 @@ impl LibhmkDevice {
     }
 
     fn set_keymap_range(&self, profile: u8, layer: u8, offset: usize, slice: &[u8]) -> Result<()> {
-        ensure!(!slice.is_empty() && slice.len() <= 59 && offset + slice.len() <= NUM_KEYS,
-            "set_keymap_range(off={offset}, len={}) out of range", slice.len());
+        ensure!(
+            !slice.is_empty()
+                && slice.len() <= 59
+                && offset.checked_add(slice.len()).is_some_and(|end| end <= NUM_KEYS),
+            "set_keymap_range(off={offset}, len={}) out of range",
+            slice.len()
+        );
         let mut req = [0u8; 64];
         req[..5].copy_from_slice(&[CMD_SET_KEYMAP, profile, layer, offset as u8, slice.len() as u8]);
         req[5..5 + slice.len()].copy_from_slice(slice);
@@ -1586,8 +1596,13 @@ impl LibhmkDevice {
     }
 
     pub fn set_actuation_range(&self, profile: u8, offset: usize, slice: &[Actuation]) -> Result<()> {
-        ensure!(!slice.is_empty() && slice.len() <= 15 && offset + slice.len() <= NUM_KEYS,
-            "set_actuation_range(off={offset}, len={}) out of range", slice.len());
+        ensure!(
+            !slice.is_empty()
+                && slice.len() <= 15
+                && offset.checked_add(slice.len()).is_some_and(|end| end <= NUM_KEYS),
+            "set_actuation_range(off={offset}, len={}) out of range",
+            slice.len()
+        );
         let mut req = [0u8; 64];
         req[..4].copy_from_slice(&[CMD_SET_ACTUATION_MAP, profile, offset as u8, slice.len() as u8]);
         for (i, act) in slice.iter().enumerate() {
@@ -1614,8 +1629,13 @@ impl LibhmkDevice {
     }
 
     pub fn set_advanced_keys_range(&self, profile: u8, start_slot: usize, slots: &[AdvancedKey]) -> Result<()> {
-        ensure!(!slots.is_empty() && slots.len() <= 4 && start_slot + slots.len() <= NUM_ADVANCED_KEYS,
-            "set_advanced_keys_range(slot={start_slot}, len={}) out of range", slots.len());
+        ensure!(
+            !slots.is_empty()
+                && slots.len() <= 4
+                && start_slot.checked_add(slots.len()).is_some_and(|end| end <= NUM_ADVANCED_KEYS),
+            "set_advanced_keys_range(slot={start_slot}, len={}) out of range",
+            slots.len()
+        );
         let mut payload = [0u8; 4 * ADV_KEY_WIRE_LEN];
         for (i, ak) in slots.iter().enumerate() {
             validate_advanced_key_sp_boot(ak)?;
@@ -1642,8 +1662,13 @@ impl LibhmkDevice {
     }
 
     pub fn set_macros_range(&self, profile: u8, start_node: usize, nodes: &[MacroNode]) -> Result<()> {
-        ensure!(!nodes.is_empty() && nodes.len() <= 14 && start_node + nodes.len() <= NUM_MACRO_NODES,
-            "set_macros_range(node={start_node}, len={}) out of range", nodes.len());
+        ensure!(
+            !nodes.is_empty()
+                && nodes.len() <= 14
+                && start_node.checked_add(nodes.len()).is_some_and(|end| end <= NUM_MACRO_NODES),
+            "set_macros_range(node={start_node}, len={}) out of range",
+            nodes.len()
+        );
         let mut payload = [0u8; 14 * MACRO_NODE_WIRE_LEN];
         for (i, n) in nodes.iter().enumerate() {
             validate_macro_node_sp_boot(n)?;
@@ -1669,8 +1694,13 @@ impl LibhmkDevice {
     }
 
     pub fn set_gamepad_buttons_range(&self, profile: u8, offset: usize, slice: &[u8]) -> Result<()> {
-        ensure!(!slice.is_empty() && slice.len() <= 60 && offset + slice.len() <= NUM_KEYS,
-            "set_gamepad_buttons_range(off={offset}, len={}) out of range", slice.len());
+        ensure!(
+            !slice.is_empty()
+                && slice.len() <= 60
+                && offset.checked_add(slice.len()).is_some_and(|end| end <= NUM_KEYS),
+            "set_gamepad_buttons_range(off={offset}, len={}) out of range",
+            slice.len()
+        );
         let mut req = [0u8; 64];
         req[..4].copy_from_slice(&[CMD_SET_GAMEPAD_BUTTONS, profile, offset as u8, slice.len() as u8]);
         req[4..4 + slice.len()].copy_from_slice(slice);
@@ -1846,7 +1876,7 @@ impl LibhmkDevice {
         let (rgb, layers, per_key, indicators) = self.read_rgb_bundle()?;
         let key_cal = self.get_key_calibration().context("reading per-key calibration")?;
         let switch_types = self.get_switch_types().context("reading onboard switch types")?;
-        let health = self.get_health().unwrap_or(None);
+        let health = self.get_health().context("reading board health")?;
         Ok(LibhmkStatus {
             version, profile, options,
             keymaps: p.keymaps, actuation: p.actuation, advanced_keys: p.advanced_keys,

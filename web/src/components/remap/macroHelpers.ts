@@ -171,7 +171,7 @@ export function bindMacroToKey(
   if (freeIndices.length < steps.length) {
     return {
       ok: false,
-      error: `Not enough macro nodes: need ${steps.length}, only ${freeIndices.length} of ${LIBHMK_LIMITS.NUM_MACRO_NODES} free.`,
+      error: `Not enough macro steps free. Need ${steps.length}, only ${freeIndices.length} of ${LIBHMK_LIMITS.NUM_MACRO_NODES} available.`,
     };
   }
 
@@ -245,7 +245,7 @@ export const STUDIO_REMAP_PRESETS: readonly StudioRemapPreset[] = [
     id: 'hhkb',
     label: 'HHKB',
     icon: 'keyboard',
-    description: 'Caps → L-Ctrl, Backslash → Backspace, Top-right → Grave',
+    description: 'Maps Caps to L-Ctrl, Backslash to Backspace, and top-right to Grave',
     build: () => {
       const km = [...DEFAULT_MAIN_KEYMAP];
       km[28] = 0x7b; // Caps -> L-Ctrl
@@ -258,7 +258,7 @@ export const STUDIO_REMAP_PRESETS: readonly StudioRemapPreset[] = [
     id: 'mac-swap',
     label: 'Mac Swap',
     icon: 'settings',
-    description: 'Swaps Alt/Win for macOS Option & Command modifiers',
+    description: 'Swaps Alt and Win for macOS Option and Command modifiers',
     build: () => {
       const km = [...DEFAULT_MAIN_KEYMAP];
       km[54] = 0x7d; // L-Win pos -> L-Alt (Option)

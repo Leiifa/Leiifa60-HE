@@ -329,6 +329,57 @@ describe('Stock HE 1.01 Backup Schema & Validation', () => {
     expect(bad.errors.length).toBeGreaterThanOrEqual(3);
   });
 
+  it('rejects malformed optional sections (lighting, macros, dks, tap_dance, key_pairs) before any flash write', () => {
+    const raw = fs.readFileSync(REAL_FACTORY_BACKUP_PATH, 'utf8');
+    const clone = () => JSON.parse(raw) as Record<string, unknown>;
+
+    const badLightInfo = clone();
+    badLightInfo.lighting = {
+      light_info: { effect: 'nonexistent_fx', speed: 999, color: 'not-a-hex', brightness: -1 },
+      custom_colors: {
+        rows: Array.from({ length: STOCK_ROWS }, () => Array(STOCK_COLS).fill('#112233')),
+      },
+    };
+    expect(parseAndValidateStockBackup(badLightInfo).ok).toBe(false);
+
+    const badCustomColor = clone();
+    badCustomColor.lighting = {
+      light_info: { effect: 'solid', speed: 128, color: '#ffffff', brightness: 100 },
+      custom_colors: {
+        rows: Array.from({ length: STOCK_ROWS }, (_, r) =>
+          Array.from({ length: STOCK_COLS }, (__, c) => (r === 1 && c === 2 ? 'zzzzzz' : '#112233')),
+        ),
+      },
+    };
+    expect(parseAndValidateStockBackup(badCustomColor).ok).toBe(false);
+
+    const badMacros = clone();
+    badMacros.macros = [[{ UnknownOp: 42 }]];
+    expect(parseAndValidateStockBackup(badMacros).ok).toBe(false);
+
+    const badDks = clone();
+    badDks.dks = [[0, { bindings: [{ keycode: 4, status: 1 }] }]]; // must have 4 bindings
+    expect(parseAndValidateStockBackup(badDks).ok).toBe(false);
+
+    const badTapDance = clone();
+    badTapDance.tap_dance = [[0, { tap: 4, hold: 'bad', timer_ms: 200 }]];
+    expect(parseAndValidateStockBackup(badTapDance).ok).toBe(false);
+
+    const badKeyPairs = clone();
+    badKeyPairs.key_pairs = [
+      {
+        mode: 'invalid_mode',
+        travel_mm: 1.0,
+        follow_global: true,
+        rapid_trigger: false,
+        key1: [0, 0],
+        key2: [0, 1],
+        layer: 0,
+      },
+    ];
+    expect(parseAndValidateStockBackup(badKeyPairs).ok).toBe(false);
+  });
+
   it('distinguishes hardware-verified default sections from opt-in read-only-tested sections', () => {
     expect(DEFAULT_STOCK_IMPORT_SECTIONS).toEqual([
       'actuation',

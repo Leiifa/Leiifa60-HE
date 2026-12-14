@@ -37,58 +37,58 @@ export const RGB_PRESETS: readonly RgbPresetMeta[] = [
   {
     id: 0,
     shortName: 'Leiifa Amber',
-    name: 'Wootility Amber + RT Glow',
+    name: 'Leiifa Amber + RT Glow',
     description:
-      'Signature warm amber base that brightens to crisp white as you press each magnetic key.',
+      'Warm amber base that brightens to white as you press each magnetic key.',
   },
   {
     id: 1,
     shortName: 'Deep Teal RT',
     name: 'Deep Teal + RT Glow',
     description:
-      'Oceanic teal base with live cyan-to-gold Rapid Trigger travel glow.',
+      'Teal base with cyan-to-gold Rapid Trigger travel glow.',
   },
   {
     id: 2,
     shortName: 'Spectrum Spark',
     name: 'Spectrum Wave + RT Spark',
     description:
-      'Smooth 60 FPS rainbow wave layered with bright white live-press highlights.',
+      '60 FPS rainbow wave layered with white live-press highlights.',
   },
   {
     id: 3,
     shortName: 'Stealth Touch',
     name: 'Touch Only (Stealth RT)',
     description:
-      'All keys dark until touched; lights up electric blue-to-magenta by press depth.',
+      'All keys stay dark until touched, then light blue-to-magenta by press depth.',
   },
   {
     id: 4,
     shortName: 'Synthwave Ripple',
     name: 'Synthwave Sunset + Ripple',
     description:
-      'Hot-pink to electric-cyan gradient with gold shockwave ripples on every keypress.',
+      'Pink-to-cyan gradient with gold ripples on every keypress.',
   },
   {
     id: 5,
     shortName: 'Breathing Ember',
     name: 'Breathing Ember + Gold Trail',
     description:
-      'Slow warm ember breathing layered with glowing golden reactive trails.',
+      'Slow ember breathing layered with golden reactive trails.',
   },
   {
     id: 6,
     shortName: 'Tachyon Esports',
-    name: 'Real Tachyon Esports',
+    name: 'Tachyon Esports',
     description:
-      'Static low-noise amber-white with Real Tachyon Mode ON (zero SPI LED traffic).',
+      'Static amber-white lighting with Tachyon Mode on and animated LED updates paused.',
   },
   {
     id: 7,
     shortName: 'Lights Out',
-    name: 'Lights Out (Tachyon Stealth)',
+    name: 'Lights Out (Tachyon)',
     description:
-      'All LEDs off with Real Tachyon Mode ON (minimum power draw and zero SPI traffic).',
+      'All LEDs off with Tachyon Mode on for lowest power draw.',
   },
 ] as const;
 
@@ -100,10 +100,10 @@ export const RGB_BLEND_MODES = [
 ] as const;
 
 export const RGB_DIRS = [
-  { id: 0, name: 'Left -> Right', short: 'L → R' },
-  { id: 1, name: 'Right -> Left', short: 'R → L' },
-  { id: 2, name: 'Top -> Bottom', short: 'T → B' },
-  { id: 3, name: 'Bottom -> Top', short: 'B → T' },
+  { id: 0, name: 'Left to right', short: 'L to R' },
+  { id: 1, name: 'Right to left', short: 'R to L' },
+  { id: 2, name: 'Top to bottom', short: 'T to B' },
+  { id: 3, name: 'Bottom to top', short: 'B to T' },
   { id: 4, name: 'Radial', short: 'Radial' },
 ] as const;
 
@@ -530,6 +530,8 @@ export interface RgbEvalInput {
   profile: number;
   depthsMm: readonly number[];
   maxTravelMm?: number;
+  /** Optional per-key physical travel in mm (`3.4` / `3.5` / `4.0`) for accurate RT Depth Glow scaling. */
+  perKeyTravelMm?: readonly number[];
   indicatorPreview: IndicatorPreviewMode;
   nowMs: number;
 }
@@ -557,6 +559,7 @@ export function evaluateRgbFrame(
     profile,
     depthsMm,
     maxTravelMm = 4.0,
+    perKeyTravelMm,
     indicatorPreview,
     nowMs,
   } = input;
@@ -703,9 +706,10 @@ export function evaluateRgbFrame(
             break;
           }
           case 6: {
-            // Live RT Depth Glow
+            // Live RT Depth Glow (scaled per-key using switchTravelMm)
             const depth = depthsMm[i] ?? 0;
-            const dist = Math.min(255, Math.max(0, Math.round((depth / maxTravelMm) * 255)));
+            const travel = Math.max(0.1, perKeyTravelMm?.[i] ?? maxTravelMm);
+            const dist = Math.min(255, Math.max(0, Math.round((depth / travel) * 255)));
             if (dist < 10) {
               alpha = 0;
             } else {

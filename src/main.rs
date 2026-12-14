@@ -4,6 +4,8 @@
 //! `features::firmware`; unknown firmware is read-only unless
 //! `--unverified-firmware` is given.
 
+mod overlay;
+
 use madctl::{device, features, iap, libhmk, proto, switches};
 
 use anyhow::{Context, Result, bail};
@@ -73,6 +75,30 @@ enum Cmd {
         /// Continuously refresh every 1 second until Ctrl+C
         #[arg(long)]
         watch: bool,
+    },
+    /// OBS telemetry HUD and browser Config GUI (Windows only; runs a 4 Hz read-only HID probe by default unless --no-probe is set)
+    Overlay {
+        /// Local HTTP server port
+        #[arg(long, default_value_t = 9001)]
+        port: u16,
+        /// Firmware / profile label displayed in the HUD header (default: auto-synced from keyboard or "LeiifaMLv2")
+        #[arg(long)]
+        label: Option<String>,
+        /// Comma-separated watched keys (e.g. B,C or Z,X or W,A,S,D,Space)
+        #[arg(long, default_value = "B,C")]
+        keys: String,
+        /// HUD layout: compact or full
+        #[arg(long, default_value = "compact", value_parser = parse_overlay_layout)]
+        layout: String,
+        /// HUD theme: leiifa or stock (default: auto-synced from keyboard or "leiifa")
+        #[arg(long, value_parser = parse_overlay_theme)]
+        theme: Option<String>,
+        /// Do not automatically open the Config GUI in the default browser
+        #[arg(long)]
+        no_open: bool,
+        /// Disable the 4 Hz full-board Hall sensor readout probe (pure passive keystroke mode)
+        #[arg(long)]
+        no_probe: bool,
     },
     /// Send a raw 32-byte request (hex bytes). Read-only unless --write
     Raw { bytes: Vec<String>, #[arg(long)] write: bool },
@@ -285,6 +311,22 @@ fn parse_onoff(s: &str) -> Result<bool, String> {
     }
 }
 
+fn parse_overlay_layout(s: &str) -> Result<String, String> {
+    match s.trim().to_ascii_lowercase().as_str() {
+        "compact" => Ok("compact".into()),
+        "full" => Ok("full".into()),
+        _ => Err("expected compact or full".into()),
+    }
+}
+
+fn parse_overlay_theme(s: &str) -> Result<String, String> {
+    match s.trim().to_ascii_lowercase().as_str() {
+        "leiifa" => Ok("leiifa".into()),
+        "stock" => Ok("stock".into()),
+        _ => Err("expected leiifa or stock".into()),
+    }
+}
+
 fn parse_hex(s: &str) -> Result<u16> {
     let t = s.trim_start_matches("0x").trim_start_matches("0X");
     u16::from_str_radix(t, 16).with_context(|| format!("bad hex value {s}"))
@@ -374,6 +416,23 @@ fn main() -> Result<()> {
             return Ok(());
         }
         Cmd::Health { watch } => return health(*watch),
+        Cmd::Overlay { port, label, keys, layout, theme, no_open, no_probe } => {
+            let defaults = overlay::OverlayConfig::default();
+            return overlay::run(
+                *port,
+                overlay::OverlayConfig {
+                    label: label.clone().unwrap_or(defaults.label),
+                    keys: keys.clone(),
+                    layout: layout.clone(),
+                    theme: theme.clone().unwrap_or(defaults.theme),
+                    probe: !*no_probe,
+                    ..defaults
+                },
+                *no_open,
+                label.is_some(),
+                theme.is_some(),
+            );
+        }
         _ => {}
     }
     let mut kb = Keyboard::open()?;
@@ -403,7 +462,10 @@ fn run(c: &mut Ctx, cmd: Cmd) -> Result<()> {
             }
             Ok(())
         }
-        Cmd::Keys | Cmd::Switch { action: Some(SwitchCmd::List) } | Cmd::Health { .. } => unreachable!(),
+        Cmd::Keys
+        | Cmd::Switch { action: Some(SwitchCmd::List) }
+        | Cmd::Health { .. }
+        | Cmd::Overlay { .. } => unreachable!(),
         Cmd::Actuation { action } => match action.unwrap_or(ActuationCmd::Show) {
             ActuationCmd::Show => {
                 print_grid("Actuation point (mm):", &proto::get_actuation_all(kb)?, |x| format!("{x:.2}"));

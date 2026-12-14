@@ -80,6 +80,10 @@ export function LandingView({
   const ripplesRef = useRef<Ripple[]>([]);
   const lastActiveKeyRef = useRef<number | null>(null);
   const accentRgbRef = useRef<[number, number, number]>(parseHexRgb(accentHex));
+  const rafIdRef = useRef<number>(0);
+  const lastTsRef = useRef<number>(0);
+  const reducedMotionRef = useRef<boolean>(prefersReducedMotion);
+  reducedMotionRef.current = prefersReducedMotion;
 
   useEffect(() => {
     accentRgbRef.current = parseHexRgb(accentHex);
@@ -103,95 +107,28 @@ export function LandingView({
     setRgbColors(nextRgb);
   }, []);
 
-  const triggerKeyDown = useCallback(
-    (idx: number) => {
-      if (idx < 0 || idx >= KEY_COUNT) return;
-      const wasHeld = heldKeysRef.current.has(idx);
-      heldKeysRef.current.add(idx);
-      lastActiveKeyRef.current = idx;
-      if (prefersReducedMotion) {
-        ripplesRef.current.length = 0;
-        syncReducedMotionSnapshot();
-        return;
-      }
-      if (!wasHeld) {
-        const k = KEYS_61[idx];
-        if (k) {
-          ripplesRef.current.push({
-            x: k.x + k.width * 0.5,
-            y: k.y + 0.5,
-            bornAt: performance.now(),
-          });
-          if (ripplesRef.current.length > 8) {
-            ripplesRef.current.shift();
-          }
-        }
-      }
-    },
-    [prefersReducedMotion, syncReducedMotionSnapshot],
-  );
-
-  const triggerKeyUp = useCallback(
-    (idx: number) => {
-      heldKeysRef.current.delete(idx);
-      if (prefersReducedMotion) {
-        syncReducedMotionSnapshot();
-      }
-    },
-    [prefersReducedMotion, syncReducedMotionSnapshot],
-  );
-
-  // Physical keyboard listener right on the landing stage
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      const idx = DOM_CODE_TO_KEY_INDEX[e.code];
-      if (idx === undefined) return;
-      if (e.code === 'Space') {
-        const tag = (e.target as HTMLElement | null)?.tagName;
-        if (tag !== 'BUTTON' && tag !== 'A') e.preventDefault();
-      }
-      triggerKeyDown(idx);
-    };
-    const onKeyUp = (e: KeyboardEvent) => {
-      const idx = DOM_CODE_TO_KEY_INDEX[e.code];
-      if (idx === undefined) return;
-      triggerKeyUp(idx);
-    };
-    const onBlur = () => {
-      heldKeysRef.current.clear();
-      if (prefersReducedMotion) {
-        syncReducedMotionSnapshot();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('keyup', onKeyUp);
-    window.addEventListener('blur', onBlur);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('keyup', onKeyUp);
-      window.removeEventListener('blur', onBlur);
-    };
-  }, [prefersReducedMotion, syncReducedMotionSnapshot, triggerKeyDown, triggerKeyUp]);
-
-  // Smooth 60 fps press-depth physics + reactive accent wave (paused under prefers-reduced-motion)
-  useEffect(() => {
-    if (prefersReducedMotion) {
-      ripplesRef.current.length = 0;
-      syncReducedMotionSnapshot();
-      return;
+  const stopRaf = useCallback(() => {
+    if (rafIdRef.current !== 0) {
+      window.cancelAnimationFrame(rafIdRef.current);
+      rafIdRef.current = 0;
     }
+  }, []);
 
-    let rafId = 0;
-    let lastTs = performance.now();
+  const ensureRafRunning = useCallback(() => {
+    if (reducedMotionRef.current || rafIdRef.current !== 0) return;
+    lastTsRef.current = performance.now();
 
     const tick = (now: number) => {
-      const dt = Math.min(0.05, Math.max(0.004, (now - lastTs) / 1000));
-      lastTs = now;
+      rafIdRef.current = 0;
+      if (reducedMotionRef.current) return;
+
+      const dt = Math.min(0.05, Math.max(0.004, (now - lastTsRef.current) / 1000));
+      lastTsRef.current = now;
 
       const cur = currentDepthsRef.current;
       const held = heldKeysRef.current;
-      let anyMotion = false;
+      let anyDepthDelta = false;
+      let anyDepthNonZero = false;
 
       // Exponential ease-out approach for tactile switch travel
       const pressFactor = 1 - Math.exp(-32 * dt);
@@ -205,23 +142,23 @@ export function LandingView({
             ? prev + (target - prev) * pressFactor
             : prev + (target - prev) * releaseFactor;
         const snapped = next < 0.015 && target === 0 ? 0 : next;
-        if (Math.abs(snapped - prev) > 0.002) {
-          anyMotion = true;
+        if (Math.abs(snapped - prev) > 0.002 || (snapped === 0 && prev !== 0)) {
+          anyDepthDelta = true;
         }
         cur[i] = snapped;
+        if (snapped > 0) anyDepthNonZero = true;
       }
 
       // Prune expired ripples (900 ms)
       const ripples = ripplesRef.current;
+      let expiredRipple = false;
       while (ripples.length > 0 && now - ripples[0].bornAt > 900) {
         ripples.shift();
-        anyMotion = true;
-      }
-      if (ripples.length > 0 || held.size > 0) {
-        anyMotion = true;
+        expiredRipple = true;
       }
 
-      if (anyMotion) {
+      const needsEmit = anyDepthDelta || expiredRipple || ripples.length > 0 || held.size > 0;
+      if (needsEmit) {
         const [ar, ag, ab] = accentRgbRef.current;
         const nextDepths = new Array<number>(KEY_COUNT);
         const nextRgb = new Array<readonly [number, number, number]>(KEY_COUNT);
@@ -260,12 +197,101 @@ export function LandingView({
         setRgbColors(nextRgb);
       }
 
-      rafId = window.requestAnimationFrame(tick);
+      // Continue scheduling RAF ONLY while keys are held, depths are still settling, or ripples are alive
+      if (held.size > 0 || anyDepthNonZero || ripples.length > 0) {
+        rafIdRef.current = window.requestAnimationFrame(tick);
+      }
     };
 
-    rafId = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(rafId);
-  }, [prefersReducedMotion, syncReducedMotionSnapshot]);
+    rafIdRef.current = window.requestAnimationFrame(tick);
+  }, []);
+
+  const triggerKeyDown = useCallback(
+    (idx: number) => {
+      if (idx < 0 || idx >= KEY_COUNT) return;
+      const wasHeld = heldKeysRef.current.has(idx);
+      heldKeysRef.current.add(idx);
+      lastActiveKeyRef.current = idx;
+      if (prefersReducedMotion) {
+        ripplesRef.current.length = 0;
+        syncReducedMotionSnapshot();
+        return;
+      }
+      if (!wasHeld) {
+        const k = KEYS_61[idx];
+        if (k) {
+          ripplesRef.current.push({
+            x: k.x + k.width * 0.5,
+            y: k.y + 0.5,
+            bornAt: performance.now(),
+          });
+          if (ripplesRef.current.length > 8) {
+            ripplesRef.current.shift();
+          }
+        }
+      }
+      ensureRafRunning();
+    },
+    [ensureRafRunning, prefersReducedMotion, syncReducedMotionSnapshot],
+  );
+
+  const triggerKeyUp = useCallback(
+    (idx: number) => {
+      heldKeysRef.current.delete(idx);
+      if (prefersReducedMotion) {
+        syncReducedMotionSnapshot();
+      } else {
+        ensureRafRunning();
+      }
+    },
+    [ensureRafRunning, prefersReducedMotion, syncReducedMotionSnapshot],
+  );
+
+  // Physical keyboard listener right on the landing stage
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const idx = DOM_CODE_TO_KEY_INDEX[e.code];
+      if (idx === undefined) return;
+      if (e.code === 'Space') {
+        const tag = (e.target as HTMLElement | null)?.tagName;
+        if (tag !== 'BUTTON' && tag !== 'A') e.preventDefault();
+      }
+      triggerKeyDown(idx);
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      const idx = DOM_CODE_TO_KEY_INDEX[e.code];
+      if (idx === undefined) return;
+      triggerKeyUp(idx);
+    };
+    const onBlur = () => {
+      if (heldKeysRef.current.size === 0) return;
+      heldKeysRef.current.clear();
+      if (prefersReducedMotion) {
+        syncReducedMotionSnapshot();
+      } else {
+        ensureRafRunning();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [ensureRafRunning, prefersReducedMotion, syncReducedMotionSnapshot, triggerKeyDown, triggerKeyUp]);
+
+  // Cancel any pending RAF on reduced-motion change or unmount
+  useEffect(() => {
+    if (prefersReducedMotion) {
+      stopRaf();
+      ripplesRef.current.length = 0;
+      syncReducedMotionSnapshot();
+    }
+    return () => stopRaf();
+  }, [prefersReducedMotion, stopRaf, syncReducedMotionSnapshot]);
 
   const keyMeta = useMemo<readonly KeyVisualMeta[]>(() => {
     return KEYS_61.map((k) => {
@@ -303,7 +329,7 @@ export function LandingView({
 
   return (
     <div className="min-h-screen w-full bg-bg text-ink flex flex-col">
-      {/* Minimal 52px Top Chrome — single hairline border, zero pill clutter */}
+      {/* Minimal 52px top chrome */}
       <header className="h-[52px] shrink-0 border-b border-line-subtle bg-bg px-4 sm:px-8 flex items-center justify-between gap-4">
         <div className="flex items-center gap-2.5">
           <Icon name="leiifa-mark" size={20} className="text-accent" />
@@ -347,8 +373,8 @@ export function LandingView({
               Tune every <span className="text-accent">0.1 mm.</span>
             </h1>
             <p className="mt-2.5 max-w-[54ch] text-[15px] leading-[1.55] text-muted">
-              Browser configurator and safe firmware updater for the MADLIONS MAD60 HE V2.
-              Runs locally in Chromium with zero install and zero telemetry.
+              Browser configurator and verified firmware updater for the MAD60 HE V2.
+              Runs locally in Chromium with no install and no telemetry.
             </p>
           </div>
 
@@ -356,7 +382,7 @@ export function LandingView({
             {/* Inline Chromium check strip (only when WebHID missing) */}
             {!webHidOk && (
               <div className="w-full rounded-lg border border-warn-border bg-warn-bg/75 px-3 py-2 text-[12px] leading-snug text-[#F5D68E]">
-                WebHID requires a Chromium browser (Chrome, Edge, Brave). Try the interactive demo below or get the{' '}
+                WebHID requires Chrome, Edge, or Brave. Try the interactive demo below or download the{' '}
                 <a
                   href={NATIVE_RELEASE_URL}
                   target="_blank"
@@ -386,7 +412,7 @@ export function LandingView({
               >
                 <Icon name="keyboard" size={16} />
                 <span>
-                  {connecting ? 'Selecting USB Device…' : 'Connect Keyboard'}
+                  {connecting ? 'Selecting USB device...' : 'Connect keyboard'}
                 </span>
               </button>
 
@@ -395,7 +421,7 @@ export function LandingView({
                 onClick={() => onEnterDemo('custom')}
                 className="inline-flex h-11 items-center gap-2 rounded-[10px] border border-[#272E3D] bg-[#141820] px-4 text-[13.5px] font-medium text-ink transition-colors hover:border-[#394256] hover:bg-[#1B212D] cursor-pointer"
               >
-                <span>Try Interactive Demo</span>
+                <span>Try interactive demo</span>
               </button>
             </div>
 
@@ -406,7 +432,7 @@ export function LandingView({
                 onClick={() => onEnterDemo('stock')}
                 className="text-muted hover:text-accent underline decoration-line underline-offset-4 transition-colors cursor-pointer"
               >
-                Or preview Stock / Bootloader recovery flow
+                Preview Stock HE 1.01 and recovery flow
               </button>
             </div>
           </div>
@@ -465,7 +491,7 @@ export function LandingView({
                   </span>
                 ) : (
                   <span className="text-muted">
-                    Press any key to test live Hall travel · 0.40 mm actuation
+                    Press any key to test live key travel · 0.40 mm actuation
                   </span>
                 )}
               </div>
@@ -504,34 +530,34 @@ export function LandingView({
           </div>
         </section>
 
-        {/* Bottom Architectural Spec & Compatibility Ledger — plain English + technical disclosure */}
+        {/* Bottom spec and compatibility ledger */}
         <footer className="border-t border-line-subtle pt-4 flex flex-col gap-3">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-x-6 gap-y-3 text-[12px] leading-[1.5]">
             <div>
               <div className="font-mono font-medium text-ink">
-                8,237 Hz Hall scan
+                4,044 Hz Hall scan
               </div>
               <div className="text-muted">
-                0.10–4.00 mm actuation · Continuous Rapid Trigger
+                0.10-4.00 mm actuation · Continuous Rapid Trigger
               </div>
             </div>
 
             <div>
-              <div className="font-medium text-ink">V2 Hardware Safety</div>
+              <div className="font-medium text-ink">V2 hardware lock</div>
               <div className="text-muted">
-                Automatic V2 hardware detection with V1 safety lock.
+                Detects MAD60 HE V2 and blocks incompatible V1 boards.
               </div>
             </div>
 
             <div>
-              <div className="font-medium text-ink">Recovery Protected</div>
+              <div className="font-medium text-ink">Protected recovery</div>
               <div className="text-muted">
-                Updates only the main firmware while keeping factory recovery intact.
+                Writes only main firmware and leaves factory recovery untouched.
               </div>
             </div>
 
             <div>
-              <div className="font-medium text-ink">Before Connecting</div>
+              <div className="font-medium text-ink">Before connecting</div>
               <div className="text-muted">
                 Close other keyboard configurators first ·{' '}
                 <button
@@ -539,7 +565,7 @@ export function LandingView({
                   onClick={onOpenUdevHelp}
                   className="text-accent hover:underline cursor-pointer"
                 >
-                  Linux permissions →
+                  Linux permissions
                 </button>
               </div>
             </div>
@@ -547,11 +573,11 @@ export function LandingView({
 
           <details className="text-[11.5px] text-faint">
             <summary className="inline-flex items-center gap-1.5 cursor-pointer hover:text-muted select-none">
-              <span>Supported USB IDs & technical details</span>
+              <span>Supported USB IDs and technical details</span>
             </summary>
             <div className="mt-1.5 flex flex-wrap gap-x-5 gap-y-1 font-mono text-[11px] text-muted">
-              <span>373B:1123 LeiifaMLv2 · 373B:1122 Stock · 373B:210D IAP · V1 1053–105D blocked</span>
-              <span>Load base 0x08010000 (32 KB recovery untouched)</span>
+              <span>373B:1123 LeiifaMLv2 · 373B:1122 Stock HE 1.01 · 373B:210D Recovery · V1 1053-105D blocked</span>
+              <span>App load base 0x08010000 · 32 KB factory recovery untouched</span>
               <span>Close leiifa60-he.exe, madctl, and hub.f.gg before connecting</span>
             </div>
           </details>

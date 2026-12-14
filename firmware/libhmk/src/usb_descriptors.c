@@ -149,12 +149,18 @@ _Static_assert(M_ARRAY_SIZE(desc_strings) == STR_ID_COUNT,
 
 #define BOS_TOTAL_LEN (TUD_BOS_DESC_LEN + TUD_BOS_MICROSOFT_OS_DESC_LEN)
 
-// BOS descriptor
+// BOS descriptor when XInput is enabled (advertises MS OS 2.0 XUSB20)
 static const uint8_t desc_bos[] = {
     // Total length of the BOS descriptor
     TUD_BOS_DESCRIPTOR(BOS_TOTAL_LEN, 1),
     // Microsoft OS 2.0 descriptor
     TUD_BOS_MS_OS_20_DESCRIPTOR(MS_OS_20_DESC_LEN, MS_OS_20_VENDOR_CODE),
+};
+
+// Empty USB 2.1 BOS descriptor when XInput is disabled (avoids advertising
+// MS OS 2.0 XUSB20 for a non-existent interface without STALLing BOS).
+static const uint8_t desc_bos_empty[] = {
+    TUD_BOS_DESCRIPTOR(TUD_BOS_DESC_LEN, 0),
 };
 
 // Microsoft OS 2.0 descriptor
@@ -237,7 +243,7 @@ _Static_assert(M_ARRAY_SIZE(desc_ms_os_20) == MS_OS_20_DESC_LEN,
  *
  * @return None
  */
-static void generate_desc_configuration(uint8_t *dst) {
+static void generate_desc_configuration(uint8_t *dst, bool high_speed) {
   uint8_t num_interfaces = USB_ITF_COUNT;
   uint16_t total_length = CONFIG_TOTAL_LEN;
   if (!eeconfig->options.xinput_enabled) {
@@ -249,10 +255,12 @@ static void generate_desc_configuration(uint8_t *dst) {
 
   uint8_t polling_interval = 1;
 #if defined(BOARD_USB_HS)
-  if (!eeconfig->options.high_polling_rate_enabled)
-    // If high polling rate is not enabled, use 1kHz polling rate = 2^(4 - 1) =
-    // 8 frames for USB HS instead.
+  if (high_speed && !eeconfig->options.high_polling_rate_enabled)
+    // On USB HS, bInterval=4 gives 2^(4-1) = 8 microframes = 1 ms (1 kHz).
+    // On USB FS, bInterval is in 1 ms frames so 1 = 1 kHz (never 4 ms / 250 Hz).
     polling_interval = 4;
+#else
+  (void)high_speed;
 #endif
 
   const uint8_t src[] = {
@@ -306,7 +314,13 @@ const uint8_t *tud_hid_descriptor_report_cb(uint8_t instance) {
 
 const uint8_t *tud_descriptor_configuration_cb(uint8_t index) {
   // We only have one configuration so we don't need to check the index
-  generate_desc_configuration(desc_configuration);
+  (void)index;
+#if defined(BOARD_USB_HS)
+  const bool high_speed = (tud_speed_get() == TUSB_SPEED_HIGH);
+#else
+  const bool high_speed = false;
+#endif
+  generate_desc_configuration(desc_configuration, high_speed);
   return desc_configuration;
 }
 
@@ -316,7 +330,9 @@ const uint8_t *tud_descriptor_device_qualifier_cb(void) {
 }
 
 const uint8_t *tud_descriptor_other_speed_configuration_cb(uint8_t index) {
-  generate_desc_configuration(desc_other_speed_config);
+  (void)index;
+  const bool other_high_speed = (tud_speed_get() != TUSB_SPEED_HIGH);
+  generate_desc_configuration(desc_other_speed_config, other_high_speed);
   desc_other_speed_config[1] = TUSB_DESC_OTHER_SPEED_CONFIG;
 
   return desc_other_speed_config;
@@ -368,7 +384,9 @@ const uint16_t *tud_descriptor_string_cb(uint8_t index, uint16_t langid) {
   return desc_str;
 }
 
-const uint8_t *tud_descriptor_bos_cb(void) { return desc_bos; }
+const uint8_t *tud_descriptor_bos_cb(void) {
+  return eeconfig->options.xinput_enabled ? desc_bos : desc_bos_empty;
+}
 
 bool tud_vendor_control_xfer_cb(uint8_t rhport, uint8_t stage,
                                 const tusb_control_request_t *request) {
@@ -376,7 +394,8 @@ bool tud_vendor_control_xfer_cb(uint8_t rhport, uint8_t stage,
     // Nothing to do for other stages
     return true;
 
-  if (request->bmRequestType_bit.type == TUSB_REQ_TYPE_VENDOR &&
+  if (eeconfig->options.xinput_enabled &&
+      request->bmRequestType_bit.type == TUSB_REQ_TYPE_VENDOR &&
       request->bRequest == MS_OS_20_VENDOR_CODE) {
     switch (request->wIndex) {
     case 0x07:

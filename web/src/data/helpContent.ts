@@ -1,11 +1,8 @@
 import type { IconName } from '../components/Icon';
 
 /**
- * Plain-English Help sections, inline "?" popovers, FAQ, WebHID/Linux udev/BOOT0 recovery
+ * Plain-English help sections, inline "?" popovers, FAQ, WebHID/Linux udev/BOOT0 recovery
  * guides, and feature glossary for Leiifa60 HE Web.
- *
- * Mirrors `d:\Madlions\src\bin\leiifa60-he\help.rs` and extends it with browser WebHID,
- * Linux udev permissions, and DuckBread IAP / BOOT0 recovery documentation.
  */
 
 export const HELP_LINUX_UDEV_RULE =
@@ -50,178 +47,178 @@ export interface HelpPopover {
 export const HELP_POPOVERS: Readonly<Record<HelpTopicId, HelpPopover>> = {
   actuation: {
     id: 'actuation',
-    title: 'Actuation Point',
+    title: 'Actuation point',
     paragraphs: [
       'Sets how far a key must travel before it registers.',
-      'Use 0.3–1.0 mm for fast competitive response, or 1.2–2.0 mm for comfortable everyday typing.',
+      'Use 0.30 to 1.00 mm for fast gaming response, or 1.20 to 2.00 mm for everyday typing.',
     ],
   },
   rapidTrigger: {
     id: 'rapidTrigger',
     title: 'Rapid Trigger',
     paragraphs: [
-      'Dynamically resets a key the instant it lifts and re-actuates the instant it presses back down.',
-      'Ideal for movement keys like WASD; keep it off on keys you rest on or hold steadily.',
+      'Resets a key as soon as your finger lifts and triggers it again as soon as you press down.',
+      'Works best on movement keys like WASD. Leave it off on keys where your fingers rest.',
     ],
   },
   rtSensitivity: {
     id: 'rtSensitivity',
-    title: 'Rapid Trigger Sensitivity',
+    title: 'Rapid Trigger sensitivity',
     paragraphs: [
-      'Distance a key must move up to release and down to press again once past its actuation point.',
-      'Start around 0.2–0.4 mm, then lower it for a sharper response as needed.',
+      'Sets the distance a key must lift to release and press down to trigger again after crossing its actuation point.',
+      'Start at 0.20 to 0.40 mm, then lower it if you want faster resets.',
     ],
   },
   rtSplit: {
     id: 'rtSplit',
-    title: 'Split Press & Release',
+    title: 'Split press and release',
     paragraphs: [
-      'Set independent travel distances for downward actuation and upward release.',
-      'A slightly larger release distance helps prevent accidental resets while holding a key.',
+      'Sets separate travel distances for pressing down and lifting up.',
+      'A slightly larger release distance reduces accidental resets while holding a key.',
     ],
   },
   deadzone: {
     id: 'deadzone',
     title: 'Deadzones',
     paragraphs: [
-      'Buffers ignored at the top and bottom of key travel to filter out light resting touches and bottom-out wobble.',
-      'Raise the top deadzone to prevent stray presses, or the bottom deadzone to stop Rapid Trigger chatter at full press.',
+      'Ignores tiny movement at the top and bottom of key travel to filter out light touches and bottom-out wobble.',
+      'Raise the top deadzone to stop accidental touches, or raise the bottom deadzone to stop chatter at full press.',
     ],
   },
   continuousRt: {
     id: 'continuousRt',
     title: 'Continuous Rapid Trigger',
     paragraphs: [
-      'Keeps Rapid Trigger active all the way until a key fully returns to rest, rather than stopping above actuation.',
-      'Enable for the fastest counter-strafing and repeat inputs.',
+      'Keeps Rapid Trigger active until a key fully returns to rest at 0.00 mm instead of stopping above the actuation point.',
+      'Turn this on for fast counter-strafing and rapid repeat presses.',
     ],
   },
   visualFeedback: {
     id: 'visualFeedback',
-    title: 'Live Key Travel',
+    title: 'Live key travel',
     paragraphs: [
-      'Displays real-time press depth for selected keys straight from the magnetic sensors.',
-      'Keys highlight as they cross the actuation line so you can dial in thresholds by feel.',
+      'Shows live press depth for each key directly from the magnetic key sensors.',
+      'The meter lights up as a key crosses its actuation line so you can verify your depth setting.',
     ],
   },
   switchSelector: {
     id: 'switchSelector',
-    title: 'Switch Model & Travel',
+    title: 'Switch model and travel',
     paragraphs: [
-      'Match each key to the physical travel of the magnetic switch installed (3.4 mm, 3.5 mm, or 4.0 mm).',
-      'Accurate travel labels ensure every actuation and Rapid Trigger distance reads true in millimeters.',
+      'Matches each key to the physical travel of its installed magnetic switch at 3.4 mm, 3.5 mm, or 4.0 mm.',
+      'Accurate switch travel keeps every millimeter slider matched to the real key travel.',
     ],
   },
   calibration: {
     id: 'calibration',
-    title: 'Switch Calibration',
+    title: 'Switch calibration',
     paragraphs: [
-      'Measures exact rest and bottom-out points for every magnetic switch so millimeter readings stay precise.',
-      'Press each highlighted key firmly to the bottom 2–3 times until it turns green, then save.',
+      'Measures the resting and bottom-out magnetic range of each switch so millimeter readings stay accurate.',
+      'Press each highlighted key firmly to the bottom 2 or 3 times until it turns green, then save.',
     ],
   },
   layeredRgb: {
     id: 'layeredRgb',
-    title: 'Lighting Studio',
+    title: 'Layered lighting',
     paragraphs: [
-      'Combine a Base Layer (Off, Solid, Gradient, or Per-Key Paint) with up to 4 stackable Effect Layers, including Live RT Depth Glow.',
-      'Start from a preset or fine-tune each layer’s speed, direction, blend mode, opacity, and colors.',
+      'Combines a base layer with up to 4 effect layers, including live Rapid Trigger depth glow.',
+      'Start with a preset or adjust each layer speed, direction, blend mode, opacity, and colors.',
     ],
   },
   lightingIndicators: {
     id: 'lightingIndicators',
-    title: 'Caps Lock & Fn Indicators (LeiifaMLv2)',
+    title: 'Caps Lock and Fn indicators',
     paragraphs: [
-      'Lights Caps Lock whenever host Caps Lock is active, and highlights mapped keys while holding Fn 1, Fn 2, or Fn 3.',
-      'Choose a single layer color or automatic Smart Groups (Nav, F-Keys, Media, Profiles/Sys) with optional Active Profile highlight and Tachyon-safe event updates.',
+      'Lights Caps Lock when active on your computer, and highlights mapped keys while you hold Fn 1, Fn 2, or Fn 3.',
+      'Pick one color per layer or turn on Smart Groups to color navigation, F-keys, media, and profile keys separately.',
     ],
   },
   tachyonMode: {
     id: 'tachyonMode',
-    title: 'Real Tachyon Mode',
+    title: 'Tachyon Mode',
     paragraphs: [
-      'Freezes RGB animations and stops periodic SPI LED frame traffic for minimum scan-loop jitter during competitive play.',
-      'Static key lighting stays lit, and with "Show in Tachyon" enabled, LeiifaMLv2 Caps/Fn indicators still update cleanly on key events.',
+      'Pauses animated LED updates on the keyboard so key scanning runs with minimum timing jitter.',
+      'Static base lighting stays on. Turn on Show in Tachyon Mode to keep Caps Lock and Fn indicators active.',
     ],
   },
   brightnessCap: {
     id: 'brightnessCap',
-    title: '70% / 100% LED Rail Brightness Cap',
+    title: 'LED brightness cap',
     paragraphs: [
-      'Caps global brightness at 70% by default to keep USB 5V rail voltage rock-solid on hubs and longer cables.',
-      'Unlock 100% on a direct, high-power USB-C port; switch back to 70% if you ever notice flicker or disconnect.',
+      'Limits global brightness to 70% by default to keep USB power steady on hubs and long cables.',
+      'Unlock 100% only on a direct motherboard USB-C port. Switch back to 70% if LEDs flicker.',
     ],
   },
   customProfiles: {
     id: 'customProfiles',
-    title: 'Onboard Profiles (P1–P4)',
+    title: 'Onboard profiles',
     paragraphs: [
-      'Store 4 independent setups in onboard flash, each with its own actuation, Rapid Trigger, keymap, advanced keys, macros, and gamepad layout.',
-      'Switch profiles instantly, duplicate a favorite as a starting point, or reset one to defaults.',
+      'Saves 4 complete setups in onboard memory. Each profile stores its own actuation, Rapid Trigger, keymap, advanced keys, macros, and gamepad bindings.',
+      'Switch profiles at any time, copy one profile to another slot, or reset a profile to defaults.',
     ],
   },
   customLayers: {
     id: 'customLayers',
-    title: 'Layers (Main & Fn 1–3)',
+    title: 'Keymap layers',
     paragraphs: [
-      'Use Main Layer for everyday typing and add up to 3 Fn layers for arrows, F-keys, media controls, and profile switches.',
-      'Transparent keys (▽) on any Fn layer automatically fall through to the Main Layer underneath.',
+      'Use Main Layer for everyday typing and up to 3 Fn layers for arrows, F-keys, media keys, and profile switches.',
+      'Transparent keys on an Fn layer pass through to the Main Layer key underneath.',
     ],
   },
   remap: {
     id: 'remap',
-    title: 'Key Remapping',
+    title: 'Key remapping',
     paragraphs: [
-      'Reassign any key across 4 layers by clicking or dragging keycodes from the palette onto the keyboard, or applying a layout preset.',
-      'All edits stay in your draft until you review and click Apply Changes.',
+      'Reassign any key across 4 layers by clicking or dragging keycodes from the palette, or by applying a layout preset.',
+      'Edits stay in your draft until you review and save them to the keyboard.',
     ],
   },
   macros: {
     id: 'macros',
-    title: '128-Node Macros',
+    title: 'Onboard macros',
     paragraphs: [
-      'Record timed sequences of key presses, releases, and delays into the 128-node onboard macro pool, then bind them to any key.',
-      'Use live recording or build steps manually, then review and apply to save onboard.',
+      'Records timed sequences of key presses, releases, and delays using a 128-step onboard memory pool.',
+      'Record live from your keyboard or add steps by hand, then bind the macro to any key.',
     ],
   },
   advanced: {
     id: 'advanced',
-    title: '32-Slot Advanced Keys',
+    title: 'Advanced keys',
     paragraphs: [
-      'Configure Rappy Snappy (depth-priority), SOCD / Null Bind, Dynamic Keystroke (DKS), Mod-Tap (MT), and Toggle Key (TGL).',
-      'Bind multiple actions to press depth, tap vs. hold, or opposing key pairs across up to 32 slots per profile.',
+      'Configures Rappy Snappy, Snappy Tappy SOCD, Dynamic Keystroke, Mod-Tap, and Toggle Key across 32 slots per profile.',
+      'Bind actions to press depth, short tap versus hold, or opposing key pairs.',
     ],
   },
   gamepadAnalog: {
     id: 'gamepadAnalog',
-    title: 'Analog Gamepad',
+    title: 'Analog gamepad',
     paragraphs: [
-      'Maps magnetic key travel to smooth Xbox controller sticks and analog triggers for gradual steering, walking, and throttle control.',
-      'Shape the response with the interactive 4-point curve editor and verify live movement in the virtual controller tester.',
+      'Maps magnetic key travel to Xbox controller sticks and analog triggers for gradual steering, walking, and throttle control.',
+      'Shape the sensitivity with the 4-point curve editor and test live movement in the virtual controller preview.',
     ],
   },
   pollingRate: {
     id: 'pollingRate',
-    title: 'USB Polling Rate',
+    title: 'USB polling rate',
     paragraphs: [
-      'Choose 8000 Hz (0.125 ms) for minimum latency, or 1000 Hz (1 ms) for legacy BIOS screens and KVM compatibility.',
-      'Reboot the keyboard after changing this setting for the new USB polling rate to take effect.',
+      'Use 8,000 Hz at 0.125 ms for lowest input latency, or 1,000 Hz at 1.0 ms for BIOS menus and KVM switches.',
+      'Reboot the keyboard after changing this option so your computer applies the new USB rate.',
     ],
   },
   backups: {
     id: 'backups',
-    title: '4-Profile Backups & Restore',
+    title: '4-profile backups',
     paragraphs: [
-      'Export all 4 onboard profiles, global options, lighting, macros, and local preferences (nicknames, switch travel) to one portable JSON file.',
-      'Importing a backup loads it into your draft so you can inspect every change before writing to the keyboard.',
+      'Exports all 4 onboard profiles, hardware options, lighting, macros, nicknames, and switch travel settings into one JSON file.',
+      'Importing a backup loads the active profile into your draft for review, or restores all 4 profiles at once.',
     ],
   },
   firmwareUpdater: {
     id: 'firmwareUpdater',
-    title: 'Verified Firmware Updater',
+    title: 'Firmware updater',
     paragraphs: [
-      'Upgrade from Stock (HE 1.01) to LeiifaMLv2 v2.11, update LeiifaMLv2 builds, or revert to your verified official Stock HE 1.01 image directly in the browser.',
-      'Every image is cryptographically verified offline before flashing, and the 32 KB factory DuckBread bootloader at 0x08000000 is never touched.',
+      'Upgrades MAD60 HE V2 from Stock HE 1.01 to LeiifaMLv2 v2.12, updates LeiifaMLv2 builds, or reverts to your verified Stock HE 1.01 file.',
+      'Leiifa60 HE Web checks every file locally before writing. The 32 KB factory recovery memory is never erased.',
     ],
   },
 };
@@ -229,10 +226,10 @@ export const HELP_POPOVERS: Readonly<Record<HelpTopicId, HelpPopover>> = {
 export type HelpSectionCategory =
   | 'Performance'
   | 'Lighting'
-  | 'Remap & Macros'
-  | 'Advanced Keys'
+  | 'Remap & macros'
+  | 'Advanced keys'
   | 'Browser & USB'
-  | 'Firmware & Recovery';
+  | 'Firmware & recovery';
 
 export interface HelpGuideSection {
   readonly id: string;
@@ -251,115 +248,115 @@ export interface HelpGuideSection {
 export const HELP_SECTIONS: readonly HelpGuideSection[] = [
   {
     id: 'performance-rt',
-    title: 'Performance, Actuation & Rapid Trigger',
+    title: 'Actuation and Rapid Trigger',
     category: 'Performance',
     icon: 'rapid',
-    summary: 'Dial in actuation depth, instant reset sensitivity, Continuous RT, and 4 onboard profiles.',
+    summary: 'Set press depth, instant reset sensitivity, Continuous Rapid Trigger, and 4 onboard profiles.',
     bullets: [
-      'Actuation Point sets how far a key must travel to register: 1.2–2.0 mm feels natural for typing; 0.3–1.0 mm gives hair-trigger game response.',
-      'Rapid Trigger releases a key the instant your finger lifts and re-actuates the instant it dips, ideal for counter-strafing on WASD.',
-      'Continuous Rapid Trigger keeps Rapid Trigger active all the way until the key returns fully to rest instead of resetting above actuation.',
-      'Every edit stays safely in your Draft until you review the diff and click Apply Changes (Ctrl+Z / Ctrl+Y undo & redo work everywhere).',
+      'Actuation point sets how far a key must travel to register. Use 1.20 to 2.00 mm for typing, or 0.30 to 1.00 mm for fast gaming response.',
+      'Rapid Trigger releases a key as soon as your finger lifts and triggers again as soon as you press down. This helps with counter-strafing on WASD.',
+      'Continuous Rapid Trigger keeps Rapid Trigger active until the key fully returns to rest at 0.00 mm.',
+      'Edits stay in your draft until you review the list and click Confirm and save. Ctrl+Z and Ctrl+Y undo and redo any draft edit.',
     ],
     tags: ['actuation', 'rapid trigger', 'continuous rt', 'deadzone', 'profiles', 'wasd', 'draft'],
   },
   {
     id: 'switches-calibration',
-    title: 'Switch Travel & Guided Calibration',
+    title: 'Switch travel and calibration',
     category: 'Performance',
     icon: 'switch',
-    summary: 'Match mixed magnetic switches (3.4 / 3.5 / 4.0 mm) and calibrate rest/bottom-out span.',
+    summary: 'Match mixed magnetic switches at 3.4, 3.5, or 4.0 mm and calibrate key travel range.',
     bullets: [
-      'Set each key’s physical switch travel (3.4 mm, 3.5 mm, or 4.0 mm) so millimeter sliders match the real switch stem underneath. Travel labels are stored locally in your browser and included in JSON backups.',
-      'Run Guided Key Calibration whenever you swap switches or see flagged keys. Press each highlighted key firmly to the bottom 2–3 times until it turns green, then save.',
-      'Browser note: During full-board web calibration, Leiifa60 HE Web suppresses normal page keystrokes, but OS-level shortcuts like the Windows key or Alt+Tab are still intercepted by your operating system. Press those gently or calibrate them individually.',
+      'Assign each key its real switch travel at 3.4 mm, 3.5 mm, or 4.0 mm so millimeter controls match the switch installed. On LeiifaMLv2 v2.10 and newer, switch types also sync to onboard memory.',
+      'Run guided calibration after swapping switches or when keys are flagged. Press each amber key firmly to the bottom 2 or 3 times until it turns green, then click Finish and save.',
+      'During web calibration, Leiifa60 HE Web blocks normal typing in the browser tab. Operating system shortcuts like the Windows key and Alt+Tab still go to your OS, so press Windows briefly by itself or calibrate swapped keys individually.',
     ],
     tags: ['switch', 'travel', '3.4', '3.5', '4.0', 'calibration', '0xe8', '0xe9', 'swapped'],
   },
   {
     id: 'lighting-tachyon',
-    title: 'Lighting Studio, Smart Indicators & Tachyon Mode',
+    title: 'Layered lighting, indicators, and Tachyon Mode',
     category: 'Lighting',
     icon: 'lighting',
-    summary: 'Stack Base + 4 FX layers, configure Caps Lock & Fn Smart Group indicators, or enable Real Tachyon.',
+    summary: 'Combine a base layer with 4 effect layers, configure Caps Lock and Fn indicators, or turn on Tachyon Mode.',
     bullets: [
-      'Combine a Base Layer (Off, Solid, Gradient, or Per-Key Paint) with up to 4 stackable Effect Layers, including Live RT Depth Glow, Rainbow Wave, Breathing, Reactive Fade, and Shockwave Ripple.',
-      'LeiifaMLv2 Smart Indicators light Caps Lock when active and highlight mapped keys while holding Fn 1–3, either in one layer color or automatic Smart Groups (Nav, F-Keys, Media, Profiles/Sys) with Active Profile highlight.',
-      'Real Tachyon Mode freezes animated effects to eliminate continuous SPI LED frame traffic for lowest scan jitter. With "Show in Tachyon" enabled, LeiifaMLv2 indicators still update cleanly on key events.',
-      'Global brightness is capped at 70% by default for rock-solid USB power; unlock 100% only on a direct, high-power USB-C port.',
+      'Combine a Base layer using Off, Solid, Gradient, or Per-Key Paint with up to 4 effect layers, including Live RT Depth Glow, Rainbow Wave, Breathing, Reactive Fade, and Shockwave Ripple.',
+      'LeiifaMLv2 indicators light Caps Lock when active and highlight mapped keys while you hold Fn 1, Fn 2, or Fn 3. Pick one color per layer or enable Smart Groups for navigation, F-keys, media, and system keys.',
+      'Tachyon Mode pauses animated LED updates to minimize scan timing jitter. Static lighting stays lit, and turning on Show in Tachyon Mode keeps Caps Lock and Fn indicators working.',
+      'Global brightness caps at 70% by default to protect USB 5 V power on hubs and long cables. Unlock 100% only on a direct high-power USB-C port.',
     ],
     tags: ['rgb', 'lighting', 'indicators', 'caps lock', 'fn', 'tachyon', 'brightness', '70%', '100%'],
   },
   {
     id: 'remap-macros-gamepad',
-    title: '4-Layer Remap, 128-Node Macros & Analog Gamepad',
-    category: 'Remap & Macros',
+    title: 'Key remap, macros, and analog gamepad',
+    category: 'Remap & macros',
     icon: 'remap',
-    summary: 'Customize 4 keymap layers, build timed macros within 128 nodes, or map smooth Xbox analog sticks.',
+    summary: 'Edit 4 keymap layers, build timed macros in 128 onboard steps, or map Xbox analog sticks.',
     bullets: [
-      'Use Layer 0 (Main) for everyday typing and Layers 1–3 (Fn1–Fn3) for arrows, F-keys, media, and profile switches. Transparent keys (▽) fall through to the base layer.',
-      'Apply one-click layout presets (Default, Function, Dvorak, Colemak, Workman, 1337, ABC) or drag and drop keycodes from the searchable palette.',
-      'Record timed macros directly from your keyboard or edit Press/Release/Tap/Delay steps manually within the 128-node onboard budget.',
-      'Analog Gamepad turns magnetic travel into smooth Xbox left/right sticks and LT/RT triggers. Shape the sensitivity with the interactive 4-point curve editor.',
+      'Use Main Layer for normal typing and Fn layers 1 to 3 for arrows, F-keys, media controls, and profile switches. Transparent keys pass through to Main Layer.',
+      'Apply layout presets like Default, Function, Dvorak, Colemak, Workman, 1337, or ABC, or drag keycodes directly onto keycaps.',
+      'Record timed macros live from your keyboard or add Press, Release, Tap, and delay steps manually inside the 128-step onboard pool.',
+      'Analog gamepad maps magnetic key depth to Xbox left stick, right stick, and LT or RT triggers. Use the 4-point curve editor to shape sensitivity.',
     ],
     tags: ['remap', 'layers', 'fn', 'macros', '128', 'gamepad', 'xbox', 'xinput', 'curve', 'analog'],
   },
   {
     id: 'advanced-keys-guide',
-    title: '32-Slot Advanced Keys',
-    category: 'Advanced Keys',
+    title: 'Advanced keys',
+    category: 'Advanced keys',
     icon: 'advanced',
-    summary: 'Pro movement resolution (Rappy Snappy & SOCD) plus multi-action keys (DKS, Mod-Tap, Toggle).',
+    summary: 'Set up Rappy Snappy, Snappy Tappy SOCD, Dynamic Keystroke, Mod-Tap, and Toggle Key.',
     bullets: [
-      'Rappy Snappy (RS) compares two opposing keys in real time and always prioritizes whichever key is pressed deeper.',
-      'Snappy Tappy (SOCD / Null Bind) cleanly resolves opposing inputs (like A + D) using Last Input Wins, Key 1 Priority, Key 2 Priority, or Neutral.',
-      'Dynamic Keystroke (DKS) triggers up to 4 independent bindings across shallow press, bottom-out, shallow release, and full release.',
-      'Mod-Tap (MT) sends one key on quick tap and a modifier on hold; Toggle Key (TGL) latches a key down until tapped again.',
+      'Rappy Snappy compares two opposing keys live and activates whichever key you press deeper.',
+      'Snappy Tappy resolves opposing keys like A and D using Last Input, Key 1 Wins, Key 2 Wins, or Neutral.',
+      'Dynamic Keystroke binds up to 4 actions across shallow press, bottom-out, shallow release, and full release on one key.',
+      'Mod-Tap sends one key on a quick tap and a second key when held. Toggle Key holds a key down on tap and releases it on the next tap.',
     ],
     tags: ['advanced', 'rs', 'rappy snappy', 'socd', 'null bind', 'dks', 'mt', 'mod tap', 'toggle', 'tgl'],
   },
   {
     id: 'webhid-linux-udev',
-    title: 'WebHID Browser Requirements & Linux Permissions',
+    title: 'Browser requirements and Linux setup',
     category: 'Browser & USB',
     icon: 'keyboard',
-    summary: 'Zero-install USB communication via Chromium WebHID, plus one-line Linux udev setup.',
+    summary: 'Connect over Chromium WebHID with no install, plus one-line Linux udev permissions.',
     bullets: [
-      'WebHID requires a Chromium-based desktop browser (Google Chrome 89+, Microsoft Edge 89+, Opera, or Brave) served over HTTPS (or localhost). Firefox and Safari do not support WebHID.',
-      'Each USB mode (Stock 373B:1122, LeiifaMLv2 373B:1123, Bootloader 373B:210D) has its own USB Product ID, so the browser asks you to click your keyboard once when switching modes during firmware flashing.',
-      'Close the desktop Leiifa60 HE app or any other keyboard configurator before connecting in the browser so the Raw HID interface is not exclusively locked.',
-      'On Linux, add the udev rule below and replug your keyboard so Chromium can open hidraw devices for Vendor ID 373B without root:',
+      'WebHID requires a Chromium desktop browser such as Chrome, Edge, Opera, or Brave over HTTPS or localhost. Firefox and Safari do not support WebHID.',
+      'Each firmware mode uses its own USB ID, so your browser asks you to pick MAD60 HE V2 once when switching into firmware update mode.',
+      'Close the desktop Leiifa60 HE app, madctl, and any other keyboard web configurator before connecting so nothing blocks USB access.',
+      'On Linux, install the udev rule below and replug USB-C so Chromium can access MAD60 HE V2 without root:',
     ],
     codeBlock: {
-      label: 'Linux udev rule (VID 373B · Stock, LeiifaMLv2 & Bootloader)',
+      label: 'Linux udev rule (VID 373B)',
       code: HELP_LINUX_UDEV_INSTALL_CMD,
     },
     tags: ['webhid', 'chrome', 'edge', 'firefox', 'safari', 'linux', 'udev', '373b', 'permissions', 'hidraw'],
   },
   {
     id: 'firmware-recovery',
-    title: 'Firmware Safety, Stock Backup & BOOT0 Recovery',
-    category: 'Firmware & Recovery',
+    title: 'Firmware safety, backups, and BOOT0 recovery',
+    category: 'Firmware & recovery',
     icon: 'warning',
-    summary: 'How verified DuckBread IAP flashing protects your keyboard, plus last-resort BOOT0 recovery.',
+    summary: 'How verified flashing protects MAD60 HE V2, plus hardware BOOT0 recovery.',
     bullets: [
-      'Every firmware image is verified locally before a single byte is erased: VID:PID header, payload checksum, 0x08010000 load base, Cortex-M4 vector table, non-looping Page-0 fault handlers, and Page-0 MD60 self-CRC32 for LeiifaMLv2 builds.',
-      'The factory 32 KB DuckBread IAP bootloader (0x08000000–0x08007FFF) is never erased or overwritten. If a cable is bumped mid-flash, the board stays in Bootloader Mode (373B:210D) so you can simply reconnect and flash again.',
-      'Before upgrading from Stock HE 1.01, download your stock-default.json configuration backup and optionally save the official Stock HE 1.01 .bin from ATK’s CDN so you can revert anytime.',
-      'Last-resort hardware recovery (AT32 ROM USB DFU 2E3C:DF11): if your board ever fails to enumerate as 373B:1122/1123/210D, unplug USB-C, hold the physical BOOT0 pad/switch on the PCB while reconnecting USB-C, and restore using Artery ISP/DFU tools or the native desktop madctl CLI.',
+      'Leiifa60 HE Web verifies every firmware file locally before erasing anything. It checks hardware IDs, file checksum, load address, fault handlers, and the built-in integrity check.',
+      'The 32 KB factory recovery bootloader is never erased or overwritten. If your cable unplugs mid-flash, MAD60 HE V2 stays in recovery mode so you can reconnect and flash again.',
+      'Before upgrading from Stock HE 1.01, save your stock-default.json settings backup and download the official Stock HE 1.01 file from ATK if you want a quick revert path.',
+      'For last-resort hardware recovery using BOOT0, unplug USB-C, hold the BOOT0 pad on the board while plugging USB-C back in, and restore with Artery ISP or madctl.',
     ],
-    tags: ['firmware', 'flash', 'iap', '210d', 'boot0', 'dfu', '2e3c', 'df11', 'recovery', 'brick', 'stock', 'v2.11', 'leiifamlv2'],
+    tags: ['firmware', 'flash', 'iap', '210d', 'boot0', 'dfu', '2e3c', 'df11', 'recovery', 'brick', 'stock', 'v2.12', 'leiifamlv2'],
   },
   {
     id: 'native-desktop-app',
-    title: 'Native Desktop Studio (leiifa60-he.exe)',
+    title: 'Native desktop app',
     category: 'Browser & USB',
     icon: 'doc',
-    summary: 'Need offline flashing, full Stock HE 1.01 tuning, or non-Chromium access? Use the native app.',
+    summary: 'Use leiifa60-he.exe when you want offline flashing or access outside Chromium.',
     bullets: [
-      'Leiifa60 HE Web provides the complete LeiifaMLv2 v2.11 studio plus Lean Stock upgrade, backup/restore, and verified IAP flashing straight in your browser.',
-      'The native Rust desktop app (leiifa60-he.exe) and CLI (madctl) share the exact same protocol, backup JSON format, and Obsidian-Slate design, and also support full offline operation and Windows Sleep/Power APIs.',
-      'JSON backups exported from Leiifa60 HE Web (4-profile LeiifaMLv2 backups and Stock stock-default.json backups) are 100% compatible with the desktop app.',
+      'Leiifa60 HE Web includes full LeiifaMLv2 v2.12 configuration, Stock HE 1.01 backup and restore, and verified browser flashing.',
+      'The native Windows app leiifa60-he.exe and the madctl CLI use the same protocol and JSON backup format while working completely offline.',
+      'Every 4-profile LeiifaMLv2 backup and Stock HE 1.01 backup exported here works directly in the desktop app.',
     ],
     tags: ['desktop', 'native', 'exe', 'madctl', 'offline', 'rust', 'backup', 'compatible'],
   },
@@ -376,49 +373,49 @@ export interface HelpFaqItem {
 export const HELP_FAQ: readonly HelpFaqItem[] = [
   {
     id: 'faq-v1-blocked',
-    question: 'Does this work with MAD60 HE V1 (non-V2) keyboards?',
+    question: 'Does this work with MAD60 HE V1 keyboards?',
     answer:
-      'No. Leiifa60 HE Web strictly supports the MADLIONS MAD60 HE V2 Ultra (AT32F405RCT7, PIDs 1122/1123/210D). MAD60 HE V1 PIDs (0x1053–0x105D) are explicitly blocked in both device detection and the firmware verifier to prevent hardware damage.',
-    category: 'Firmware & Recovery',
+      'No. Leiifa60 HE Web supports only the MAD60 HE V2. MAD60 HE V1 USB IDs are blocked in device detection and firmware verification to protect your keyboard.',
+    category: 'Firmware & recovery',
     tags: ['v1', 'v2', 'compatibility', 'blocked', 'pid'],
   },
   {
     id: 'faq-browser-picker-twice',
-    question: 'Why does Chrome ask me to select the keyboard again during a firmware flash?',
+    question: 'Why does Chrome ask me to pick the keyboard again during a firmware update?',
     answer:
-      'WebHID scopes permissions per USB Product ID. When your keyboard reboots from Stock (373B:1122) or LeiifaMLv2 (373B:1123) into DuckBread IAP Bootloader (373B:210D), it enumerates as a different USB PID, so the browser requires a single click to authorize the bootloader interface.',
+      'Browsers grant WebHID access separately for each USB Product ID. When MAD60 HE V2 reboots from Stock HE 1.01 or LeiifaMLv2 into recovery mode, it appears under a new USB ID, so Chrome asks for one click to approve it.',
     category: 'Browser & USB',
     tags: ['webhid', 'picker', 'bootloader', '210d', 'permission'],
   },
   {
     id: 'faq-stock-bin-not-bundled',
-    question: 'Why do I need to download the official Stock HE 1.01 .bin separately?',
+    question: 'Why do I download the Stock HE 1.01 file separately?',
     answer:
-      'Leiifa60 HE Web does not redistribute proprietary factory binaries. Instead, we link directly to MADLIONS/ATK’s official CDN and verify your local file’s exact header, checksum, vector table, and SHA-256 (6e7a8ddb…) completely offline in your browser before flashing.',
-    category: 'Firmware & Recovery',
+      'Leiifa60 HE Web does not redistribute proprietary factory firmware. Instead, it links to ATK official hosting and checks your downloaded file SHA-256 and integrity locally in your browser before flashing.',
+    category: 'Firmware & recovery',
     tags: ['stock', 'bin', 'cdn', 'sha256', 'revert'],
   },
   {
     id: 'faq-chip-vs-local',
-    question: 'Which settings are stored on the keyboard vs. in my browser?',
+    question: 'Which settings live on the keyboard versus in my browser?',
     answer:
-      'All 4 profiles (actuation, Rapid Trigger, 4-layer keymaps, 32 Advanced Keys, 128-node macros, Analog Gamepad, RGB layers, LeiifaMLv2 indicators, switch types, Tachyon, 1/8 kHz polling) live directly in the keyboard’s onboard flash. Profile nicknames/icons, accent color, and White/Black finish are stored in browser localStorage and exported inside your JSON backups.',
+      'All 4 profiles, actuation, Rapid Trigger, keymaps, advanced keys, macros, analog gamepad settings, lighting layers, indicators, switch types, Tachyon Mode, and USB polling rate save directly to onboard keyboard memory. Profile nicknames, icons, accent color, and Black or White frame finish stay in browser storage and are included in JSON backups.',
     category: 'Performance',
     tags: ['storage', 'localstorage', 'flash', 'eeprom', 'nicknames', 'backup'],
   },
   {
     id: 'faq-unplugged-mid-flash',
-    question: 'What happens if USB disconnects or my tab closes while flashing?',
+    question: 'What happens if USB unplugs or my browser tab closes mid-flash?',
     answer:
-      'The 32 KB factory bootloader at 0x08000000 is never erased, and LeiifaMLv2 v2.11 includes a Page-0 MD60 self-CRC32 check. If flashing is interrupted, the keyboard stays safely in Bootloader Mode (373B:210D); just reconnect in the Firmware tab and flash again.',
-    category: 'Firmware & Recovery',
+      'The 32 KB factory recovery bootloader is never erased, and LeiifaMLv2 v2.12 runs a built-in integrity check at startup. If flashing stops halfway, MAD60 HE V2 stays in recovery mode so you can reconnect in Firmware hub and flash again.',
+    category: 'Firmware & recovery',
     tags: ['unplug', 'brick', 'interrupt', 'recovery', '210d', 'crc32'],
   },
   {
     id: 'faq-8khz-reboot',
-    question: 'Why didn’t my USB polling rate change immediately after toggling 8 kHz?',
+    question: 'Why did my USB polling rate not change right away?',
     answer:
-      'USB descriptor polling intervals are negotiated when the keyboard enumerates with your PC. After applying a 1 kHz / 8 kHz change, unplug/replug or reboot the keyboard for the OS to pick up the new interval.',
+      'Your computer negotiates the USB polling rate when the keyboard connects. After saving a 1 kHz or 8 kHz change, click Reboot keyboard or replug USB-C so your OS applies the new rate.',
     category: 'Performance',
     tags: ['polling', '8khz', '1khz', 'reboot', 'usb'],
   },
@@ -433,64 +430,64 @@ export interface GlossaryTerm {
 
 export const HELP_GLOSSARY: readonly GlossaryTerm[] = [
   {
-    term: 'Actuation Point',
+    term: 'Actuation point',
     short: 'AP',
-    definition: 'Press depth in millimeters (0.10–4.00 mm) where a magnetic switch registers as pressed.',
+    definition: 'Press depth from 0.10 to 4.00 mm where a magnetic switch registers a keypress.',
     category: 'Performance',
   },
   {
     term: 'Rapid Trigger',
     short: 'RT',
-    definition: 'Dynamic reset/re-actuation based on relative upward/downward movement instead of a fixed release point.',
+    definition: 'Resets and re-triggers a key based on upward and downward movement instead of a fixed release point.',
     category: 'Performance',
   },
   {
     term: 'Continuous Rapid Trigger',
     short: 'CRT',
-    definition: 'Keeps Rapid Trigger active even above the initial actuation point until the key fully returns to rest.',
+    definition: 'Keeps Rapid Trigger active above the actuation point until the key fully returns to rest.',
     category: 'Performance',
   },
   {
     term: 'Rappy Snappy',
     short: 'RS',
     definition: 'Pairs two keys so whichever key is pressed deeper wins in real time.',
-    category: 'Advanced Keys',
+    category: 'Advanced keys',
   },
   {
-    term: 'SOCD / Null Bind',
+    term: 'Snappy Tappy (SOCD)',
     short: 'SOCD',
-    definition: 'Simultaneous Opposite Cardinal Directions resolver (Last Input, Priority, or Neutral) for crisp strafing.',
-    category: 'Advanced Keys',
+    definition: 'Resolves simultaneous opposite directional keys using Last Input, Priority, or Neutral.',
+    category: 'Advanced keys',
   },
   {
     term: 'Dynamic Keystroke',
     short: 'DKS',
     definition: 'Binds up to 4 actions across shallow press, bottom-out, shallow release, and top release on one key.',
-    category: 'Advanced Keys',
+    category: 'Advanced keys',
   },
   {
     term: 'Mod-Tap',
     short: 'MT',
-    definition: 'Outputs one keycode on a quick tap and a second keycode (typically a modifier) when held past the tapping term.',
-    category: 'Advanced Keys',
+    definition: 'Sends one key on a quick tap and a second key when held past the tapping term.',
+    category: 'Advanced keys',
   },
   {
     term: 'Toggle Key',
     short: 'TGL',
-    definition: 'Latches a key in the held-down state on press and releases it on the next press.',
-    category: 'Advanced Keys',
+    definition: 'Holds a key down on press and releases it on the next press.',
+    category: 'Advanced keys',
   },
   {
-    term: 'Real Tachyon Mode',
+    term: 'Tachyon Mode',
     short: 'Tachyon',
-    definition: 'Halts continuous SPI RGB animation frames to minimize scan-loop jitter while keeping static LEDs and LeiifaMLv2 event indicators crisp.',
+    definition: 'Pauses animated LED updates to reduce key scan jitter while keeping static LEDs and optional indicators active.',
     category: 'Lighting',
   },
   {
-    term: 'DuckBread IAP',
+    term: 'Recovery bootloader',
     short: '373B:210D',
-    definition: 'The factory 32 KB USB HID bootloader at 0x08000000 that flashes verified app images to 0x08010000.',
-    category: 'Firmware & Recovery',
+    definition: 'Protected 32 KB factory update mode that writes verified firmware to MAD60 HE V2.',
+    category: 'Firmware & recovery',
   },
 ];
 

@@ -141,32 +141,9 @@ static void advanced_key_dynamic_keystroke_reset_state(
   state->is_bottomed_out = false;
 }
 
-static void advanced_key_dynamic_keystroke(const advanced_key_event_t *event) {
-  static deferred_action_t deferred_action = {0};
-
-  const dynamic_keystroke_t *dks =
-      &CURRENT_PROFILE.advanced_keys[event->ak_index].dynamic_keystroke;
-  ak_state_dynamic_keystroke_t *state =
-      &ak_states[event->ak_index].dynamic_keystroke;
-
-  const bool is_bottomed_out =
-      (key_matrix[event->key].distance >= dks->bottom_out_point);
-  uint8_t event_type = event->type;
-
-  if (is_bottomed_out & !state->is_bottomed_out)
-    event_type = AK_EVENT_TYPE_BOTTOM_OUT;
-  else if ((event_type != AK_EVENT_TYPE_RELEASE) & !is_bottomed_out &
-           state->is_bottomed_out)
-    // Key release is prioritized over release from bottom out.
-    event_type = AK_EVENT_TYPE_RELEASE_FROM_BOTTOM_OUT;
-  state->is_bottomed_out = is_bottomed_out;
-
-  if (event_type == AK_EVENT_TYPE_HOLD)
-    // Nothing to do for hold events
-    return;
-
-  // Disable Rapid Trigger when the key is bound with Dynamic Keystroke
-  matrix_disable_rapid_trigger(event->key, event_type != AK_EVENT_TYPE_RELEASE);
+static void advanced_key_dynamic_keystroke_stage(
+    const dynamic_keystroke_t *dks, ak_state_dynamic_keystroke_t *state,
+    uint8_t key, uint8_t event_type) {
   for (uint32_t i = 0; i < NUM_DYNAMIC_KEYSTROKE_MAX_BINDINGS; i++) {
     const uint8_t keycode = dks->keycodes[i];
     // We arrange the event types so that we can use the event type as an index
@@ -179,23 +156,74 @@ static void advanced_key_dynamic_keystroke(const advanced_key_event_t *event) {
 
     if (state->is_pressed[i]) {
       // All actions except for `DKS_ACTION_HOLD` require the key to be
-      // unregistered first if it was registered.
-      layout_unregister(event->key, keycode);
+      // unregistered first if it was registered. If its deferred PRESS has not
+      // executed yet, cancel it instead of calling a no-op unregister that
+      // would later leave the key stuck down when the deferred PRESS fires.
+      if (!deferred_action_cancel(key, keycode, DEFERRED_ACTION_TYPE_PRESS))
+        layout_unregister(key, keycode);
       state->is_pressed[i] = false;
     }
 
     if ((action == DKS_ACTION_PRESS) | (action == DKS_ACTION_TAP)) {
       // The report may have been modified in the previous step so we defer
       // the actual DKS action to the next matrix scan.
-      deferred_action = (deferred_action_t){
+      const deferred_action_t deferred_action = {
           .type = action == DKS_ACTION_PRESS ? DEFERRED_ACTION_TYPE_PRESS
                                              : DEFERRED_ACTION_TYPE_TAP,
-          .key = event->key,
+          .key = key,
           .keycode = keycode,
       };
       state->is_pressed[i] = (deferred_action_push(&deferred_action) &
                               (action == DKS_ACTION_PRESS));
     }
+  }
+}
+
+static void advanced_key_dynamic_keystroke(const advanced_key_event_t *event) {
+  const dynamic_keystroke_t *dks =
+      &CURRENT_PROFILE.advanced_keys[event->ak_index].dynamic_keystroke;
+  ak_state_dynamic_keystroke_t *state =
+      &ak_states[event->ak_index].dynamic_keystroke;
+
+  const bool is_bottomed_out =
+      (key_matrix[event->key].distance >= dks->bottom_out_point);
+  const bool was_bottomed_out = state->is_bottomed_out;
+
+  if (event->type == AK_EVENT_TYPE_RELEASE) {
+    // Key release always takes priority and must never be overwritten by
+    // BOTTOM_OUT (e.g. when bottom_out_point == 0).
+    state->is_bottomed_out = false;
+    matrix_disable_rapid_trigger(event->key, false);
+    advanced_key_dynamic_keystroke_stage(dks, state, event->key,
+                                         AK_EVENT_TYPE_RELEASE);
+    return;
+  }
+
+  state->is_bottomed_out = is_bottomed_out;
+
+  if (event->type == AK_EVENT_TYPE_PRESS) {
+    // Disable Rapid Trigger when the key is bound with Dynamic Keystroke
+    matrix_disable_rapid_trigger(event->key, true);
+    advanced_key_dynamic_keystroke_stage(dks, state, event->key,
+                                         AK_EVENT_TYPE_PRESS);
+    if (is_bottomed_out && !was_bottomed_out) {
+      // Key slammed past bottom-out in 1 scan frame: process PRESS first, then
+      // BOTTOM_OUT so the press stage is never skipped.
+      advanced_key_dynamic_keystroke_stage(dks, state, event->key,
+                                           AK_EVENT_TYPE_BOTTOM_OUT);
+    }
+    return;
+  }
+
+  // AK_EVENT_TYPE_HOLD
+  if (is_bottomed_out && !was_bottomed_out) {
+    matrix_disable_rapid_trigger(event->key, true);
+    advanced_key_dynamic_keystroke_stage(dks, state, event->key,
+                                         AK_EVENT_TYPE_BOTTOM_OUT);
+  } else if (!is_bottomed_out && was_bottomed_out) {
+    matrix_disable_rapid_trigger(event->key, true);
+    advanced_key_dynamic_keystroke_stage(
+        dks, state, event->key, AK_EVENT_TYPE_RELEASE_FROM_BOTTOM_OUT);
   }
 }
 
@@ -347,7 +375,8 @@ static void advanced_key_macro_run_step(ak_state_macro_t *state, uint8_t key,
       layout_register(key, node->keycode);
       advanced_key_macro_add_active_keycode(state, node->keycode);
     }
-    state->deferred_tap_ticks = CURRENT_PROFILE.tick_rate;
+    state->deferred_tap_ticks =
+        (uint16_t)M_MAX(1U, (uint32_t)CURRENT_PROFILE.tick_rate);
     break;
 
   case MACRO_ACTION_RELEASE:
@@ -438,7 +467,9 @@ void advanced_key_clear(void) {
 
     case AK_TYPE_DYNAMIC_KEYSTROKE:
       for (uint32_t j = 0; j < NUM_DYNAMIC_KEYSTROKE_MAX_BINDINGS; j++) {
-        if (state->dynamic_keystroke.is_pressed[j])
+        if (state->dynamic_keystroke.is_pressed[j] &&
+            !deferred_action_cancel(ak->key, ak->dynamic_keystroke.keycodes[j],
+                                    DEFERRED_ACTION_TYPE_PRESS))
           layout_unregister(ak->key, ak->dynamic_keystroke.keycodes[j]);
       }
       // Always restore Rapid Trigger so it never stays permanently disabled

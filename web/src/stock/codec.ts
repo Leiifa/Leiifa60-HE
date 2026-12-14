@@ -519,19 +519,207 @@ export function parseAndValidateStockBackup(input: string | unknown): StockBacku
     }
   }
 
-  // optional lighting sanity check if present
+  // optional lighting validation if present
   if (parsed.lighting !== undefined && parsed.lighting !== null) {
-    if (
-      !isRecord(parsed.lighting) ||
-      !isRecord(parsed.lighting.light_info) ||
-      !isRecord(parsed.lighting.custom_colors) ||
-      !Array.isArray(parsed.lighting.custom_colors.rows) ||
-      parsed.lighting.custom_colors.rows.length !== STOCK_ROWS ||
-      parsed.lighting.custom_colors.rows.some(
-        (row: unknown) => !Array.isArray(row) || row.length !== STOCK_COLS,
-      )
-    ) {
-      errors.push('"lighting" must contain valid light_info and 5×14 custom_colors.rows');
+    if (!isRecord(parsed.lighting)) {
+      errors.push('"lighting" must be an object');
+    } else {
+      const li = parsed.lighting.light_info;
+      if (!isRecord(li)) {
+        errors.push('"lighting.light_info" must be an object');
+      } else {
+        const validEffect =
+          (typeof li.effect === 'string' && EFFECT_BY_NAME.has(li.effect)) ||
+          (isRecord(li.effect) &&
+            isFiniteNumber(li.effect.other) &&
+            Number.isInteger(li.effect.other) &&
+            li.effect.other >= 0 &&
+            li.effect.other <= 255);
+        if (!validEffect) {
+          errors.push(`Invalid lighting.light_info.effect: ${JSON.stringify(li.effect)}`);
+        }
+        if (!isFiniteNumber(li.speed) || !Number.isInteger(li.speed) || li.speed < 0 || li.speed > 255) {
+          errors.push(`Invalid lighting.light_info.speed: ${String(li.speed)}`);
+        }
+        if (typeof li.color !== 'string' || !/^#?[0-9a-fA-F]{6}$/.test(li.color.trim())) {
+          errors.push(`Invalid lighting.light_info.color: ${String(li.color)}`);
+        }
+        if (
+          !isFiniteNumber(li.brightness) ||
+          !Number.isInteger(li.brightness) ||
+          li.brightness < 0 ||
+          li.brightness > 255
+        ) {
+          errors.push(`Invalid lighting.light_info.brightness: ${String(li.brightness)}`);
+        }
+      }
+
+      const cc = parsed.lighting.custom_colors;
+      if (
+        !isRecord(cc) ||
+        !Array.isArray(cc.rows) ||
+        cc.rows.length !== STOCK_ROWS ||
+        cc.rows.some((row: unknown) => !Array.isArray(row) || row.length !== STOCK_COLS)
+      ) {
+        errors.push('"lighting.custom_colors.rows" must be a 5×14 array of hex colours');
+      } else {
+        outerColors: for (let r = 0; r < STOCK_ROWS; r++) {
+          const row = cc.rows[r] as unknown[];
+          for (let c = 0; c < STOCK_COLS; c++) {
+            const hex = row[c];
+            if (typeof hex !== 'string' || !/^#?[0-9a-fA-F]{6}$/.test(hex.trim())) {
+              errors.push(`Invalid lighting.custom_colors.rows[${r}][${c}]: ${String(hex)}`);
+              break outerColors;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // optional macros validation if present
+  if (parsed.macros !== undefined && parsed.macros !== null) {
+    if (!Array.isArray(parsed.macros)) {
+      errors.push('"macros" must be an array of macro action lists');
+    } else {
+      const isValidMacroAction = (a: unknown): boolean => {
+        if (!isRecord(a)) return false;
+        const keys = Object.keys(a);
+        if (keys.length !== 1) return false;
+        const k = keys[0];
+        const v = a[k];
+        if (!isFiniteNumber(v) || !Number.isInteger(v) || v < 0) return false;
+        if (k === 'Tap' || k === 'Down' || k === 'Up' || k === 'Char') return v <= 0xff;
+        if (k === 'Delay' || k === 'ExtTap' || k === 'ExtDown' || k === 'ExtUp') return v <= 0xffff;
+        return false;
+      };
+      outerMacros: for (let m = 0; m < parsed.macros.length; m++) {
+        const list = parsed.macros[m];
+        if (!Array.isArray(list)) {
+          errors.push(`Invalid macros[${m}]: expected an array of macro actions`);
+          break;
+        }
+        for (let i = 0; i < list.length; i++) {
+          if (!isValidMacroAction(list[i])) {
+            errors.push(`Invalid macros[${m}][${i}] action`);
+            break outerMacros;
+          }
+        }
+      }
+    }
+  }
+
+  // optional dks validation if present
+  if (parsed.dks !== undefined && parsed.dks !== null) {
+    if (!Array.isArray(parsed.dks)) {
+      errors.push('"dks" must be an array of [slot, dks] tuples');
+    } else {
+      for (let i = 0; i < parsed.dks.length; i++) {
+        const entry = parsed.dks[i];
+        if (
+          !Array.isArray(entry) ||
+          entry.length !== 2 ||
+          !isFiniteNumber(entry[0]) ||
+          !Number.isInteger(entry[0]) ||
+          entry[0] < 0 ||
+          entry[0] > 255 ||
+          !isRecord(entry[1]) ||
+          !Array.isArray(entry[1].bindings) ||
+          entry[1].bindings.length !== 4 ||
+          entry[1].bindings.some(
+            (b: unknown) =>
+              !isRecord(b) ||
+              !isFiniteNumber(b.keycode) ||
+              !Number.isInteger(b.keycode) ||
+              b.keycode < 0 ||
+              b.keycode > 0xffff ||
+              !isFiniteNumber(b.status) ||
+              !Number.isInteger(b.status) ||
+              b.status < 0 ||
+              b.status > 255,
+          )
+        ) {
+          errors.push(`Invalid dks[${i}] entry (expected [slot, { bindings: 4 items }])`);
+          break;
+        }
+      }
+    }
+  }
+
+  // optional tap_dance validation if present
+  if (parsed.tap_dance !== undefined && parsed.tap_dance !== null) {
+    if (!Array.isArray(parsed.tap_dance)) {
+      errors.push('"tap_dance" must be an array of [slot, tapDance] tuples');
+    } else {
+      for (let i = 0; i < parsed.tap_dance.length; i++) {
+        const entry = parsed.tap_dance[i];
+        if (
+          !Array.isArray(entry) ||
+          entry.length !== 2 ||
+          !isFiniteNumber(entry[0]) ||
+          !Number.isInteger(entry[0]) ||
+          entry[0] < 0 ||
+          entry[0] > 255 ||
+          !isRecord(entry[1]) ||
+          !isFiniteNumber(entry[1].tap) ||
+          !Number.isInteger(entry[1].tap) ||
+          entry[1].tap < 0 ||
+          entry[1].tap > 0xffff ||
+          !isFiniteNumber(entry[1].hold) ||
+          !Number.isInteger(entry[1].hold) ||
+          entry[1].hold < 0 ||
+          entry[1].hold > 0xffff ||
+          !isFiniteNumber(entry[1].timer_ms) ||
+          !Number.isInteger(entry[1].timer_ms) ||
+          entry[1].timer_ms < 0 ||
+          entry[1].timer_ms > 0xffff
+        ) {
+          errors.push(`Invalid tap_dance[${i}] entry (expected [slot, { tap, hold, timer_ms }])`);
+          break;
+        }
+      }
+    }
+  }
+
+  // optional key_pairs validation if present
+  if (parsed.key_pairs !== undefined && parsed.key_pairs !== null) {
+    if (!Array.isArray(parsed.key_pairs)) {
+      errors.push('"key_pairs" must be an array of key pair objects');
+    } else {
+      const isValidPos = (pos: unknown): boolean =>
+        Array.isArray(pos) &&
+        pos.length === 2 &&
+        isFiniteNumber(pos[0]) &&
+        Number.isInteger(pos[0]) &&
+        pos[0] >= 0 &&
+        pos[0] < STOCK_ROWS &&
+        isFiniteNumber(pos[1]) &&
+        Number.isInteger(pos[1]) &&
+        pos[1] >= 0 &&
+        pos[1] < STOCK_COLS;
+
+      for (let i = 0; i < parsed.key_pairs.length; i++) {
+        const kp = parsed.key_pairs[i];
+        if (
+          !isRecord(kp) ||
+          typeof kp.mode !== 'string' ||
+          !PAIR_MODES.includes(kp.mode as StockPairMode) ||
+          !isFiniteNumber(kp.travel_mm) ||
+          kp.travel_mm < 0 ||
+          kp.travel_mm > 5.0 ||
+          typeof kp.follow_global !== 'boolean' ||
+          typeof kp.rapid_trigger !== 'boolean' ||
+          !isValidPos(kp.key1) ||
+          !isValidPos(kp.key2) ||
+          !isFiniteNumber(kp.layer) ||
+          !Number.isInteger(kp.layer) ||
+          kp.layer < 0 ||
+          kp.layer >= STOCK_LAYERS
+        ) {
+          errors.push(`Invalid key_pairs[${i}] entry`);
+          break;
+        }
+      }
     }
   }
 

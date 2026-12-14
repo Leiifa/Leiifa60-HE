@@ -1,10 +1,15 @@
 //! Windows resources for the new window (`leiifa60-he.exe`): app icon, version
-//! info (name, description, version), and the manifest (sharp text on high-DPI
-//! screens, modern common controls). Only runs with `--features leiifa`; the
-//! CLI and the egui window are not touched.
+//! info (name, description, version), and the manifest (Common-Controls v6 for
+//! `comctl32!TaskDialogIndirect` required by GPUI, plus PerMonitorV2 DPI). Only
+//! runs with `--features leiifa`; the CLI is not touched.
 //!
-//! Uses `windres` from the GNU toolchain (MinGW). Without it the exe still
-//! builds, just without icon/version info.
+//! Uses `windres` from the GNU toolchain (MinGW). On newer WinLibs MinGW builds,
+//! GCC's built-in `endfile` spec auto-links its own `default-manifest.o` (with a
+//! custom `<longPathAware>` manifest that GNU `ld` treats as a second non-default
+//! manifest, causing `.rsrc merge failure: multiple non-default manifests`). To
+//! prevent the duplicate manifest while keeping our Common-Controls v6 + DPI
+//! manifest intact, we shadow `default-manifest.o` in `OUT_DIR` via `-B` with an
+//! empty COFF object when compiling with GNU `gcc`.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -67,6 +72,28 @@ END
         .map(|s| s.success())
         .unwrap_or(false);
     if ok {
+        // On GNU targets (WinLibs MinGW), shadow GCC's default-manifest.o with an empty
+        // object so our manifest is the sole RT_MANIFEST in `.rsrc` (zero merge warnings).
+        if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("gnu") {
+            let empty_c = out.join("empty-default-manifest.c");
+            let empty_o = out.join("default-manifest.o");
+            if std::fs::write(&empty_c, "").is_ok()
+                && Command::new("gcc")
+                    .args(["-c"])
+                    .arg(&empty_c)
+                    .arg("-o")
+                    .arg(&empty_o)
+                    .status()
+                    .map(|s| s.success())
+                    .unwrap_or(false)
+            {
+                let mut dir = out.display().to_string();
+                if !dir.ends_with(['/', '\\']) {
+                    dir.push('/');
+                }
+                println!("cargo:rustc-link-arg-bin=leiifa60-he=-B{dir}");
+            }
+        }
         println!("cargo:rustc-link-arg-bin=leiifa60-he={}", obj.display());
     } else {
         println!("cargo:warning=windres not found or failed: leiifa60-he.exe is built without version info");

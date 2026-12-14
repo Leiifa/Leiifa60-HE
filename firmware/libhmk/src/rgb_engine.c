@@ -101,6 +101,26 @@ _Static_assert(RGB_WL_ADDR + sizeof(rgb_persist_t) <= RGB_IND_WL_ADDR,
 _Static_assert(RGB_IND_WL_ADDR + sizeof(rgb_ind_persist_t) <= WL_VIRTUAL_SIZE,
                "RGB indicators persistent block exceeds WL_VIRTUAL_SIZE");
 
+/* Precomputed X/Y normalized coordinates 0..255 matching rgb_led_hw_map[0..60],
+ * eliminating per-LED UDIVs in led_dir_coord() every frame. */
+static const uint8_t x_coord[RGB_LED_COUNT] = {
+      0U,  19U,  38U,  59U,  78U,  97U, 117U, 137U, 157U, 176U, 195U, 216U,
+    235U, 255U,   0U,  19U,  38U,  59U,  78U,  97U, 117U, 137U, 157U, 176U,
+    195U, 216U, 235U, 255U,   0U,  19U,  38U,  59U,  78U,  97U, 117U, 137U,
+    157U, 176U, 195U, 216U, 255U,  19U,  59U,  78U,  97U, 117U, 137U, 157U,
+    176U, 195U, 216U, 235U, 255U,   0U,  19U,  38U, 117U, 176U, 195U, 216U,
+    235U,
+};
+
+static const uint8_t y_coord[RGB_LED_COUNT] = {
+      0U,   0U,   0U,   0U,   0U,   0U,   0U,   0U,   0U,   0U,   0U,   0U,
+      0U,   0U,  63U,  63U,  63U,  63U,  63U,  63U,  63U,  63U,  63U,  63U,
+     63U,  63U,  63U,  63U, 127U, 127U, 127U, 127U, 127U, 127U, 127U, 127U,
+    127U, 127U, 127U, 127U, 127U, 191U, 191U, 191U, 191U, 191U, 191U, 191U,
+    191U, 191U, 191U, 191U, 191U, 255U, 255U, 255U, 255U, 255U, 255U, 255U,
+    255U,
+};
+
 /* Precomputed radial coordinate 0..255 from board center (112, 32) matching
  * rgb_led_hw_map[0..60], eliminating 61 sqrt computations per frame. */
 static const uint8_t radial_coord[RGB_LED_COUNT] = {
@@ -142,6 +162,7 @@ typedef enum {
   RGB_PWR_ACTIVE = 0,
   RGB_PWR_CHIP_SLEEP,
   RGB_PWR_HW_OFF,
+  RGB_PWR_WAKING,
 } rgb_pwr_state_t;
 
 static uint32_t last_frame_ms = 0U;
@@ -360,14 +381,30 @@ static inline rgb_color_t lerp_color(rgb_color_t a, rgb_color_t b, uint8_t t) {
   };
 }
 
-/* Fast integer triangle-smoothed sine approximation: input 0..255 -> 0..255 */
-static uint8_t sin8_approx(uint8_t x) {
-  uint8_t tri = (x < 128U) ? (uint8_t)(x * 2U) : (uint8_t)((255U - x) * 2U);
-  /* Smoothstep: 3t^2 - 2t^3 in fixed point 0..255 */
-  const uint32_t t = tri;
-  const uint32_t t2 = (t * t) / 255U;
-  const uint32_t res = (t2 * (3U * 255U - 2U * t)) / (255U * 255U);
-  return (uint8_t)(res > 255U ? 255U : res);
+/* Precomputed 256-entry raised-cosine LUT: round((1 - cos(2*pi*x/256))/2*255).
+ * Eliminates ~122 32-bit UDIVs/frame in dual-wave & breathing layers and fixes
+ * the legacy sin8_approx /(255*255) scaling bug that crushed output to 0..1. */
+static const uint8_t sin8_lut[256] = {
+      0U,   0U,   0U,   0U,   1U,   1U,   1U,   2U,   2U,   3U,   4U,   5U,   5U,   6U,   7U,   9U,
+     10U,  11U,  12U,  14U,  15U,  17U,  18U,  20U,  21U,  23U,  25U,  27U,  29U,  31U,  33U,  35U,
+     37U,  40U,  42U,  44U,  47U,  49U,  52U,  54U,  57U,  59U,  62U,  65U,  67U,  70U,  73U,  76U,
+     79U,  82U,  85U,  88U,  90U,  93U,  97U, 100U, 103U, 106U, 109U, 112U, 115U, 118U, 121U, 124U,
+    127U, 131U, 134U, 137U, 140U, 143U, 146U, 149U, 152U, 155U, 158U, 162U, 165U, 167U, 170U, 173U,
+    176U, 179U, 182U, 185U, 188U, 190U, 193U, 196U, 198U, 201U, 203U, 206U, 208U, 211U, 213U, 215U,
+    218U, 220U, 222U, 224U, 226U, 228U, 230U, 232U, 234U, 235U, 237U, 238U, 240U, 241U, 243U, 244U,
+    245U, 246U, 248U, 249U, 250U, 250U, 251U, 252U, 253U, 253U, 254U, 254U, 254U, 255U, 255U, 255U,
+    255U, 255U, 255U, 255U, 254U, 254U, 254U, 253U, 253U, 252U, 251U, 250U, 250U, 249U, 248U, 246U,
+    245U, 244U, 243U, 241U, 240U, 238U, 237U, 235U, 234U, 232U, 230U, 228U, 226U, 224U, 222U, 220U,
+    218U, 215U, 213U, 211U, 208U, 206U, 203U, 201U, 198U, 196U, 193U, 190U, 188U, 185U, 182U, 179U,
+    176U, 173U, 170U, 167U, 165U, 162U, 158U, 155U, 152U, 149U, 146U, 143U, 140U, 137U, 134U, 131U,
+    128U, 124U, 121U, 118U, 115U, 112U, 109U, 106U, 103U, 100U,  97U,  93U,  90U,  88U,  85U,  82U,
+     79U,  76U,  73U,  70U,  67U,  65U,  62U,  59U,  57U,  54U,  52U,  49U,  47U,  44U,  42U,  40U,
+     37U,  35U,  33U,  31U,  29U,  27U,  25U,  23U,  21U,  20U,  18U,  17U,  15U,  14U,  12U,  11U,
+     10U,   9U,   7U,   6U,   5U,   5U,   4U,   3U,   2U,   2U,   1U,   1U,   1U,   0U,   0U,   0U,
+};
+
+static inline uint8_t sin8_approx(uint8_t x) {
+  return sin8_lut[x];
 }
 
 /* Fast integer HSV (S=255, V=255) hue wheel: h in 0..255 */
@@ -390,22 +427,21 @@ static rgb_color_t hue_to_rgb(uint8_t h) {
   }
 }
 
-/* Spatial coordinate 0..255 along requested direction */
-static uint8_t led_dir_coord(uint32_t led_idx, uint8_t dir) {
-  const rgb_led_hw_t *m = &rgb_led_hw_map[led_idx];
+/* Spatial coordinate 0..255 along requested direction (1-cycle LUT, zero UDIV) */
+static inline uint8_t led_dir_coord(uint32_t led_idx, uint8_t dir) {
   switch (dir) {
   case RGB_DIR_LEFT_TO_RIGHT:
-    return (uint8_t)(((uint32_t)m->x * 255U) / 224U);
+    return x_coord[led_idx];
   case RGB_DIR_RIGHT_TO_LEFT:
-    return (uint8_t)(255U - (((uint32_t)m->x * 255U) / 224U));
+    return (uint8_t)(255U - x_coord[led_idx]);
   case RGB_DIR_TOP_TO_BOTTOM:
-    return (uint8_t)(((uint32_t)m->y * 255U) / 64U);
+    return y_coord[led_idx];
   case RGB_DIR_BOTTOM_TO_TOP:
-    return (uint8_t)(255U - (((uint32_t)m->y * 255U) / 64U));
+    return (uint8_t)(255U - y_coord[led_idx]);
   case RGB_DIR_RADIAL:
     return radial_coord[led_idx];
   default:
-    return (uint8_t)(((uint32_t)m->x * 255U) / 224U);
+    return x_coord[led_idx];
   }
 }
 
@@ -1200,6 +1236,10 @@ void rgb_task(void) {
       if (pwr_state == RGB_PWR_HW_OFF) {
         suspended_blanked = true;
         pending_hw_off = false;
+      } else if (pwr_state == RGB_PWR_WAKING) {
+        /* Abort in-progress wake directly without sending any SPI frame */
+        suspended_blanked = true;
+        pending_hw_off = true;
       } else {
         suspended_blanked = false;
         pending_hw_off = true;
@@ -1225,7 +1265,7 @@ void rgb_task(void) {
       }
     }
 
-    if (!rgb_hw_is_busy()) {
+    if (!rgb_hw_dma_in_flight()) {
       if (rgb_hw_set_hw_power(false)) {
         pwr_state = RGB_PWR_HW_OFF;
         pending_hw_off = false;
@@ -1246,6 +1286,8 @@ void rgb_task(void) {
     if (resume_eff > 0U && pwr_state == RGB_PWR_HW_OFF) {
       if (rgb_hw_set_hw_power(true)) {
         pwr_state = RGB_PWR_ACTIVE;
+      } else {
+        pwr_state = RGB_PWR_WAKING;
       }
     }
   }
@@ -1262,7 +1304,7 @@ void rgb_task(void) {
     pending_chip_sleep = false;
     if (pwr_state != RGB_PWR_HW_OFF) {
       pending_hw_off = true;
-      if (!rgb_hw_is_busy()) {
+      if (!rgb_hw_dma_in_flight()) {
         if (rgb_hw_set_hw_power(false)) {
           memset(prev_frame_buf, 0, sizeof(prev_frame_buf));
           pwr_state = RGB_PWR_HW_OFF;
@@ -1279,6 +1321,16 @@ void rgb_task(void) {
       reactive_was_active = false;
     }
     return;
+  }
+
+  /* Wait non-blockingly for AW20216S 22 ms wake sequence to finish before
+   * rendering or queuing any SPI/DMA frame transfer. */
+  if (pwr_state == RGB_PWR_WAKING) {
+    if (rgb_hw_is_waking())
+      return;
+    pwr_state = RGB_PWR_ACTIVE;
+    dirty = true;
+    force_flush = true;
   }
 
   /* Idle-Zero Reactive Rendering (T3): 0 renders/sec & 0 SPI/sec at idle */
@@ -1344,8 +1396,10 @@ void rgb_task(void) {
     pending_hw_off = false;
     (void)rgb_hw_set_gccr(target_gccr);
     last_applied_gccr = target_gccr;
-    if (!rgb_hw_set_hw_power(true))
+    if (!rgb_hw_set_hw_power(true)) {
+      pwr_state = RGB_PWR_WAKING;
       return;
+    }
     pwr_state = RGB_PWR_ACTIVE;
     force_flush = true;
   } else if (target_gccr != last_applied_gccr) {

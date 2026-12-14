@@ -34,9 +34,52 @@ fn hmk_rate_label(app: &Leiifa) -> Option<&'static str> {
     app.libhmk.as_ref().map(|s| if s.options.high_polling_rate_enabled { "8 kHz" } else { "1 kHz" })
 }
 
+fn is_allowed_external_url(url: &str) -> bool {
+    (url.starts_with("https://github.com/") || url.starts_with("https://ko-fi.com/"))
+        && !url.chars().any(|c| c.is_control() || c.is_whitespace())
+}
+
+#[cfg(windows)]
+fn shell_open_target(target: &str) -> Result<(), String> {
+    use std::ffi::c_void;
+    use std::ptr::{null, null_mut};
+
+    const SW_SHOWNORMAL: i32 = 1;
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn ShellExecuteW(
+            hwnd: *mut c_void,
+            lp_operation: *const u16,
+            lp_file: *const u16,
+            lp_parameters: *const u16,
+            lp_directory: *const u16,
+            n_show_cmd: i32,
+        ) -> isize;
+    }
+
+    let op: Vec<u16> = "open\0".encode_utf16().collect();
+    let tgt: Vec<u16> = target.encode_utf16().chain(std::iter::once(0)).collect();
+    let ret = unsafe { ShellExecuteW(null_mut(), op.as_ptr(), tgt.as_ptr(), null(), null(), SW_SHOWNORMAL) };
+    if ret > 32 {
+        Ok(())
+    } else {
+        Err(format!("ShellExecuteW failed (code {ret})"))
+    }
+}
+
+#[cfg(not(windows))]
+fn shell_open_target(_target: &str) -> Result<(), String> {
+    Err("Opening external links is only supported on Windows".into())
+}
+
 fn open_external_url(this: &mut Leiifa, label: &str, url: &str, cx: &mut Cx) {
-    if let Err(e) = std::process::Command::new("cmd").args(["/C", "start", "", url]).spawn() {
-        this.toast(true, format!("Could not open {label}"), vec![format!("{e}")], cx);
+    if !is_allowed_external_url(url) {
+        this.toast(true, format!("Refused to open {label}"), vec!["Blocked untrusted or malformed external URL.".into()], cx);
+        cx.notify();
+        return;
+    }
+    if let Err(e) = shell_open_target(url) {
+        this.toast(true, format!("Could not open {label}"), vec![e], cx);
         cx.notify();
     }
 }
@@ -273,16 +316,16 @@ fn rail(app: &Leiifa, cx: &mut Cx) -> impl IntoElement {
 struct NavItem { id: &'static str, icon: &'static str, label: &'static str, page: Page }
 
 const NAV_KEYBOARD: &[NavItem] = &[
-    NavItem { id: "s-quick", icon: glyph::QUICK, label: "Quick Settings", page: Page::Quick },
-    NavItem { id: "s-act", icon: glyph::ACTUATION, label: "Actuation Point", page: Page::Actuation },
+    NavItem { id: "s-quick", icon: glyph::QUICK, label: "Quick settings", page: Page::Quick },
+    NavItem { id: "s-act", icon: glyph::ACTUATION, label: "Actuation point", page: Page::Actuation },
     NavItem { id: "s-rt", icon: glyph::RAPID, label: "Rapid Trigger", page: Page::Rapid },
     NavItem { id: "s-rgb", icon: glyph::LIGHT, label: "Lighting", page: Page::Lighting },
     NavItem { id: "s-map", icon: glyph::REMAP, label: "Remap", page: Page::Remap },
-    NavItem { id: "s-adv", icon: glyph::ADVANCED, label: "Advanced Keys", page: Page::Advanced },
+    NavItem { id: "s-adv", icon: glyph::ADVANCED, label: "Advanced keys", page: Page::Advanced },
 ];
 const NAV_SETTINGS: &[NavItem] = &[
-    NavItem { id: "s-gen", icon: glyph::GENERAL, label: "General Settings", page: Page::General },
-    NavItem { id: "s-sw", icon: glyph::SWITCH, label: "Switch Selector", page: Page::Switch },
+    NavItem { id: "s-gen", icon: glyph::GENERAL, label: "General settings", page: Page::General },
+    NavItem { id: "s-sw", icon: glyph::SWITCH, label: "Switch selector", page: Page::Switch },
     NavItem { id: "s-bak", icon: glyph::BACKUP, label: "Backups", page: Page::Backups },
 ];
 const NAV_HELP: &[NavItem] = &[NavItem { id: "s-about", icon: glyph::INFO, label: "About", page: Page::Help }];
@@ -291,7 +334,7 @@ pub fn nav_index(p: Page) -> usize { nav_items(p.rail()).2.iter().position(|it| 
 
 fn nav_items(rail: usize) -> (&'static str, &'static str, &'static [NavItem]) {
     match rail {
-        0 => ("Keyboard Configuration", "Pages", NAV_KEYBOARD),
+        0 => ("Keyboard setup", "Pages", NAV_KEYBOARD),
         1 => ("Settings", "Keyboard settings", NAV_SETTINGS),
         _ => ("Help", "Help", NAV_HELP),
     }
@@ -305,16 +348,16 @@ pub fn sidebar(app: &Leiifa, cx: &mut Cx, compact: bool, forced: bool, overlay: 
         match hmk_rate_label(app) {
             Some(rate) => (OK, OK_BG, OK_BORDER, format!("● LeiifaMLv2 · {rate}")),
             None if app.libhmk_fetch_failed => (WARN, WARN_BG, WARN_BORDER, "● LeiifaMLv2 · Read failed".into()),
-            None => (OK, OK_BG, OK_BORDER, "● LeiifaMLv2 · Reading…".into()),
+            None => (OK, OK_BG, OK_BORDER, "● LeiifaMLv2 · Reading...".into()),
         }
     } else if c.usb_mode == UsbMode::DuckBreadIap {
-        (WARN, WARN_BG, WARN_BORDER, "● Bootloader mode".into())
+        (WARN, WARN_BG, WARN_BORDER, "● Update mode".into())
     } else if !c.connected {
         (BAD, BAD_BG, BAD_BORDER, "● Disconnected".into())
     } else if c.unverified() {
-        (WARN, WARN_BG, WARN_BORDER, format!("● HE {} · read-only", c.he_version))
+        (WARN, WARN_BG, WARN_BORDER, format!("● Stock HE {} · read-only", c.he_version))
     } else {
-        (OK, OK_BG, OK_BORDER, format!("● HE {}", c.he_version))
+        (OK, OK_BG, OK_BORDER, format!("● Stock HE {}", c.he_version))
     };
     let toggle_id = if overlay { "sb-toggle-ov" } else { "sb-toggle" };
     let toggle_btn = fx::hover_bg(
@@ -511,7 +554,7 @@ fn top_bar(app: &Leiifa, cx: &mut Cx) -> impl IntoElement {
     let primary_focused = app.focus_area == Some(FocusArea::PrimaryAction);
     let prof_idx = app.libhmk.as_ref().map(|s| s.profile as usize).unwrap_or(0).min(3);
     let prof_color_hex = crate::libhmk_ui::profile_glow_color(prof_idx);
-    let fw_note = app.fw_progress_text().or_else(|| (!is_libhmk && app.busy()).then(|| "Talking to the keyboard…".into()));
+    let fw_note = app.fw_progress_text().or_else(|| (!is_libhmk && app.busy()).then(|| "Syncing with keyboard...".into()));
 
     let left_half: Div = if is_libhmk {
         let icon_badge = icon_box(28.0)
@@ -645,6 +688,7 @@ fn banner(id: &'static str, bg: u32, border: u32, fg: u32, text: String) -> Stat
         .child(div().flex_1().min_w_0().child(text))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn nav_banner(id: &'static str, bg: u32, border: u32, fg: u32, text: String, btn_id: &'static str, btn_lbl: &'static str, target: Page, cx: &mut Cx) -> AnyElement {
     banner(id, bg, border, fg, text)
         .child(button(btn_id, btn_lbl, true).on_click(cx.listener(move |this, _, _, cx| {
@@ -658,7 +702,7 @@ fn cal_banner(id: &'static str, btn_id: &'static str, on_switch_page: bool, text
     if on_switch_page {
         banner(id, WARN_BG, WARN_BORDER, WARN, text).into_any_element()
     } else {
-        nav_banner(id, WARN_BG, WARN_BORDER, WARN, text, btn_id, "Go to Switch Selector", Page::Switch, cx)
+        nav_banner(id, WARN_BG, WARN_BORDER, WARN, text, btn_id, "Go to Switch selector", Page::Switch, cx)
     }
 }
 
@@ -668,29 +712,29 @@ fn banners(app: &Leiifa, cx: &mut Cx) -> Vec<AnyElement> {
     if let Some(cal) = &app.calib {
         let left = cal.progress.targets.len() - cal.progress.done();
         let text = if left == 0 {
-            "Calibration is running. Every key you picked was pressed fully: press Finish and save.".into()
+            "Calibration is running. Every selected key was pressed fully. Click Finish and save.".into()
         } else {
-            format!("Calibration is running: press the {left} highlighted {} all the way down, then Finish and save.", plural(left, "key", "keys"))
+            format!("Calibration is running. Press the {left} highlighted {} all the way down, then click Finish and save.", plural(left, "key", "keys"))
         };
         out.push(cal_banner("b-cal", "go-switch", app.page == Page::Switch, text, cx));
     }
     if let Some((targets, pressed)) = &app.libhmk_cal {
         let left = targets.len().saturating_sub(pressed.len());
         let text = if left == 0 {
-            "Calibration is running. Every highlighted key has been pressed: click Finish & Save.".into()
+            "Calibration is running. Every highlighted key was pressed. Click Finish and save.".into()
         } else {
-            format!("Calibration is running: press the {left} highlighted {} all the way down, then click Finish & Save.", plural(left, "key", "keys"))
+            format!("Calibration is running. Press the {left} highlighted {} all the way down, then click Finish and save.", plural(left, "key", "keys"))
         };
         out.push(cal_banner("b-hmk-cal", "go-hmk-switch", app.page == Page::Switch, text, cx));
     }
     if c.usb_mode == UsbMode::DuckBreadIap {
         out.push(nav_banner(
             "b-iap", WARN_BG, WARN_BORDER, WARN,
-            "Keyboard is in Bootloader mode. Open General Settings to flash Stock (HE 1.01) or LeiifaMLv2 safely.".into(),
-            "go-iap-fw", "Firmware Switcher", Page::General, cx,
+            "Keyboard is in update mode. Open General settings to install Stock HE 1.01 or LeiifaMLv2.".into(),
+            "go-iap-fw", "Firmware updater", Page::General, cx,
         ));
     } else if c.usb_mode != UsbMode::CustomLibhmk && !c.connected {
-        let mut text = "Keyboard not connected. Plug it in (and close the web driver tab); this window finds it by itself.".to_string();
+        let mut text = "Keyboard not connected. Plug it in and close any web configurator tab so this app can connect.".to_string();
         if app.drafts.is_dirty() { text.push_str(" Your unsaved changes are kept."); }
         out.push(
             banner("b-conn", BAD_BG, BAD_BORDER, BAD, text)
@@ -700,12 +744,12 @@ fn banners(app: &Leiifa, cx: &mut Cx) -> Vec<AnyElement> {
     } else if c.usb_mode != UsbMode::CustomLibhmk && c.unverified() && !c.override_unverified {
         out.push(nav_banner(
             "b-fw", WARN_BG, WARN_BORDER, WARN,
-            format!("Firmware {} hasn't been checked with this app, so nothing will be written to the keyboard. Reading works.", c.he_version),
+            format!("Firmware {} has not been verified with Leiifa60 HE, so writes are disabled. Reading still works.", c.he_version),
             "go-general", "Settings", Page::General, cx,
         ));
     }
     if c.usb_mode == UsbMode::StockHe101 && app.page == Page::Lighting && app.light_locked {
-        out.push(banner("b-light-lock", WARN_BG, WARN_BORDER, WARN, "Lighting is currently locked by the keyboard, so lighting controls are disabled.".into()).into_any_element());
+        out.push(banner("b-light-lock", WARN_BG, WARN_BORDER, WARN, "Lighting is locked by the keyboard, so lighting controls are disabled.".into()).into_any_element());
     }
     out
 }
@@ -779,7 +823,7 @@ fn format_file_size(bytes: u64) -> String {
 }
 
 fn backup_restore_btn(restore_key: String, armed: bool, can_restore: bool, cx: &mut Cx) -> Stateful<Div> {
-    primary("bak-restore-btn", if armed { "Click again to Restore to Keyboard" } else { "Restore to Keyboard" }, can_restore)
+    primary("bak-restore-btn", if armed { "Click again to restore to keyboard" } else { "Restore to keyboard" }, can_restore)
         .flex().justify_center().w_full()
         .when(armed, |d| d.bg(rgb(WARN)).text_color(rgb(0x1a1a1a)))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -802,7 +846,7 @@ fn backups_page(app: &Leiifa, cx: &mut Cx) -> Div {
     let is_stock = mode == UsbMode::StockHe101 && app.conn.connected;
     let can_save = !locked && (is_custom || is_stock);
     let save_hint = if is_custom {
-        "Saves all 4 profiles (P1–P4), lighting, macros, gamepad, and switch travel types."
+        "Saves all 4 profiles P1 to P4, lighting, macros, gamepad bindings, and switch travel types."
     } else if is_stock {
         "Saves your Stock HE 1.01 actuation, Rapid Trigger, lighting, keymap, macros, and advanced keys."
     } else {
@@ -813,18 +857,18 @@ fn backups_page(app: &Leiifa, cx: &mut Cx) -> Div {
         .flex_wrap().justify_between().gap_3().w_full().p_4().rounded_xl().bg(rgb(PANEL)).border_1().border_color(rgb(LINE))
         .child(
             col().gap(px(2.)).flex_1().min_w_0()
-                .child(row().gap_2().child(txt("Backup Library", 15.0, FontWeight::BOLD, TEXT)).child(help(app, cx, Topic::Backups, 0)))
+                .child(row().gap_2().child(txt("Backup library", 15.0, FontWeight::BOLD, TEXT)).child(help(app, cx, Topic::Backups, 0)))
                 .child(small_text(save_hint)),
         )
         .child(
             row().gap_2()
                 .child(button("bak-refresh", "Refresh list", !locked).on_click(cx.listener(|this, _, _, cx| { this.refresh_backups(); cx.notify(); })))
-                .child(primary("bak-save", if app.busy() { "Working…" } else { "Save Backup Now" }, can_save).on_click(cx.listener(|this, _, _, cx| this.save_backup_now(cx)))),
+                .child(primary("bak-save", if app.busy() { "Working..." } else { "Save backup now" }, can_save).on_click(cx.listener(|this, _, _, cx| this.save_backup_now(cx)))),
         );
 
     let mut list_rows = col().id("bak-list").gap_2().w_full().max_h(px(460.)).overflow_y_scroll().pr_1();
     if app.backups.is_empty() {
-        list_rows = list_rows.child(div().p_4().rounded_lg().bg(rgb(FIELD)).child(body_text("No backups found yet. Click Save Backup Now to create your first backup.", false)));
+        list_rows = list_rows.child(div().p_4().rounded_lg().bg(rgb(FIELD)).child(body_text("No backups yet. Click Save backup now to create one.", false)));
     } else {
         for (idx, entry) in app.backups.iter().enumerate() {
             let selected = app.backup_selected.as_ref() == Some(&entry.path);
@@ -832,7 +876,7 @@ fn backups_page(app: &Leiifa, cx: &mut Cx) -> Div {
             let del_key = format!("bak-del-{}", entry.filename);
             let del_armed = app.backup_confirm.as_deref() == Some(del_key.as_str());
             let (kind_lbl, kind_fg, kind_bg, kind_border, summary_txt) = match &entry.kind {
-                BackupKind::Custom(b) => ("LeiifaMLv2 4-Profile", OK, OK_BG, OK_BORDER, b.summary()),
+                BackupKind::Custom(b) => ("LeiifaMLv2 4-profile", OK, OK_BG, OK_BORDER, b.summary()),
                 BackupKind::Stock(b) => ("Stock HE 1.01", 0x60a5fa, PANEL_HI, LINE, stock_backup_summary(b)),
                 BackupKind::Invalid(err) => ("Unrecognized", BAD, BAD_BG, BAD_BORDER, err.clone()),
             };
@@ -874,18 +918,18 @@ fn backups_page(app: &Leiifa, cx: &mut Cx) -> Div {
 
     let left_card = card()
         .flex_1().min_w_0().min_h(px(360.)).p_5().gap_3()
-        .child(row().justify_between().child(card_title("Saved Backups", false, true)).child(chip(&format!("{} {}", app.backups.len(), plural(app.backups.len(), "file", "files")))))
+        .child(row().justify_between().child(card_title("Saved backups", false, true)).child(chip(&format!("{} {}", app.backups.len(), plural(app.backups.len(), "file", "files")))))
         .child(list_rows);
 
     let selected_entry = app.backup_selected.as_ref().and_then(|sel| app.backups.iter().find(|b| &b.path == sel));
-    let mut right_card = card().flex_none().flex_basis(px(420.)).w(px(420.)).min_h(px(360.)).p_5().gap_3().child(card_title("Backup Details", false, true));
+    let mut right_card = card().flex_none().flex_basis(px(420.)).w(px(420.)).min_h(px(360.)).p_5().gap_3().child(card_title("Backup details", false, true));
 
     if let Some(entry) = selected_entry {
         let restore_key = format!("bak-rst-{}", entry.filename);
         let restore_armed = app.backup_confirm.as_deref() == Some(restore_key.as_str());
         match &entry.kind {
             BackupKind::Custom(b) => {
-                let sw_str = if b.switch_types.as_ref().is_some_and(|v| v.len() == madctl::libhmk::NUM_KEYS) { "Included (61 keys)" } else { "Not included" };
+                let sw_str = if b.switch_types.as_ref().is_some_and(|v| v.len() == madctl::libhmk::NUM_KEYS) { "Included · 61 keys" } else { "Not included" };
                 let prof_grid = col().gap(px(4.)).w_full().children(b.profiles.iter().enumerate().map(|(pi, prof)| {
                     let rt_n = prof.actuation.iter().filter(|a| a.rt_down > 0).count();
                     let adv_n = prof.advanced_keys.iter().filter(|ak| ak.kind_id() != 0).count();
@@ -894,23 +938,23 @@ fn backups_page(app: &Leiifa, cx: &mut Cx) -> Div {
                     row()
                         .justify_between().px_3().py(px(5.)).rounded_md().bg(rgb(if is_act { PANEL_HI } else { FIELD }))
                         .border_1().border_color(rgb(if is_act { accent() } else { LINE })).text_size(px(12.))
-                        .child(txt(if is_act { format!("P{} (Active)", pi + 1) } else { format!("P{}", pi + 1) }, 12.0, FontWeight::BOLD, if is_act { accent() } else { TEXT }))
+                        .child(txt(if is_act { format!("P{} · Active", pi + 1) } else { format!("P{}", pi + 1) }, 12.0, FontWeight::BOLD, if is_act { accent() } else { TEXT }))
                         .child(txt(format!("{rt_n} RT · {adv_n} Adv · {gp_n} Gamepad"), 12.0, FontWeight::NORMAL, BODY))
                 }));
                 let mismatch_hint = (!is_custom).then_some(if mode == UsbMode::StockHe101 {
-                    "This backup is for LeiifaMLv2 firmware. Switch to LeiifaMLv2 in General Settings to restore it."
+                    "This backup is for LeiifaMLv2. Switch to LeiifaMLv2 in General settings to restore it."
                 } else {
-                    "Connect your keyboard running LeiifaMLv2 firmware to restore this backup."
+                    "Connect a keyboard running LeiifaMLv2 to restore this backup."
                 });
                 right_card = right_card
                     .child(
                         inset_box().gap_2().border_color(rgb(LINE))
-                            .child(spec_row("Type", "LeiifaMLv2 4-Profile"))
+                            .child(spec_row("Type", "LeiifaMLv2 4-profile"))
                             .child(spec_row("Saved", if b.created_at.is_empty() { entry.modified_label.clone() } else { b.created_at.clone() }))
                             .child(spec_row("Firmware", format!("v{}.{:02}", b.firmware_version >> 8, b.firmware_version & 0xFF)))
-                            .child(spec_row("USB Polling Rate", if b.options.high_polling_rate_enabled { "8000 Hz" } else { "1000 Hz" }))
-                            .child(spec_row("Analog Gamepad", if b.options.xinput_enabled { "Enabled" } else { "Off" }))
-                            .child(spec_row("Switch Travel Map", sw_str)),
+                            .child(spec_row("USB polling rate", if b.options.high_polling_rate_enabled { "8000 Hz" } else { "1000 Hz" }))
+                            .child(spec_row("Analog gamepad", if b.options.xinput_enabled { "Enabled" } else { "Off" }))
+                            .child(spec_row("Switch travel map", sw_str)),
                     )
                     .child(caps_label("PROFILES INCLUDED"))
                     .child(prof_grid)
@@ -926,11 +970,11 @@ fn backups_page(app: &Leiifa, cx: &mut Cx) -> Div {
                 let light_name = b.lighting.as_ref().map_or_else(|| "Not saved".into(), |l| l.light_info.effect.plain_name());
                 let comp = match b.competitive_mode { Some(true) => "On", Some(false) => "Off", None => "Not saved" };
                 let mismatch_hint = if mode == UsbMode::CustomLibhmk {
-                    Some("This backup is for Stock HE 1.01 firmware. Switch to Stock firmware in General Settings to restore it.")
+                    Some("This backup is for Stock HE 1.01. Switch to Stock HE 1.01 in General settings to restore it.")
                 } else if !is_stock {
-                    Some("Connect your keyboard running Stock HE 1.01 firmware to restore this backup.")
+                    Some("Connect a keyboard running Stock HE 1.01 to restore this backup.")
                 } else if !app.can_write() {
-                    Some("Writes are locked for this unverified firmware version. Enable writes in General Settings first.")
+                    Some("Writes are locked for this unverified firmware version. Enable writes in General settings first.")
                 } else {
                     None
                 };
@@ -939,12 +983,12 @@ fn backups_page(app: &Leiifa, cx: &mut Cx) -> Div {
                         inset_box().gap_2().border_color(rgb(LINE))
                             .child(spec_row("Type", "Stock HE 1.01"))
                             .child(spec_row("Device", b.device.clone()))
-                            .child(spec_row("Firmware", format!("HE {}", b.he_version)))
+                            .child(spec_row("Firmware", format!("Stock HE {}", b.he_version)))
                             .child(spec_row("Rapid Trigger", format!("{rt_n} keys enabled")))
                             .child(spec_row("Deadzone", format!("{:.2} / {:.2} mm", b.deadzone.top, b.deadzone.bottom)))
-                            .child(spec_row("Competitive Mode", comp))
+                            .child(spec_row("Competitive mode", comp))
                             .child(spec_row("Lighting", light_name))
-                            .child(spec_row("Macros & Advanced", format!("{macros_n} macros · {adv_n} advanced"))),
+                            .child(spec_row("Macros and advanced", format!("{macros_n} macros · {adv_n} advanced"))),
                     )
                     .child(div().flex_1())
                     .when_some(mismatch_hint, |d, hint| d.child(info_box(hint)))
@@ -977,7 +1021,7 @@ fn libhmk_key_adv_tag(st: &madctl::libhmk::LibhmkStatus, k: u8) -> Option<&'stat
     use madctl::libhmk::AdvancedKeyData as D;
     let tag_of = |ak: &madctl::libhmk::AdvancedKey| -> Option<&'static str> {
         let hit = ak.kind_id() != 0 && (ak.key == k || matches!(ak.data, D::NullBind { secondary_key, .. } if secondary_key == k));
-        hit.then(|| match ak.data {
+        hit.then_some(match ak.data {
             D::NullBind { behavior: 4, .. } => "RS",
             D::NullBind { .. } => "SOCD",
             D::Dks { .. } => "DKS",
@@ -1006,9 +1050,9 @@ fn stock_key_adv_tag(d: &madctl::draft::Perf, m_idx: usize) -> Option<&'static s
 }
 
 fn format_act_range(lo: f32, hi: f32) -> String {
-    if !lo.is_finite() { "Act —".into() }
+    if !lo.is_finite() { "Act -".into() }
     else if (hi - lo).abs() < 0.005 { format!("Act {lo:.2} mm") }
-    else { format!("Act {lo:.2}–{hi:.2} mm") }
+    else { format!("Act {lo:.2}-{hi:.2} mm") }
 }
 
 fn format_multi_selection(total: usize, lo: f32, hi: f32, rt_on: usize) -> (Option<u32>, String, u32, bool, bool) {
@@ -1022,8 +1066,8 @@ fn quick_telemetry_strip(app: &Leiifa) -> impl IntoElement {
     let (loaded, act_str, rt_n, cont_n, adv_n, adv_cap) = if is_libhmk {
         if let Some(st) = app.libhmk.as_ref() {
             let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
-            for led_idx in 0..madctl::libhmk::NUM_KEYS {
-                let mm = madctl::libhmk::display_mm_for(st.actuation[led_idx].actuation_point, app.libhmk_key_travel(led_idx));
+            for (led_idx, act) in st.actuation.iter().enumerate() {
+                let mm = madctl::libhmk::display_mm_for(act.actuation_point, app.libhmk_key_travel(led_idx));
                 lo = lo.min(mm); hi = hi.max(mm);
             }
             let rt_count = st.actuation.iter().filter(|a| a.rt_down > 0).count();
@@ -1031,7 +1075,7 @@ fn quick_telemetry_strip(app: &Leiifa) -> impl IntoElement {
             let adv_count = st.advanced_keys.iter().filter(|ak| ak.kind_id() != 0).count();
             (true, format_act_range(lo, hi), rt_count, cont_count, adv_count, madctl::libhmk::NUM_ADVANCED_KEYS)
         } else {
-            (false, "Act —".into(), 0, 0, 0, madctl::libhmk::NUM_ADVANCED_KEYS)
+            (false, "Act -".into(), 0, 0, 0, madctl::libhmk::NUM_ADVANCED_KEYS)
         }
     } else if let Some(d) = app.draft() {
         let (mut lo, mut hi, mut rt_count) = (f32::INFINITY, f32::NEG_INFINITY, 0usize);
@@ -1042,7 +1086,7 @@ fn quick_telemetry_strip(app: &Leiifa) -> impl IntoElement {
         }
         (true, format_act_range(lo, hi), rt_count, 0, madctl::draft::advanced_usage(d).total(), madctl::features::advanced::MAX_ADVANCED_KEYS)
     } else {
-        (false, "Act —".into(), 0, 0, 0, madctl::features::advanced::MAX_ADVANCED_KEYS)
+        (false, "Act -".into(), 0, 0, 0, madctl::features::advanced::MAX_ADVANCED_KEYS)
     };
 
     let deepest: Option<(&'static str, f32)> = app.live.as_ref().and_then(|live| {
@@ -1114,7 +1158,7 @@ fn quick_selection_status(app: &Leiifa) -> (Option<u32>, String, u32, bool, bool
                 let act_mm = madctl::libhmk::display_mm_for(a.actuation_point, travel);
                 let rt_part = if a.rt_down > 0 {
                     let down = madctl::libhmk::display_mm_for(a.rt_down, travel);
-                    let cont = if a.continuous { " (Cont.)" } else { "" };
+                    let cont = if a.continuous { " · Cont." } else { "" };
                     if a.rt_up > 0 && a.rt_up != a.rt_down {
                         format!("RT {down:.2}/{:.2} mm{cont}", madctl::libhmk::display_mm_for(a.rt_up, travel))
                     } else {
@@ -1176,16 +1220,16 @@ fn studio_selection_bar(app: &Leiifa, cx: &mut Cx, with_selection: bool) -> impl
     let (dot_col, status_txt, status_col, status_bold, status_mono) = if app.page == Page::Quick {
         quick_selection_status(app)
     } else if app.page == Page::Switch && app.calib.is_some() {
-        (Some(WARN), "Calibrating — press each amber key all the way down until green".into(), WARN, true, false)
+        (Some(WARN), "Calibrating. Press each amber key all the way down until it turns green.".into(), WARN, true, false)
     } else if app.page == Page::Switch && app.libhmk_cal.is_some() {
-        (Some(WARN), "Calibrating — press each highlighted key all the way down".into(), WARN, true, false)
+        (Some(WARN), "Calibrating. Press each highlighted key all the way down.".into(), WARN, true, false)
     } else if !is_libhmk && app.page == Page::Advanced && app.adv_editor.is_some() {
         (Some(accent()), "Click a key above to assign it to the editor".into(), TEXT, true, false)
     } else if n > 0 {
         (Some(accent()), format!("{n} {} selected", plural(n, "key", "keys")), TEXT, true, false)
     } else {
         let hint = match app.page {
-            Page::Lighting => "Select keys above to paint per-key colours",
+            Page::Lighting => "Select keys above to paint per-key colors",
             Page::Remap => "Select a key above to remap",
             Page::Advanced => "Select keys above to configure an advanced key",
             Page::Switch if is_libhmk => "Select keys above to set switch travel",
@@ -1278,7 +1322,7 @@ fn field_display_text(app: &Leiifa, f: Field, pct: bool, mixed_label: &'static s
         (None, Val::Same(v)) if pct => format!("{v:.0}"),
         (None, Val::Same(v)) => format!("{v:.2}"),
         (None, Val::Mixed(..)) => mixed_label.into(),
-        (None, Val::None) => "–".into(),
+        (None, Val::None) => "-".into(),
     };
     (editing.is_some(), text)
 }
@@ -1309,7 +1353,7 @@ fn number_box(app: &Leiifa, f: Field, cx: &mut Cx) -> impl IntoElement {
 
 fn plain_number_box(app: &Leiifa, f: Field, bg_col: u32, cx: &mut Cx) -> impl IntoElement {
     let on = app.field_enabled(f);
-    let (is_ed, text) = field_display_text(app, f, true, "–");
+    let (is_ed, text) = field_display_text(app, f, true, "-");
     row()
         .id(("pnum", f as usize)).flex_none().w(px(72.)).h(px(30.)).px(px(9.)).rounded_md()
         .bg(rgb(bg_col)).border_1().border_color(rgb(if is_ed { accent() } else { LINE }))
@@ -1319,6 +1363,7 @@ fn plain_number_box(app: &Leiifa, f: Field, bg_col: u32, cx: &mut Cx) -> impl In
         .on_click(cx.listener(move |this, _, _, cx| { this.start_editing(f); cx.notify(); }))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn toggle_header(
     app: &Leiifa,
     cx: &mut Cx,
@@ -1345,10 +1390,10 @@ fn actuation_card(app: &Leiifa, cx: &mut Cx, full: bool) -> Div {
     let (_, max, step) = app.range(Field::Actuation);
     let depth = app.value(Field::Actuation).thumb().unwrap_or(0.0);
     card()
-        .child(card_title(if full { "Set Actuation Point" } else { "Actuation Point" }, false, on).child(help(app, cx, Topic::Actuation, 0)))
+        .child(card_title(if full { "Set actuation point" } else { "Actuation point" }, false, on).child(help(app, cx, Topic::Actuation, 0)))
         .child(body_text(
-            if full { "How far a key goes down before it counts as pressed. Less = faster, but easier to press by accident." }
-            else { "Set how far down the selected keys go before they count as pressed." },
+            if full { "How far a key must travel before it registers. Lower numbers react faster, though stray presses are more likely." }
+            else { "Set how far selected keys must travel before they register." },
             on,
         ))
         .when(full && on, |d| {
@@ -1361,7 +1406,7 @@ fn actuation_card(app: &Leiifa, cx: &mut Cx, full: bool) -> Div {
                 .child(slider(app, Field::Actuation, true, 150.0, cx))
                 .child(number_box(app, Field::Actuation, cx)),
         )
-        .when(on, |d| d.child(mono(format!("Range 0.10 – {max:.2} mm · {step:.2} mm step"), 11.5, FontWeight::NORMAL, MUTED)))
+        .when(on, |d| d.child(mono(format!("Range 0.10 to {max:.2} mm · {step:.2} mm step"), 11.5, FontWeight::NORMAL, MUTED)))
 }
 
 fn rt_card(app: &Leiifa, cx: &mut Cx, title: &str, with_toggle: bool) -> Div {
@@ -1376,7 +1421,7 @@ fn rt_card(app: &Leiifa, cx: &mut Cx, title: &str, with_toggle: bool) -> Div {
                 let now = this.rt_on().unwrap_or(false);
                 this.set_rt_on(!now);
             }))
-            .child(body_text("When on, a key presses again as soon as it starts moving down, and lets go as soon as it starts moving up.", has_sel));
+            .child(body_text("When on, a key presses again as soon as it moves down and releases as soon as it moves up.", has_sel));
     } else {
         c = c.child(card_title(title, false, live).child(help(app, cx, Topic::RtSensitivity, 0)));
     }
@@ -1401,11 +1446,11 @@ fn rt_card(app: &Leiifa, cx: &mut Cx, title: &str, with_toggle: bool) -> Div {
 fn competitive_card(app: &Leiifa, cx: &mut Cx) -> Div {
     let loaded = app.draft().is_some();
     card()
-        .child(toggle_header(app, cx, "Competitive Mode", Topic::Competitive, "comp", Some(app.competitive()), loaded, |this| {
+        .child(toggle_header(app, cx, "Competitive mode", Topic::Competitive, "comp", Some(app.competitive()), loaded, |this| {
             let on = this.competitive();
             this.set_competitive(!on);
         }))
-        .child(body_text("Puts response speed first. Rapid trigger can go down to 0.01 mm and the actuation point moves in 0.01 mm steps. Whole keyboard.", true))
+        .child(body_text("Uses 0.01 mm steps for actuation and Rapid Trigger across the whole keyboard.", true))
 }
 
 fn false_touch_card(app: &Leiifa, cx: &mut Cx) -> Div {
@@ -1416,13 +1461,13 @@ fn false_touch_card(app: &Leiifa, cx: &mut Cx) -> Div {
             let cur = this.draft().is_some_and(|d| d.false_touch);
             this.set_false_touch(!cur);
         }))
-        .child(body_text("Smooths readings near the bottom of a press so desk bumps or a wobbly switch don't cause a stray press.", true))
+        .child(body_text("Smooths sensor readings near full press so desk bumps and switch wobble do not cause stray inputs.", true))
 }
 
 fn deadzone_card(app: &Leiifa, cx: &mut Cx) -> Div {
     card().min_h(px(0.))
         .child(card_title("Deadzone", false, true).child(help(app, cx, Topic::Deadzone, 0)))
-        .child(body_text("Travel the whole keyboard ignores: just under the resting key, and just above the bottom.", true))
+        .child(body_text("Travel ignored across the whole keyboard at the top of rest and near full press.", true))
         .child(caps_label("AT THE TOP"))
         .child(row().gap_3().child(slider(app, Field::DzTop, false, 200.0, cx)).child(number_box(app, Field::DzTop, cx)))
         .child(caps_label("AT THE BOTTOM"))
@@ -1431,7 +1476,7 @@ fn deadzone_card(app: &Leiifa, cx: &mut Cx) -> Div {
 
 fn live_card(app: &Leiifa, cx: &mut Cx) -> Div {
     let sel = !app.selected.is_empty();
-    let mut c = card().child(card_title("Visual Feedback", false, true).child(help(app, cx, Topic::VisualFeedback, 0)));
+    let mut c = card().child(card_title("Visual feedback", false, true).child(help(app, cx, Topic::VisualFeedback, 0)));
     if !app.conn.connected { return c.child(body_text("Connect the keyboard to see how far down your keys go.", false)); }
     c = c.child(body_text(
         if sel { "Press the selected keys to see how far down they go. The switch moves with your first selected key." }
@@ -1491,16 +1536,16 @@ fn rapid(app: &Leiifa, cx: &mut Cx) -> impl IntoElement {
                     let now = this.rt_on().unwrap_or(false);
                     this.set_rt_on(!now);
                 }))
-                .child(body_text("Rapid trigger presses and lets go of a key as soon as it changes direction, instead of at a fixed point. It starts working past the actuation point.", has_sel))
+                .child(body_text("Rapid Trigger presses and releases a key as soon as it changes direction, instead of at a fixed point. It starts working past the actuation point.", has_sel))
                 .child(div().flex().gap_1().text_size(px(13.)).font_weight(FontWeight::BOLD).child("ON FOR").child(mono_text(format!("{}", app.rt_on_count())).text_color(rgb(accent()))).child("KEYS")),
         )
-        .child(rt_card(app, cx, "Rapid Trigger Sensitivity", false).min_w(px(290.)))
+        .child(rt_card(app, cx, "Rapid Trigger sensitivity", false).min_w(px(290.)))
         .child(
             card().min_w(px(290.))
                 .child(card_title("How it works", false, true))
-                .child(body_text("Lower numbers react to smaller movements (more sensitive). With separate press and release, you choose how far the key has to come up to let go, and how far it has to go down again to press again.", true))
+                .child(body_text("Lower numbers react to smaller movements. With separate press and release, you set how far the key lifts to release and how far it moves down to press again.", true))
                 .child(div().flex_1())
-                .child(info_box("Rapid trigger turns off when the key is fully released, so the actuation point still decides the first press.")),
+                .child(info_box("Rapid Trigger turns off when the key returns all the way to rest, so the actuation point still decides the first press.")),
         )
 }
 
@@ -1695,13 +1740,13 @@ fn colours_card(app: &Leiifa, cx: &mut Cx) -> Div {
 
     card()
         .flex_none().flex_basis(px(332.)).w(px(332.)).min_h(px(0.)).p_4().gap(px(10.))
-        .child(row().gap_2().child(card_title("Colours", false, true)))
+        .child(row().gap_2().child(card_title("Colors", false, true)))
         .child(
             col().gap(px(10.)).w_full().when(!enabled, |d| d.opacity(0.45))
                 .child(sv_pad)
                 .child(row().gap_2().child(eyedropper).child(hue_bar))
                 .child(row().gap_2().child(mode_btn).child(value_inputs))
-                .child(col().gap(px(6.)).child(txt("QUICK COLOURS", 11.0, FontWeight::BOLD, MUTED)).child(swatch_grid)),
+                .child(col().gap(px(6.)).child(txt("QUICK COLORS", 11.0, FontWeight::BOLD, MUTED)).child(swatch_grid)),
         )
 }
 
@@ -1718,11 +1763,11 @@ fn effects_card(app: &Leiifa, cx: &mut Cx) -> Div {
     let cur_label = cur_effect.map_or_else(|| "Connect keyboard".into(), Effect::plain_name);
 
     let notice = if warn_bright {
-        Some(notice_row(WARN_BG, WARN_BORDER, glyph::WARNING, WARN, TEXT, format!("Brightness at or above {BRIGHTNESS_WARN_PERCENT}% can cause unstable behaviour such as missed key presses.")))
+        Some(notice_row(WARN_BG, WARN_BORDER, glyph::WARNING, WARN, TEXT, format!("Brightness at or above {BRIGHTNESS_WARN_PERCENT}% may cause unstable behavior, including missed keypresses.")))
     } else if loaded && !is_custom && !is_off {
-        Some(notice_row(FIELD, LINE_SUBTLE, glyph::INFO, MUTED, BODY, "Global effect active — its colour overrides per-key colours."))
+        Some(notice_row(FIELD, LINE_SUBTLE, glyph::INFO, MUTED, BODY, "Global effect active. Its color overrides per-key colors."))
     } else if loaded && is_custom {
-        Some(notice_row(FIELD, LINE_SUBTLE, glyph::INFO, MUTED, BODY, "Select keys above and pick a colour on the left to paint per-key lighting."))
+        Some(notice_row(FIELD, LINE_SUBTLE, glyph::INFO, MUTED, BODY, "Select keys above and pick a color on the left to paint per-key lighting."))
     } else {
         None
     };
@@ -1761,10 +1806,10 @@ fn effects_card(app: &Leiifa, cx: &mut Cx) -> Div {
         if is_custom {
             let n = app.selected.len();
             params = params
-                .child(txt(if n > 0 { format!("{n} {} selected. Pick a colour on the left to paint them.", plural(n, "key", "keys")) } else { "Click or drag keys on the keyboard above, then pick a colour on the left.".into() }, 13.0, FontWeight::NORMAL, BODY).line_height(px(19.)))
+                .child(txt(if n > 0 { format!("{n} {} selected. Pick a color on the left to paint them.", plural(n, "key", "keys")) } else { "Click or drag keys on the keyboard above, then pick a color on the left.".into() }, 13.0, FontWeight::NORMAL, BODY).line_height(px(19.)))
                 .child(
                     row().gap_2()
-                        .child(button("paint-apply", "Apply current colour", enabled && n > 0).on_click(cx.listener(|this, _, _, cx| {
+                        .child(button("paint-apply", "Apply current color", enabled && n > 0).on_click(cx.listener(|this, _, _, cx| {
                             if !this.selected.is_empty() && !this.light_locked { this.paint_selected(this.paint_color); cx.notify(); }
                         })))
                         .child(button("paint-off", "Turn off", enabled && n > 0).on_click(cx.listener(|this, _, _, cx| {
@@ -1840,11 +1885,11 @@ fn pick_card(app: &Leiifa, cx: &mut Cx) -> Div {
     };
     card().min_h(px(0.))
         .child(row().child(card_title("Pick your switch", false, true).child(help(app, cx, Topic::PickSwitch, 0))).child(div().flex_1()).child(switch_mode(app, cx)))
-        .child(body_text("The keyboard turns each key's sensor reading into millimetres using its switch type, so the type has to match the switch you fitted. Select the keys you changed, then pick their switch.", true))
+        .child(body_text("The keyboard converts each key sensor reading to millimeters using its switch type. Select the keys you swapped, then pick their switch.", true))
         .when(sel, |d| d.child(div().child(caps_label("CHANGING SWITCH FOR")).child(txt(format!("{} {}", app.selected.len(), plural(app.selected.len(), "key", "keys")), 15.0, FontWeight::BOLD, accent()))))
         .child(div().flex().flex_wrap().gap_3().pt_1().children(tiles))
         .child(small_text(if app.switch_by_type {
-            "Types 3–9 from firmware (types 10 and 11 are excluded due to a stock HE 1.01 firmware bug). Match your switch's total travel."
+            "Firmware types 3 to 9 are listed here. Types 10 and 11 are excluded because of a Stock HE 1.01 firmware bug. Match your switch's total travel."
         } else {
             "Switch not listed? Use By type and match your switch's total travel."
         }))
@@ -1856,7 +1901,7 @@ fn calibrate_card(app: &Leiifa, cx: &mut Cx) -> Div {
     let c = card()
         .flex_none().flex_basis(px(360.)).w(px(360.)).min_h(px(0.))
         .child(card_title("Calibration", false, true).child(help(app, cx, Topic::Calibration, 0)))
-        .child(body_text("Teaches the keyboard where each key rests and where it bottoms out. Do it after fitting new switches or changing their type.", true))
+        .child(body_text("Records where each key rests and where it bottoms out. Run it after fitting new switches or changing switch types.", true))
         .child(
             row().gap_2()
                 .child(dot(8.0, match cal_now { Some(n) if n == total => OK, Some(_) => WARN, None => FAINT }))
@@ -1871,14 +1916,14 @@ fn calibrate_card(app: &Leiifa, cx: &mut Cx) -> Div {
         return c
             .child(div().pt_1().child(caps_label("PRESSED ALL THE WAY DOWN")).child(txt(format!("{} of {n} {}", cal.progress.done(), plural(n, "key", "keys")), 22.0, FontWeight::BOLD, accent())))
             .child(small_text(format!("Running for {} s", cal.started.elapsed().as_secs())))
-            .when(is_preview, |d| d.child(info_box("Preview only (started with --preview-calibration): nothing was sent to the keyboard, and Finish and save sends nothing either.")))
+            .when(is_preview, |d| d.child(info_box("Preview mode started with --preview-calibration. Nothing is sent to the keyboard, even when you click Finish and save.")))
             .when(!left.is_empty(), |d| d.child(body_text(&format!("Still to press: {}{}", names.join(", "), if left.len() > names.len() { format!(" +{} more", left.len() - names.len()) } else { String::new() }), true)))
             .child(div().flex_1())
-            .child(div().flex().child(primary("cal-finish", if finishing { "Saving…" } else { "Finish and save" }, can).on_click(cx.listener(move |this, _, _, cx| {
+            .child(div().flex().child(primary("cal-finish", if finishing { "Saving..." } else { "Finish and save" }, can).on_click(cx.listener(move |this, _, _, cx| {
                 if is_preview || this.can_write() { this.finish_calibration(cx); }
             }))))
-            .child(small_text("Press each key slowly to the bottom, hold about a second, let go; 2 to 3 times. There's no cancel: Finish and save is the way out."))
-            .when(!is_preview && !app.can_write(), |d| d.child(info_box("Writes are blocked right now (keyboard not connected or firmware not checked), so Finish and save is off.")));
+            .child(small_text("Press each key slowly to the bottom, hold for about a second, and release. Repeat 2 to 3 times. There is no cancel button, so click Finish and save when done."))
+            .when(!is_preview && !app.can_write(), |d| d.child(info_box("Writes are blocked because the keyboard is disconnected or its firmware is unverified, so Finish and save is disabled.")));
     }
 
     let keys = app.cal_keys();
@@ -1887,19 +1932,19 @@ fn calibrate_card(app: &Leiifa, cx: &mut Cx) -> Div {
     let ok = app.can_write() && !app.busy() && pending.is_empty() && app.draft().is_some();
     let lbl = if app.selected.is_empty() { "Calibrate all keys".into() } else { format!("Calibrate {} selected {}", keys.len(), plural(keys.len(), "key", "keys")) };
     c.child(div().flex_1())
-        .when(!pending.is_empty(), |d| d.child(info_box("Apply your switch change first: the keyboard measures each key for the switch type it holds now.")))
+        .when(!pending.is_empty(), |d| d.child(info_box("Apply your switch change first. The keyboard measures each key using the switch type currently saved on it.")))
         .child(div().flex().child(button("cal-start", &lbl, ok).on_click(cx.listener(|this, _, _, cx| {
             if this.can_write() && this.unapplied_switch_keys().is_empty() { this.ask_calibrate(); cx.notify(); }
         }))))
-        .when(partial, |d| d.child(small_text("Stock firmware calibrates the full board in one pass — press unselected keys once before saving.")))
-        .when(!app.selected.is_empty() && !partial, |d| d.child(small_text("All keys selected: the same as Calibrate all keys.")))
+        .when(partial, |d| d.child(small_text("Stock HE 1.01 calibrates the full keyboard in one pass. Press unselected keys once before saving.")))
+        .when(!app.selected.is_empty() && !partial, |d| d.child(small_text("All keys are selected, which matches Calibrate all keys.")))
         .when(app.selected.is_empty(), |d| d.child(small_text("Select keys to calibrate only those.")))
 }
 
 fn check_card(app: &Leiifa, cx: &mut Cx) -> Div {
     let c = card().min_h(px(0.))
         .child(row().gap_2().child(card_title("Check your switches", false, true).child(help(app, cx, Topic::CheckSwitches, 0))))
-        .child(body_text("Press keys all the way down. A key whose sensor swings further than a factory switch usually does gets a ! mark: it may have a longer switch, so check which switch it has. This never picks the type for you, because the readings of different switches overlap.", true));
+        .child(body_text("Press keys all the way down. Keys whose sensor swings past the factory range get a ! mark and may have a longer switch. Readings overlap between models, so check the switch manually.", true));
     let Some(types) = app.types() else { return c.child(body_text("Connect the keyboard to check your switches.", false)); };
     if app.calib.is_some() { return c.child(body_text("Paused while calibrating.", false)); }
     let keys: Vec<usize> = crate::all_keys().into_iter().collect();
@@ -1956,36 +2001,36 @@ fn general(app: &Leiifa, cx: &mut Cx) -> impl IntoElement {
             Some(v) => format!("LeiifaMLv2 {v}"),
             None => "LeiifaMLv2".into(),
         }
-    } else if c.usb_mode == UsbMode::DuckBreadIap { "Bootloader (IAP)".into() }
+    } else if c.usb_mode == UsbMode::DuckBreadIap { "Update mode".into() }
     else if c.connected { format!("Stock HE {}", c.he_version) }
-    else { "—".into() };
+    else { "-".into() };
 
     let conn_val = if c.usb_mode == UsbMode::CustomLibhmk {
         match hmk_rate_label(app) {
             Some(rate) => format!("USB-C · {rate}"),
             None if app.libhmk_fetch_failed => "USB-C · Read failed".into(),
-            None => "USB-C · Syncing…".into(),
+            None => "USB-C · Syncing...".into(),
         }
-    } else if c.usb_mode == UsbMode::DuckBreadIap { "USB 373B:210D".into() }
+    } else if c.usb_mode == UsbMode::DuckBreadIap { "USB-C · Update mode".into() }
     else if c.connected { "USB-C · Connected".into() }
     else { "Disconnected".into() };
 
-    let proto_val = if c.usb_mode == UsbMode::CustomLibhmk { "LeiifaMLv2 HID" }
-    else if c.usb_mode == UsbMode::DuckBreadIap { "Factory IAP Recovery" }
+    let proto_val = if c.usb_mode == UsbMode::CustomLibhmk { "LeiifaMLv2 USB" }
+    else if c.usb_mode == UsbMode::DuckBreadIap { "Factory recovery" }
     else if verified { "Stock HE 1.01" }
-    else if c.connected { "Stock HE (Read-only)" }
-    else { "—" };
+    else if c.connected { "Stock HE · Read-only" }
+    else { "-" };
 
     let (pill_txt, pill_fg, pill_bg, pill_border, status_note) = if c.usb_mode == UsbMode::CustomLibhmk {
-        ("● Connected & Ready", OK, OK_BG, OK_BORDER, "Click Save in the toolbar to write pending changes.")
+        ("● Connected and ready", OK, OK_BG, OK_BORDER, "Click Save in the toolbar to write pending changes.")
     } else if c.usb_mode == UsbMode::DuckBreadIap {
-        ("● Bootloader Mode", WARN, WARN_BG, WARN_BORDER, "Ready in factory update mode. Choose a firmware slot below to flash.")
+        ("● Update mode", WARN, WARN_BG, WARN_BORDER, "Ready in factory update mode. Choose a firmware slot below to install.")
     } else if !c.connected {
-        ("● Disconnected", BAD, BAD_BG, BAD_BORDER, "Connect over USB-C and close any web driver tab to detect automatically.")
+        ("● Disconnected", BAD, BAD_BG, BAD_BORDER, "Connect over USB-C and close any web configurator tab so the app detects your keyboard.")
     } else if verified {
-        ("● Connected & Ready", OK, OK_BG, OK_BORDER, "Connected in Factory Stock mode. Changes apply with read-back verification.")
+        ("● Connected and ready", OK, OK_BG, OK_BORDER, "Connected on Stock HE 1.01. Every write is read back to verify.")
     } else {
-        ("● Read-Only Mode", WARN, WARN_BG, WARN_BORDER, "Unverified firmware version. Reading works; enable override below to write.")
+        ("● Read-only mode", WARN, WARN_BG, WARN_BORDER, "Unverified firmware version. Reading works, and you can enable writes below.")
     };
 
     let mut fw = card().min_w(px(280.))
@@ -1996,19 +2041,20 @@ fn general(app: &Leiifa, cx: &mut Cx) -> impl IntoElement {
         let ov = c.override_unverified;
         fw = fw
             .child(row().id("override").gap_3().pt_2().border_t_1().border_color(rgb(LINE_SUBTLE)).cursor_pointer().child(toggle(Some(ov), true)).child(body_text("Allow writes anyway", true)).on_click(cx.listener(move |this, _, _, cx| { this.set_override(!ov); cx.notify(); })))
-            .child(small_text("Enable only if this firmware behaves like HE 1.01. Save a backup first."));
+            .child(small_text("Enable only if this firmware behaves like Stock HE 1.01. Save a backup first."));
     }
 
     let (loaded, feats) = (app.draft().is_some(), app.draft().map(|d| d.features).unwrap_or_default());
-    let feat_defs: [(&str, &str, &str, Topic, bool, fn(&mut Leiifa)); 4] = [
-        ("ft-nkro", "NKRO (All-key rollover)", "On: unlimited simultaneous keys. Off: 6-key rollover for older BIOS or KVM switches.", Topic::Nkro, feats.nkro, |t| t.drafts.edit(|d| d.features.nkro = !d.features.nkro)),
-        ("ft-winlock", "Win Lock", "Disables the Windows key so you can't accidentally tab out of a game (Fn + L-Win).", Topic::WinLock, feats.win_lock, |t| t.drafts.edit(|d| d.features.win_lock = !d.features.win_lock)),
-        ("ft-mac", "Mac Mode", "Switches base layer to Mac Base (swaps Win/Alt and enables Mac Fn shortcuts; Fn + M).", Topic::MacMode, feats.mac_mode, |t| t.drafts.edit(|d| d.features.mac_mode = !d.features.mac_mode)),
-        ("ft-wasd", "WASD / Arrow Swap", "Swaps W, A, S, D with the arrow keys (Fn + R-Shift).", Topic::WasdSwap, feats.wasd_swap, |t| t.drafts.edit(|d| d.features.wasd_swap = !d.features.wasd_swap)),
+    type FeatDef<'a> = (&'a str, &'a str, &'a str, Topic, bool, fn(&mut Leiifa));
+    let feat_defs: [FeatDef<'_>; 4] = [
+        ("ft-nkro", "N-key rollover", "On allows unlimited simultaneous keys. Off uses 6-key rollover for older BIOS or KVM switches.", Topic::Nkro, feats.nkro, |t| t.drafts.edit(|d| d.features.nkro = !d.features.nkro)),
+        ("ft-winlock", "Win Lock", "Disables the Windows key during games. Toggle on the keyboard with Fn + L-Win.", Topic::WinLock, feats.win_lock, |t| t.drafts.edit(|d| d.features.win_lock = !d.features.win_lock)),
+        ("ft-mac", "Mac Mode", "Switches to Mac Base, swaps Win and Alt, and enables Mac shortcuts. Toggle with Fn + M.", Topic::MacMode, feats.mac_mode, |t| t.drafts.edit(|d| d.features.mac_mode = !d.features.mac_mode)),
+        ("ft-wasd", "WASD and arrow swap", "Swaps W, A, S, and D with the arrow keys. Toggle with Fn + R-Shift.", Topic::WasdSwap, feats.wasd_swap, |t| t.drafts.edit(|d| d.features.wasd_swap = !d.features.wasd_swap)),
     ];
     let switches_card = card().min_h(px(0.))
         .child(row().justify_between().gap_2().child(card_title("Keyboard switches", false, true).child(help(app, cx, Topic::KeyboardSwitches, 0))))
-        .child(body_text("Hardware feature switches stored on the keyboard. Edits stay in your draft until Apply changes.", true))
+        .child(body_text("Hardware toggles stored on the keyboard. Edits stay in your draft until you click Apply changes.", true))
         .child(col().gap_2().w_full().children(feat_defs.chunks(2).map(|pair| {
             div().flex().gap_3().w_full().children(pair.iter().map(|&(id, title, desc, topic, on, f)| {
                 div().flex_1().min_w_0().child(feature_switch_row(app, cx, id, title, desc, topic, on, loaded, f))
@@ -2018,10 +2064,10 @@ fn general(app: &Leiifa, cx: &mut Cx) -> impl IntoElement {
     let cur_acc = accent();
     let editing = app.accent_hex_editing.clone();
     let theme_card = card().min_w(px(280.)).min_h(px(200.))
-        .child(card_title("Appearance & Theme", false, true))
-        .child(body_text("Customize the keyboard look and accent colour.", true))
+        .child(card_title("Appearance and theme", false, true))
+        .child(body_text("Customize the keyboard color and app accent color.", true))
         .child(row().justify_between().gap_3().child(caps_label("KEYBOARD LOOK")).child(look_switch(app, "gen", cx)))
-        .child(caps_label("ACCENT COLOUR"))
+        .child(caps_label("ACCENT COLOR"))
         .child(row().justify_between().w_full().children(ACCENT_PRESETS.iter().enumerate().map(|(i, &(_name, hex))| {
             div()
                 .id(("acc-sw", i)).size(px(28.)).flex_none().rounded_full().bg(rgb(hex)).border_2()
@@ -2065,13 +2111,13 @@ fn board_health_card(app: &Leiifa, cx: &mut Cx) -> Div {
     let busy = app.busy() || app.calibrating();
     let Some(st) = &app.libhmk else {
         return panel_box()
-            .child(card_title("Board Health", false, true))
-            .child(body_text("Reading live board sensors…", true));
+            .child(card_title("Board health", false, true))
+            .child(body_text("Reading keyboard sensors...", true));
     };
     let Some(h) = &st.health else {
         return panel_box()
-            .child(card_title("Board Health", false, true))
-            .child(info_box("Live temperature & scan-speed telemetry requires LeiifaMLv2 v2.11 or newer. Update in General Settings → Firmware."));
+            .child(card_title("Board health", false, true))
+            .child(info_box("Live temperature and scan speed require LeiifaMLv2 v2.11 or newer. Update in General settings, then Firmware."));
     };
 
     let temp = h.temp_c();
@@ -2088,22 +2134,22 @@ fn board_health_card(app: &Leiifa, cx: &mut Cx) -> Div {
     let vdda = h.vdda_v();
     let low_power = h.brownout_active || vdda < 3.05;
     let (p_lbl, p_fg, p_bg, p_border) = if low_power {
-        ("Low Power", WARN, WARN_BG, WARN_BORDER)
+        ("Low power", WARN, WARN_BG, WARN_BORDER)
     } else {
         ("Healthy", OK, OK_BG, OK_BORDER)
     };
     let power_val = if h.brownout_active {
-        format!("{vdda:.2} V · Low Power — RGB auto-dimmed")
+        format!("{vdda:.2} V · Low power, RGB dimmed")
     } else if vdda < 3.05 {
-        format!("{vdda:.2} V · Low Power")
+        format!("{vdda:.2} V · Low power")
     } else {
         format!("{vdda:.2} V · Healthy")
     };
 
     let scan_val = match st.measured_scan_hz {
-        Some(hz) if hz.is_finite() && hz > 0.0 => format!("{} Hz (measured)", format_thousands(hz.round() as u64)),
-        _ if app.health_busy => "Measuring…".into(),
-        _ => "Click Refresh to measure".into(),
+        Some(hz) if hz.is_finite() && hz > 0.0 => format!("{} Hz", format_thousands(hz.round() as u64)),
+        _ if app.health_busy => "Measuring...".into(),
+        _ => "Click Refresh reading to measure".into(),
     };
 
     panel_box()
@@ -2111,11 +2157,11 @@ fn board_health_card(app: &Leiifa, cx: &mut Cx) -> Div {
             row()
                 .justify_between()
                 .gap_3()
-                .child(card_title("Board Health", false, true))
+                .child(card_title("Board health", false, true))
                 .child(
                     button(
                         "hmk-health-refresh",
-                        if app.health_busy { "Measuring…" } else { "Refresh Reading" },
+                        if app.health_busy { "Measuring..." } else { "Refresh reading" },
                         !busy && !app.health_busy,
                     )
                     .on_click(cx.listener(|this, _, _, cx| this.refresh_board_health(cx))),
@@ -2127,19 +2173,19 @@ fn board_health_card(app: &Leiifa, cx: &mut Cx) -> Div {
                 .gap_2()
                 .child(status_pill(format!("● {temp_lbl} · {temp:.1} °C"), t_fg, t_bg, t_border))
                 .child(status_pill(format!("● Power: {p_lbl}"), p_fg, p_bg, p_border))
-                .child(small_text("Live sensors inside your keyboard — safe temperatures stay below 55 °C and steady USB power sits near 3.30 V.")),
+                .child(small_text("Live readings from your keyboard. Normal temperatures stay below 55 °C, and steady USB power sits near 3.30 V.")),
         )
         .child(
             col()
                 .w_full()
                 .pt_1()
-                .child(spec_row("Chip Temperature", format!("{temp:.1} °C ({temp_lbl})")))
-                .child(spec_row("Power Rail (3.3 V)", power_val))
-                .child(spec_row("Live Scan Speed", scan_val))
-                .child(spec_row("Processor Speed", format!("{} MHz · Low-power sleep active", h.sysclk_mhz)).border_b_0()),
+                .child(spec_row("Chip temperature", format!("{temp:.1} °C · {temp_lbl}")))
+                .child(spec_row("3.3 V sensor rail", power_val))
+                .child(spec_row("Live scan speed", scan_val))
+                .child(spec_row("Processor speed", format!("{} MHz · Low-power sleep active", h.sysclk_mhz)).border_b_0()),
         )
         .when(h.brownout_active, |d| {
-            d.child(info_box("Your USB port's voltage dipped slightly, so the keyboard gently dimmed its LEDs to keep key presses rock-solid. Plugging directly into a motherboard USB port usually resolves this."))
+            d.child(info_box("USB voltage dipped slightly, so the keyboard dimmed its LEDs to keep key inputs steady. Plugging directly into a motherboard USB port usually fixes this."))
         })
 }
 
@@ -2177,8 +2223,8 @@ fn profile_names_card(app: &Leiifa, cx: &mut Cx) -> Div {
     }));
 
     panel_box()
-        .child(card_title("Profile Names & Icons", false, true).child(help(app, cx, Topic::CustomProfiles, 3)))
-        .child(body_text("Give each onboard profile a friendly name and icon. Saved locally on this PC.", true))
+        .child(card_title("Profile names and icons", false, true).child(help(app, cx, Topic::CustomProfiles, 3)))
+        .child(body_text("Give each onboard profile a custom name and icon. Saved on this PC.", true))
         .child(rows)
 }
 
@@ -2211,21 +2257,21 @@ fn about(app: &Leiifa, cx: &mut Cx) -> impl IntoElement {
 
     let (mode_txt, mode_fg, mode_bg, mode_border) = if is_custom {
         (if is_1k { "● LeiifaMLv2 1 kHz" } else { "● LeiifaMLv2 8 kHz" }, OK, OK_BG, OK_BORDER)
-    } else if is_iap { ("● Bootloader", WARN, WARN_BG, WARN_BORDER) }
-    else if c.connected { ("● Factory Stock", OK, OK_BG, OK_BORDER) }
+    } else if is_iap { ("● Update mode", WARN, WARN_BG, WARN_BORDER) }
+    else if c.connected { ("● Stock HE 1.01", OK, OK_BG, OK_BORDER) }
     else { ("● Offline", MUTED, FIELD, LINE) };
 
     let scan_polling: String = if is_custom {
-        let usb = if is_1k { "1 kHz USB" } else { "8 kHz USB HS" };
+        let usb = if is_1k { "1 kHz USB" } else { "8 kHz USB" };
         if let Some(hz) = app.libhmk.as_ref().and_then(|s| s.measured_scan_hz).filter(|hz| hz.is_finite() && *hz > 0.0) {
             format!("{} Hz Hall · {usb}", format_thousands(hz.round() as u64))
         } else {
-            format!("Zero-Bleed Hall · {usb}")
+            format!("Zero-bleed Hall · {usb}")
         }
     } else if c.connected {
         "4 kHz Hall · 8 kHz USB".into()
     } else {
-        "Zero-Bleed Hall · 8 kHz USB".into()
+        "Zero-bleed Hall · 8 kHz USB".into()
     };
 
     let fw_version = if is_custom {
@@ -2233,7 +2279,7 @@ fn about(app: &Leiifa, cx: &mut Cx) -> impl IntoElement {
             .or_else(|| app.custom_fw_version.as_ref().map(|v| format!("LeiifaMLv2 v{v}")))
             .or_else(|| app.libhmk.as_ref().map(|s| format!("LeiifaMLv2 v{}.{:02}", s.version >> 8, s.version & 0xFF)))
             .unwrap_or_else(|| "LeiifaMLv2".into())
-    } else if is_iap { "Bootloader (IAP)".into() }
+    } else if is_iap { "Update mode".into() }
     else if c.connected { format!("Stock HE {}", c.he_version) }
     else { "Not connected".into() };
 
@@ -2250,7 +2296,7 @@ fn about(app: &Leiifa, cx: &mut Cx) -> impl IntoElement {
                                     .child(mono(format!("v{APP_VERSION}"), 11.0, FontWeight::MEDIUM, BODY).flex_none().px_2().py(px(2.)).rounded_full().bg(rgb(FIELD)).border_1().border_color(rgb(LINE)).whitespace_nowrap())
                                     .child(status_pill(mode_txt, mode_fg, mode_bg, mode_border)),
                             )
-                            .child(txt("Native Hall-Effect Keyboard Studio for MAD60 HE V2", 13.0, FontWeight::NORMAL, MUTED)),
+                            .child(txt("Desktop configurator for the MAD60 HE V2", 13.0, FontWeight::NORMAL, MUTED)),
                     ),
             )
             .child(status_pill("Local · Offline", MUTED, FIELD, LINE)),
@@ -2262,14 +2308,14 @@ fn about(app: &Leiifa, cx: &mut Cx) -> impl IntoElement {
         )
     };
     let specs_grid = div().flex().flex_none().gap_4().w_full()
-        .child(spec_card("Hardware", ("Hardware", "MADLIONS MAD60 HE V2".into()), ("MCU", "Artery AT32F405RCT7".into()), ("Scan / Polling", scan_polling)))
-        .child(spec_card("System", ("Firmware Version", fw_version), ("Profiles", if is_custom { "4 onboard" } else { "1 onboard" }.into()), ("Local Storage", r"%APPDATA%\Leiifa60-HE".into())));
+        .child(spec_card("Hardware", ("Keyboard", "MAD60 HE V2".into()), ("Keyboard chip", "Artery AT32F405RCT7".into()), ("Scan and polling", scan_polling)))
+        .child(spec_card("System", ("Firmware version", fw_version), ("Profiles", if is_custom { "4 onboard" } else { "1 onboard" }.into()), ("Local storage", r"%APPDATA%\Leiifa60-HE".into())));
 
     let shortcut_col = |items: &[(&str, &[&'static str])]| {
         col().flex_1().min_w_0().children(items.iter().enumerate().map(|(i, &(act, keys))| shortcut_row(act, keys, i + 1 == items.len())))
     };
     let shortcuts_card = card().flex_none().flex_basis(Length::Auto).w_full().gap_3()
-        .child(card_title("Keyboard Shortcuts", false, true))
+        .child(card_title("Keyboard shortcuts", false, true))
         .child(
             div().flex().gap_6().w_full()
                 .child(shortcut_col(&[
@@ -2298,7 +2344,7 @@ fn about(app: &Leiifa, cx: &mut Cx) -> impl IntoElement {
             let tile = col()
                 .id(("about-ref", idx)).gap(px(4.)).flex_1().min_w_0().p_3().rounded_lg()
                 .border_1().border_color(rgb(LINE_SUBTLE)).cursor_pointer().hover(|s| s.border_color(rgb(LINE)))
-                .child(row().justify_between().gap_2().child(row().gap_2().min_w_0().child(icon(ic).size(px(14.)).text_color(rgb(accent()))).child(txt(g.title, 12.5, FontWeight::SEMIBOLD, TEXT))).child(txt("→", 11.5, FontWeight::NORMAL, FAINT).flex_none()))
+                .child(row().justify_between().gap_2().child(row().gap_2().min_w_0().child(icon(ic).size(px(14.)).text_color(rgb(accent()))).child(txt(g.title, 12.5, FontWeight::SEMIBOLD, TEXT))).child(txt(">", 11.5, FontWeight::NORMAL, FAINT).flex_none()))
                 .child(txt(g.summary, 11.5, FontWeight::NORMAL, MUTED).line_height(px(16.)))
                 .on_click(cx.listener(move |this, _, _, cx| { this.set_page(target_page); cx.notify(); }));
             fx::hover_bg(tile, format!("about-ref-{idx}"), Some(FIELD), PANEL_HI, true)
@@ -2307,8 +2353,8 @@ fn about(app: &Leiifa, cx: &mut Cx) -> impl IntoElement {
 
     const DOCS: [(&str, &str); 5] = [
         ("Performance", "docs/performance.md"), ("Lighting", "docs/lighting.md"),
-        ("Keymap & Macros", "docs/keymap-and-macros.md"), ("Advanced Keys", "docs/advanced-keys-and-other.md"),
-        ("Firmware Map", "docs/firmware-map.md"),
+        ("Keymap and macros", "docs/keymap-and-macros.md"), ("Advanced keys", "docs/advanced-keys-and-other.md"),
+        ("Firmware map", "docs/firmware-map.md"),
     ];
     let doc_pills = row().gap_2().w_full().children(DOCS.iter().enumerate().map(|(i, &(title, path))| {
         let pill = row()
@@ -2319,8 +2365,8 @@ fn about(app: &Leiifa, cx: &mut Cx) -> impl IntoElement {
             .child(txt("↗", 11.0, FontWeight::NORMAL, FAINT))
             .on_click(cx.listener(move |this, _, _, cx| {
                 if let Some(full) = resolve_doc_path(path) {
-                    if let Err(e) = std::process::Command::new("cmd").args(["/C", "start", ""]).arg(&full).spawn() {
-                        this.toast(true, "Could not open document", vec![format!("{e}")], cx);
+                    if let Err(e) = shell_open_target(&full.to_string_lossy()) {
+                        this.toast(true, "Could not open document", vec![e], cx);
                     }
                 } else {
                     this.toast(true, "Document not found", vec![format!("Could not find {path} next to the app or in the workspace.")], cx);
@@ -2331,7 +2377,7 @@ fn about(app: &Leiifa, cx: &mut Cx) -> impl IntoElement {
     }));
 
     let quick_ref_card = card().flex_none().flex_basis(Length::Auto).w_full().gap_3()
-        .child(card_title("Quick Reference", false, true))
+        .child(card_title("Quick reference", false, true))
         .child(ref_rows)
         .child(col().gap_2().pt_2().border_t_1().border_color(rgb(LINE_SUBTLE)).child(caps_label("LOCAL DOCUMENTATION")).child(doc_pills));
 
@@ -2384,16 +2430,16 @@ fn calibrate_dialog(app: &Leiifa, cx: &mut Cx) -> Stateful<Div> {
     let title = if partial { format!("Calibrate {n} {}?", plural(n, "key", "keys")) } else { "Calibrate all keys?".into() };
     bg.child(
         body.child(card_title(&title, false, true))
-            .child(body_text("Calibration teaches the keyboard where each key rests and where it bottoms out.", false))
+            .child(body_text("Calibration records where each key rests and where it bottoms out.", false))
             .child(
                 col().gap_2().py_1()
-                    .child(step("1", "Press Start. The keys to calibrate turn amber on the keyboard picture."))
-                    .child(step("2", "Press each amber key slowly all the way down, hold it about a second, let go. Do it 2 to 3 times per key. It turns green once it went past 0.5 mm."))
-                    .child(step("3", "Press Finish and save. The keyboard stores what it measured, and this window reads back which keys are calibrated.")),
+                    .child(step("1", "Click Start calibration. The keys to calibrate turn amber on the keyboard."))
+                    .child(step("2", "Press each amber key slowly all the way down, hold for about a second, and release. Repeat 2 to 3 times per key. The key turns green once it passes 0.5 mm."))
+                    .child(step("3", "Click Finish and save. The keyboard stores the measurements, and this app reads back which keys are calibrated.")),
             )
-            .child(info_box("There's no cancel: once it starts, Finish and save is the only way out (it saves what was measured)."))
-            .when(partial, |d| d.child(info_box("Stock firmware calibrates the full board in one pass while tracking your selected keys. Give any unselected keys one full press before saving.")))
-            .when(blocked, |d| d.child(info_box(if !app.conn.connected { "The keyboard isn't connected, so calibration can't start." } else { "This firmware hasn't been checked with this app. Allow writes in General Settings first." })))
+            .child(info_box("There is no cancel button once calibration starts. Click Finish and save to exit and store the measurements."))
+            .when(partial, |d| d.child(info_box("Stock HE 1.01 calibrates the full keyboard in one pass while tracking your selected keys. Give unselected keys one full press before saving.")))
+            .when(blocked, |d| d.child(info_box(if !app.conn.connected { "The keyboard is not connected, so calibration cannot start." } else { "This firmware has not been verified with Leiifa60 HE. Allow writes in General settings first." })))
             .child(
                 row().gap_3().pt_2().child(div().flex_1())
                     .child(button("c-cancel", "Not now", true).on_click(cx.listener(|this, _, _, cx| { this.dialog = None; cx.notify(); })))
@@ -2412,11 +2458,11 @@ fn review_dialog(app: &Leiifa, cx: &mut Cx) -> Stateful<Div> {
         body.child(card_title("Apply these changes?", false, true))
             .child(body_text("The app reads the keyboard first, writes only these values, then reads them back and shows what the keyboard stored.", false))
             .child(col().id("review-list").gap_2().py_2().max_h(px(300.)).overflow_y_scroll().children(changes.iter().map(|ch| bullet_item(ch.text.clone()))))
-            .when(areas.contains(&madctl::draft::Area::SwitchType), |d| d.child(info_box("After Apply, calibrate the keys whose switch changed: Switch Selector → Calibrate.")))
+            .when(areas.contains(&madctl::draft::Area::SwitchType), |d| d.child(info_box("After applying, calibrate any key whose switch changed in Switch selector, then Calibration.")))
             .when(areas.contains(&madctl::draft::Area::CustomColors) && app.draft().is_some_and(|dr| dr.light.effect != Effect::Custom), |d| {
-                d.child(info_box("Your effect is not set to Custom yet. These per-key colours will be saved to the keyboard, and will show once you switch the effect to Custom."))
+                d.child(info_box("Your effect is not set to Custom yet. These per-key colors will save to the keyboard and appear once you switch to Custom."))
             })
-            .when(blocked, |d| d.child(info_box(if !c.connected { "The keyboard isn't connected, so nothing can be written now." } else { "This firmware hasn't been checked with this app. Allow writes in General Settings first." })))
+            .when(blocked, |d| d.child(info_box(if !c.connected { "The keyboard is not connected, so nothing can be written right now." } else { "This firmware has not been verified with Leiifa60 HE. Allow writes in General settings first." })))
             .child(
                 row().gap_3().pt_2()
                     .child(button("d-revert", "Revert all", true).on_click(cx.listener(|this, _, _, cx| { this.revert(); this.dialog = None; cx.notify(); })))
@@ -2484,7 +2530,7 @@ fn firmware_switcher_card(app: &Leiifa, cx: &mut Cx) -> Div {
     let busy = app.busy() || app.calibrating();
     let custom_cand = app.fw_custom_best.as_ref();
     let (stock_found, custom_found) = (app.fw_slot_paths[0].is_some(), custom_cand.is_some());
-    let default_cfg_saved = madctl::iap::app_default_stock_backup_path().is_file();
+    let default_cfg_saved = app.default_stock_backup_exists;
     let flashable = matches!(mode, UsbMode::StockHe101 | UsbMode::CustomLibhmk | UsbMode::DuckBreadIap);
     let (on_stock, on_custom) = (mode == UsbMode::StockHe101, mode == UsbMode::CustomLibhmk);
     let (can_switch_stock, can_switch_custom) = (!busy && stock_found && flashable && !on_stock, !busy && custom_found && flashable);
@@ -2767,7 +2813,7 @@ fn flash_firmware_dialog(app: &Leiifa, cx: &mut Cx) -> Stateful<Div> {
             .child(
                 col().gap_2().p_4().rounded_lg().bg(rgb(PANEL_HI)).border_1().border_color(rgb(LINE))
                     .child(check_row("Firmware file verified", fw_summary))
-                    .when(has_recovery, |d| d.child(check_row("Built-in crash recovery", "Ready — automatically recovers if anything goes wrong.".into())))
+                    .when(has_recovery, |d| d.child(check_row("Built-in crash recovery", "Ready. Automatically recovers if anything goes wrong.".into())))
                     .child(check_row("Power & sleep protection", format!("{power_str} · PC sleep paused during update"))),
             )
             .child(info_box(if is_stock {
@@ -2789,4 +2835,20 @@ fn flash_firmware_dialog(app: &Leiifa, cx: &mut Cx) -> Stateful<Div> {
                     }))),
             ),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_allowed_external_url;
+
+    #[test]
+    fn external_url_allowlist_blocks_injection_and_untrusted_hosts() {
+        assert!(is_allowed_external_url("https://github.com/Leiifa/Leiifa60-HE/releases/latest"));
+        assert!(is_allowed_external_url("https://ko-fi.com/leiifa"));
+        assert!(!is_allowed_external_url("https://github.com/Leiifa/Leiifa60-HE & calc.exe"));
+        assert!(!is_allowed_external_url("https://github.com/a\r\n"));
+        assert!(!is_allowed_external_url("http://github.com/Leiifa/Leiifa60-HE"));
+        assert!(!is_allowed_external_url("https://evil.example/https://github.com/"));
+        assert!(!is_allowed_external_url("cmd.exe"));
+    }
 }

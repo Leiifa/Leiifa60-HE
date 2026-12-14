@@ -248,11 +248,11 @@ export function CurveEditor({
 
         {hasLive ? (
           <StatusPill tone="accent" className="font-mono">
-            In {Math.round((liveInputRaw / 255) * 100)}% → Out {Math.round(liveOutFrac * 100)}%
+            In {Math.round((liveInputRaw / 255) * 100)}% · Out {Math.round(liveOutFrac * 100)}%
           </StatusPill>
         ) : (
           <span className="text-[11.5px] text-muted">
-            Drag P1–P4 handles · Key Travel → Stick Output
+            Drag P1-P4 handles · Key travel to stick output
           </span>
         )}
       </div>
@@ -444,7 +444,7 @@ export function CurveEditor({
                 aria-valuemin={0}
                 aria-valuemax={100}
                 aria-valuenow={outPct}
-                aria-valuetext={`${mmVal} mm -> ${outPct}%`}
+                aria-valuetext={`${mmVal} mm to ${outPct}%`}
                 className={`outline-none focus-visible:outline-none ${
                   disabled ? 'cursor-not-allowed' : 'cursor-grab active:cursor-grabbing'
                 }`}

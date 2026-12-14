@@ -23,6 +23,7 @@ function hex32(v: number): string {
 
 function StockBinVerifierDropzone({
   officialDownloadUrl,
+  expectedSha256,
   expectedSha256Prefix,
   verifiedBin,
   onVerified,
@@ -30,6 +31,7 @@ function StockBinVerifierDropzone({
   compact = false,
 }: {
   officialDownloadUrl: string;
+  expectedSha256?: string;
   expectedSha256Prefix: string;
   verifiedBin: VerifiedLocalBin | null;
   onVerified: (bin: VerifiedLocalBin | null) => void;
@@ -52,6 +54,7 @@ function StockBinVerifierDropzone({
       const bytes = new Uint8Array(buf);
       const res = await verifyFirmwareImage(bytes, {
         expectedKind: 'stock',
+        expectedSha256,
         expectedSha256Prefix,
       });
       if (res.ok) {
@@ -301,6 +304,7 @@ export function FirmwareHub() {
       verifyResult: verifiedStockBin.result,
       verifyOptions: {
         expectedKind: 'stock',
+        expectedSha256: manifest.stock.expectedSha256,
         expectedSha256Prefix: manifest.stock.expectedSha256Prefix,
       },
     });
@@ -450,6 +454,7 @@ export function FirmwareHub() {
                 <StockBinVerifierDropzone
                   title="Verify Official Stock HE 1.01 .bin (Local Recovery Check)"
                   officialDownloadUrl={manifest.stock.officialDownloadUrl}
+                  expectedSha256={manifest.stock.expectedSha256}
                   expectedSha256Prefix={manifest.stock.expectedSha256Prefix}
                   verifiedBin={verifiedStockBin}
                   onVerified={setVerifiedStockBin}
@@ -486,7 +491,7 @@ export function FirmwareHub() {
                 <div>
                   <div className="text-[11px] text-muted">Performance</div>
                   <div className="mt-0.5 font-medium text-ink">
-                    8,237 Hz Hall · 8 kHz USB HS
+                    ~4.0 kHz Hall (4,044 Hz) · 8 kHz USB HS
                   </div>
                 </div>
                 <div className="min-w-0">
@@ -676,6 +681,7 @@ export function FirmwareHub() {
               <StockBinVerifierDropzone
                 title="Drop Stock HE 1.01 .bin"
                 officialDownloadUrl={manifest.stock.officialDownloadUrl}
+                expectedSha256={manifest.stock.expectedSha256}
                 expectedSha256Prefix={manifest.stock.expectedSha256Prefix}
                 verifiedBin={verifiedStockBin}
                 onVerified={setVerifiedStockBin}
@@ -777,7 +783,7 @@ export function FirmwareHub() {
                       if (customStatus?.health) {
                         return `${usb} · ${customStatus.health.sysclkMhz} MHz WFI`;
                       }
-                      return `${usb} · 8,237 Hz Hall`;
+                      return `${usb} · ~4.0 kHz Hall`;
                     })()}
                     mono
                     last
@@ -861,6 +867,7 @@ export function FirmwareHub() {
               <StockBinVerifierDropzone
                 title="Verify Official Stock HE 1.01 .bin Before Reverting"
                 officialDownloadUrl={manifest.stock.officialDownloadUrl}
+                expectedSha256={manifest.stock.expectedSha256}
                 expectedSha256Prefix={manifest.stock.expectedSha256Prefix}
                 verifiedBin={verifiedStockBin}
                 onVerified={setVerifiedStockBin}

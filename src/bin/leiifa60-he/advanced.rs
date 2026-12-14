@@ -136,11 +136,11 @@ fn left_card(app: &Leiifa, cx: &mut Cx) -> Div {
     let enabled = loaded && !full;
 
     const TYPES: [(&str, &str, &str, &str, u8); 5] = [
-        ("adv-rs", "RS", "Rappy Snappy", "Rappy Snappy monitors the 2 selected keys and activates whichever key is pressed down further.", 0),
-        ("adv-socd", "SOCD", "Snappy Tappy (SOCD)", "Snappy Tappy (SOCD Cleaning) monitors the 2 selected keys and activates them based on your chosen priority.", 1),
-        ("adv-dks", "DKS", "Dynamic Keystroke (DKS)", "4 different actions on a single key based on key position. Activate 1 up to 4 bindings on 4 different parts of the key press.", 2),
-        ("adv-mt", "MT", "Mod Tap", "2 different actions on a single key based on press behaviour. Hold the key down for the first action or tap the key for the second action.", 3),
-        ("adv-tgl", "TGL", "Toggle Key", "Lock an action between its on and off state by tapping the key. Activate the normal key behaviour by holding down the key.", 4),
+        ("adv-rs", "RS", "Rappy Snappy", "Monitors 2 keys and activates whichever key is pressed further down.", 0),
+        ("adv-socd", "SOCD", "Snappy Tappy", "Monitors 2 opposing keys and activates them based on your chosen priority.", 1),
+        ("adv-dks", "DKS", "Dynamic Keystroke", "Assigns up to 4 actions to one key across 4 points of key travel.", 2),
+        ("adv-mt", "MT", "Mod Tap", "Assigns 2 actions to one key. Hold the key for the first action, or tap it for the second.", 3),
+        ("adv-tgl", "TGL", "Toggle Key", "Toggles a key on and off with a short tap. Hold the key for normal press behavior.", 4),
     ];
 
     let tiles = TYPES.into_iter().map(|(id, badge_txt, title, desc, kind)| {
@@ -162,9 +162,9 @@ fn left_card(app: &Leiifa, cx: &mut Cx) -> Div {
 
     card()
         .flex_1().min_h(px(360.)).p_5().gap_3()
-        .child(row().justify_between().gap_2().child(card_title("Add Advanced Key", false, true)).child(unverified_badge()))
-        .child(body_text("To create a binding, first select a type of advanced key from the list below. Then follow further instructions.", true))
-        .when(full, |d| d.child(info_box("All 20 advanced-key slots are in use. Delete an existing binding on the right to add a new one.")))
+        .child(row().justify_between().gap_2().child(card_title("Add advanced key", false, true)).child(unverified_badge()))
+        .child(body_text("Select an advanced key type below to start.", true))
+        .when(full, |d| d.child(info_box("All 20 advanced key slots are full. Delete a binding on the right to add a new one.")))
         .child(col().gap(px(10.)).pt_1().w_full().children(tiles))
 }
 
@@ -231,8 +231,8 @@ fn pair_editor(
     cx: &mut Cx,
 ) -> Div {
     let title = match (is_socd, slot.is_some()) {
-        (true, true) => "Edit Snappy Tappy (SOCD)",
-        (true, false) => "New Snappy Tappy (SOCD)",
+        (true, true) => "Edit Snappy Tappy",
+        (true, false) => "New Snappy Tappy",
         (false, true) => "Edit Rappy Snappy",
         (false, false) => "New Rappy Snappy",
     };
@@ -244,14 +244,14 @@ fn pair_editor(
     };
     c = c
         .child(editor_header(title, cx))
-        .child(small_text("Click Key 1 or Key 2 below, then click the key on the keyboard above. Key pairs always apply on Win Base (layer 0)."))
+        .child(small_text("Click Key 1 or Key 2 below, then click a key on the keyboard above. Key pairs apply on Win Base."))
         .child(div().flex().gap_3().w_full().child(pair_slot("adv-p-k1", "KEY 1", key1, 0, cx)).child(pair_slot("adv-p-k2", "KEY 2", key2, 1, cx)));
 
     if is_socd {
         const MODES: [(&str, &str, PairMode); 4] = [
-            ("socd-last", "Last Input", PairMode::SocdLastInput),
-            ("socd-k1", "Key 1 Wins", PairMode::SocdKey1Wins),
-            ("socd-k2", "Key 2 Wins", PairMode::SocdKey2Wins),
+            ("socd-last", "Last input", PairMode::SocdLastInput),
+            ("socd-k1", "Key 1 wins", PairMode::SocdKey1Wins),
+            ("socd-k2", "Key 2 wins", PairMode::SocdKey2Wins),
             ("socd-neu", "Neutral", PairMode::SocdNeutral),
         ];
         c = c.child(caps_label("PRIORITY MODE")).child(
@@ -285,7 +285,7 @@ fn pair_editor(
     c.child(
         row()
             .justify_between().gap_3().p_3().rounded_lg().bg(rgb(FIELD)).border_1().border_color(rgb(LINE_SUBTLE))
-            .child(col().child(txt("Trigger travel", 13.0, FontWeight::SEMIBOLD, TEXT)).child(small_text("0.10 – 3.50 mm (step 0.02 mm)")))
+            .child(col().child(txt("Trigger travel", 13.0, FontWeight::SEMIBOLD, TEXT)).child(small_text("0.10 to 3.50 mm, 0.02 mm step")))
             .child(
                 row().gap_2()
                     .child(step_btn("adv-tr-m10", "-0.10", -0.10, can_dec, cx))
@@ -298,7 +298,7 @@ fn pair_editor(
     .child(
         row()
             .justify_between().p_3().rounded_lg().bg(rgb(FIELD)).border_1().border_color(rgb(LINE_SUBTLE))
-            .child(col().child(txt("Quick trigger (Rapid Trigger)", 13.0, FontWeight::SEMIBOLD, TEXT)).child(small_text("Enable Rapid Trigger behaviour for both keys in the pair.")))
+            .child(col().child(txt("Rapid Trigger", 13.0, FontWeight::SEMIBOLD, TEXT)).child(small_text("Enable Rapid Trigger for both keys in the pair.")))
             .child(div().id("adv-p-rt").cursor_pointer().child(toggle(Some(rapid_trigger), true)).on_click(cx.listener(|this, _, _, cx| {
                 if let Some(AdvEditor::Pair { rapid_trigger, .. }) = &mut this.adv_editor { *rapid_trigger = !*rapid_trigger; }
                 cx.notify();
@@ -366,7 +366,7 @@ fn dks_editor(
                 match ev {
                     DksEvent::None => ("·".into(), false),
                     DksEvent::Tap => ("Tap".into(), true),
-                    DksEvent::HoldUntil(end) => (format!("Hold→{end}"), true),
+                    DksEvent::HoldUntil(end) => (format!("Hold to {end}"), true),
                 }
             };
             row_div = row_div.child(
@@ -400,7 +400,7 @@ fn dks_editor(
     }
 
     let has_any = rows.iter().any(|(code, evs)| *code != 0 && *evs != [DksEvent::None; 4]);
-    c.child(small_text("Click a point cell to cycle: None → Tap → Hold to later point. Travel depths (1.0 / 3.0 mm) are fixed by HE 1.01 firmware."))
+    c.child(small_text("Click a point cell to cycle from None to Tap to Hold. Stock HE 1.01 fixes travel points at 1.0 mm and 3.0 mm."))
         .child(div().flex_1())
         .child(editor_footer(target.is_some() && has_any, cx))
 }
@@ -438,7 +438,7 @@ fn modtap_editor(
         })))
         .child(
             div().flex().gap_3().w_full()
-                .child(act_slot("adv-mt-tap", "TAP ACTION (SHORT PRESS)", tap, 0, cx))
+                .child(act_slot("adv-mt-tap", "TAP ACTION", tap, 0, cx))
                 .child(act_slot("adv-mt-hold", "HOLD ACTION", hold, 1, cx)),
         );
 
@@ -486,7 +486,7 @@ fn modtap_editor(
                 })),
             ),
     )
-    .child(small_text("Mod Tap supports basic keyboard keys (0x04–0xFF) for Tap and Hold."))
+    .child(small_text("Mod Tap supports standard keyboard keys for Tap and Hold."))
     .child(div().flex_1())
     .child(editor_footer(target.is_some() && tap != 0 && hold != 0, cx))
 }
@@ -528,7 +528,7 @@ fn toggle_editor(
         }));
     }
 
-    c.child(info_box("A short press latches the key down; the next short press releases it. Holding the key works like a normal press (firmware timer is fixed at 200 ms)."))
+    c.child(info_box("A short tap latches the key down, and the next short tap releases it. Holding the key past 200 ms works like a normal press."))
         .child(div().flex_1())
         .child(editor_footer(target.is_some() && key != 0, cx))
 }
@@ -678,10 +678,10 @@ fn active_list_card(app: &Leiifa, cx: &mut Cx) -> Div {
 
     let c = card()
         .flex_1().min_h(px(360.)).p_5().gap_3()
-        .child(row().gap_3().child(card_title("Active Advanced Keys", false, true)).child(counter));
+        .child(row().gap_3().child(card_title("Active advanced keys", false, true)).child(counter));
 
     if rows.is_empty() {
-        c.child(body_text("No Advanced Keys configured yet. Select one from the list to add it.", false))
+        c.child(body_text("No advanced keys configured yet. Pick one from the list to add it.", false))
     } else {
         c.child(col().id("adv-active-list").gap_2().w_full().max_h(px(420.)).overflow_y_scroll().children(rows))
     }
@@ -752,7 +752,7 @@ pub fn commit_editor(app: &mut Leiifa, cx: &mut Cx) {
         _ => return,
     }
     if let Err(e) = res {
-        app.toast(true, "Couldn't add advanced key", vec![format!("{e:#}")], cx);
+        app.toast(true, "Could not add advanced key", vec![format!("{e:#}")], cx);
     } else {
         close_adv_editor(app);
     }

@@ -479,6 +479,8 @@ void board_error_handler(void) {
 void board_reset(void) {
 #if defined(MAD60HE_V2_SAFE_BOOT)
   mad60_usb_disconnect_wait_30ms();
+  MAD60_CRASH_COOKIE = 0UL;
+  __DSB();
 #endif
   NVIC_SystemReset();
 }

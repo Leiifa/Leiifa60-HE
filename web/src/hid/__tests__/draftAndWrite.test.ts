@@ -452,6 +452,59 @@ describe('Draft engine: undo/redo/revert, minimal ranged diff, and applyDiff', (
     expect(status.keymaps[2][16]).toBe(0x01);
   });
 
+  it('deleteFnLayer frees onboard macro nodes linked to macro slots on the deleted layer only', () => {
+    const status = demo.getStatus();
+    const headL0 = allocateMacroChain(status.macros, [
+      { keycode: 0x02, action: 2, delay: 10 },
+      { keycode: 0x03, action: 2, delay: 0 },
+    ]);
+    const headL2 = allocateMacroChain(status.macros, [
+      { keycode: 0x04, action: 2, delay: 15 },
+      { keycode: 0x05, action: 2, delay: 15 },
+      { keycode: 0x06, action: 2, delay: 0 },
+    ]);
+    status.advancedKeys[1] = { layer: 0, key: 15, data: { kind: 'macro', head: headL0 } };
+    status.advancedKeys[2] = { layer: 2, key: 16, data: { kind: 'macro', head: headL2 } };
+    expect(countUsedMacroNodes(status.macros)).toBe(5);
+
+    deleteFnLayer(status, 2);
+
+    // Layer 2 macro slot cleared and its 3 nodes freed; Layer 0 macro slot & 2 nodes intact
+    expect(status.advancedKeys[2].data.kind).toBe('none');
+    expect(status.advancedKeys[1].data).toEqual({ kind: 'macro', head: headL0 });
+    expect(countUsedMacroNodes(status.macros)).toBe(2);
+    expect(readMacroChain(status.macros, headL0)).toHaveLength(2);
+    expect(readMacroChain(status.macros, headL2)).toEqual([]);
+  });
+
+  it('validates SP_BOOT (0xD4) in backup keymaps and keeps computeDraftDiff crash-safe while applyDiff rejects SP_BOOT', async () => {
+    const backup = demo.readFullBackup();
+
+    // Factory Fn1 '\' (layer 1, key 27) is allowed
+    const factoryOk = JSON.parse(JSON.stringify(backup));
+    factoryOk.profiles[0].keymaps[1][27] = LIBHMK_KC_SP_BOOT;
+    expect(parseAndValidateLibhmkBackup(factoryOk).ok).toBe(true);
+
+    // Unauthorized SP_BOOT at any other keymap position is rejected
+    const badPos = JSON.parse(JSON.stringify(backup));
+    badPos.profiles[0].keymaps[0][10] = LIBHMK_KC_SP_BOOT;
+    const badRes = parseAndValidateLibhmkBackup(badPos);
+    expect(badRes.ok).toBe(false);
+    expect(badRes.errors.some((e) => e.includes('SP_BOOT'))).toBe(true);
+
+    // computeDraftDiff must not throw during React render even if draft contains SP_BOOT,
+    // while applyDiff strictly rejects writing it
+    const live = demo.getStatus();
+    const tainted = demo.getStatus();
+    tainted.keymaps[0][10] = LIBHMK_KC_SP_BOOT;
+    expect(() => computeDraftDiff(live, tainted)).not.toThrow();
+
+    const transport = new RecordingMockTransport();
+    const client = new LibhmkClient(transport);
+    await expect(applyDiff(client, live, tainted)).rejects.toThrow(/SP_BOOT/);
+    expect(transport.sent).toHaveLength(0);
+  });
+
   it('sends calibration commands 0x04, 0x0F, 0xE8 with exclusive lock on LibhmkClient', async () => {
     const transport = new RecordingMockTransport();
     const client = new LibhmkClient(transport);
@@ -656,5 +709,116 @@ describe('4-Profile LibhmkBackup round-trip, DemoController editing, and localPr
     expect(writeCmds[0][2]).toBe(16); // offset 16
     expect(writeCmds[0][3]).toBe(1); // length 1
     expect(writeCmds[0][4]).toBe(42); // new actuation_point
+  });
+
+  it('restoreFullBackup completes without deadlock when switch_types differ (0xED write inside exclusive lock)', async () => {
+    const demo = new DemoController('custom');
+    const allProfiles = demo.getAllProfileStatuses();
+    const liveSwitchTypes = new Array<number>(61).fill(4);
+
+    const transport = new RecordingMockTransport();
+    transport.handler = (req) => {
+      const cmd = req[0];
+      const rep = new Uint8Array(64);
+      rep[0] = cmd;
+      switch (cmd) {
+        case LIBHMK_CMD.FIRMWARE_VERSION:
+          rep[1] = 0x08;
+          rep[2] = 0x01;
+          break;
+        case LIBHMK_CMD.GET_PROFILE:
+          rep[1] = 0;
+          break;
+        case LIBHMK_CMD.GET_OPTIONS:
+          rep[1] = 0x04;
+          break;
+        case LIBHMK_CMD.GET_KEYMAP:
+          rep.set(allProfiles[req[1]].keymaps[req[2]], 1);
+          break;
+        case LIBHMK_CMD.GET_ACTUATION_MAP: {
+          const p = req[1];
+          const off = req[2];
+          const cnt = Math.min(15, 61 - off);
+          for (let i = 0; i < cnt; i++) {
+            rep.set(encodeActuation(allProfiles[p].actuation[off + i]), 1 + i * 4);
+          }
+          break;
+        }
+        case LIBHMK_CMD.GET_ADVANCED_KEYS: {
+          const p = req[1];
+          const off = req[2] | (req[3] << 8);
+          const raw = new Uint8Array(32 * 12);
+          for (let s = 0; s < 32; s++) raw.set(encodeAdvancedKey(allProfiles[p].advancedKeys[s]), s * 12);
+          const n = Math.min(60, raw.length - off);
+          rep[1] = n;
+          rep.set(raw.subarray(off, off + n), 2);
+          break;
+        }
+        case LIBHMK_CMD.GET_MACROS: {
+          const p = req[1];
+          const off = req[2] | (req[3] << 8);
+          const raw = new Uint8Array(128 * 4);
+          for (let m = 0; m < 128; m++) raw.set(encodeMacroNode(allProfiles[p].macros[m]), m * 4);
+          const n = Math.min(60, raw.length - off);
+          rep[1] = n;
+          rep.set(raw.subarray(off, off + n), 2);
+          break;
+        }
+        case LIBHMK_CMD.GET_GAMEPAD_BUTTONS:
+          rep.set(allProfiles[req[1]].gamepadButtons, 1);
+          break;
+        case LIBHMK_CMD.GET_GAMEPAD_OPTIONS:
+          rep.set(encodeGamepadOptions(allProfiles[req[1]].gamepadOptions), 1);
+          break;
+        case LIBHMK_CMD.RGB_GET_STATE:
+          rep.set(encodeRgbGlobalState(allProfiles[0].rgb!), 1);
+          break;
+        case LIBHMK_CMD.RGB_GET_LAYER:
+          rep.set(encodeRgbLayer(allProfiles[0].rgbLayers[req[1]]), 1);
+          break;
+        case LIBHMK_CMD.RGB_GET_PER_KEY: {
+          const off = req[1];
+          const cnt = req[2];
+          for (let i = 0; i < cnt; i++) {
+            const c = allProfiles[0].rgbPerKey[off + i];
+            rep[1 + i * 3] = c.r;
+            rep[2 + i * 3] = c.g;
+            rep[3 + i * 3] = c.b;
+          }
+          break;
+        }
+        case LIBHMK_CMD.RGB_GET_INDICATORS:
+          rep.set(encodeRgbIndicators(allProfiles[0].indicators!), 1);
+          break;
+        case LIBHMK_CMD.GET_SWITCH_TYPES:
+          rep.set(liveSwitchTypes, 1);
+          break;
+        case LIBHMK_CMD.SET_SWITCH_TYPES:
+          for (let i = 0; i < 61; i++) liveSwitchTypes[i] = req[1 + i];
+          rep[1] = 0;
+          break;
+        case LIBHMK_CMD.GET_HEALTH:
+          rep[0] = LIBHMK_CMD.UNKNOWN;
+          break;
+      }
+      return rep;
+    };
+
+    const client = new LibhmkClient(transport);
+    const modified = buildLibhmkBackupFromProfiles(allProfiles, 0);
+    modified.switch_types = new Array<number>(61).fill(4);
+    modified.switch_types[16] = 3; // W -> Magnetic Jade (3.4 mm)
+    modified.switch_types[29] = 5; // A -> Hejin Amber (4.0 mm)
+    modified.switch_types[30] = 10; // Invalid stock ID -> sanitized to 4
+
+    const restored = await restoreFullBackup(client, modified);
+    const swWrites = transport.sent.filter((pkt) => pkt[0] === LIBHMK_CMD.SET_SWITCH_TYPES);
+    expect(swWrites).toHaveLength(1);
+    expect(swWrites[0][1 + 16]).toBe(3);
+    expect(swWrites[0][1 + 29]).toBe(5);
+    expect(swWrites[0][1 + 30]).toBe(4);
+    expect(restored.switchTypes?.[16]).toBe(3);
+    expect(restored.switchTypes?.[29]).toBe(5);
+    expect(restored.switchTypes?.[30]).toBe(4);
   });
 });

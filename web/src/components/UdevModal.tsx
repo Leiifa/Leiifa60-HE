@@ -47,7 +47,7 @@ export function UdevModal({
         setTimeout(() => setCopiedCmd(false), 1800);
       }
     } catch {
-      setCopyError('Clipboard blocked — select the command and press Ctrl+C');
+      setCopyError('Clipboard blocked. Select the command and press Ctrl+C.');
     }
   };
 
@@ -55,21 +55,21 @@ export function UdevModal({
     <Modal
       open={open}
       onClose={onClose}
-      title="Linux WebHID Permissions & Exclusive Access"
+      title="Linux USB permissions"
       maxWidthClass="max-w-[600px]"
     >
       <div className="flex flex-col gap-4">
-        <InfoBox tone="warn" icon="warning" title="Exclusive HID Access Required">
-          Before connecting or flashing, close the desktop{' '}
-          <code className="font-mono text-ink">leiifa60-he.exe</code> app,{' '}
-          <code className="font-mono text-ink">madctl</code> CLI, and any{' '}
-          <code className="font-mono text-ink">hub.f.gg</code> browser tabs. Only one
-          application can hold the keyboard&apos;s raw HID interface at a time.
+        <InfoBox tone="warn" icon="warning" title="Close other keyboard apps first">
+          Before connecting or flashing, close{' '}
+          <code className="font-mono text-ink">leiifa60-he.exe</code>,{' '}
+          <code className="font-mono text-ink">madctl</code>, and any{' '}
+          <code className="font-mono text-ink">hub.f.gg</code> browser tabs. Only one app can
+          talk to MAD60 HE V2 at a time.
         </InfoBox>
 
         <div className="flex flex-col gap-2">
           <div className="flex items-center justify-between">
-            <CapsLabel>Linux udev Rule (VID 373B: Stock, Custom &amp; Bootloader)</CapsLabel>
+            <CapsLabel>Linux udev rule (VID 373B)</CapsLabel>
             <Button
               size="sm"
               variant="secondary"
@@ -83,20 +83,18 @@ export function UdevModal({
             {udevRule}
           </pre>
           <p className="text-[12px] text-muted">
-            Save to{' '}
+            Save this rule to{' '}
             <code className="font-mono text-body">
               /etc/udev/rules.d/99-mad60he.rules
             </code>{' '}
-            so Chromium can open all three MAD60 HE V2 USB interfaces (
-            <code className="font-mono">373B:1122</code>,{' '}
-            <code className="font-mono">373B:1123</code>,{' '}
-            <code className="font-mono">373B:210D</code>) without root.
+            so Chromium can open MAD60 HE V2 in Stock HE 1.01, LeiifaMLv2, and recovery mode
+            without root.
           </p>
         </div>
 
         <div className="flex flex-col gap-2">
           <div className="flex items-center justify-between">
-            <CapsLabel>One-Line Terminal Install</CapsLabel>
+            <CapsLabel>One-line terminal install</CapsLabel>
             <Button
               size="sm"
               variant="secondary"

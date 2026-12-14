@@ -7,7 +7,7 @@ import {
 } from '@/data/keycodes';
 import { KEY_COUNT, keyByIndex } from '@/layout/keys61';
 import { hexToRgba } from '@/theme/tokens';
-import { useStudio } from '@/state/studioStore';
+import { useStudio, useTelemetry } from '@/state/studioStore';
 import { Keyboard61, type KeyVisualMeta } from '@/components/Keyboard61';
 import {
   Button,
@@ -30,9 +30,9 @@ const GP_DRAG_MIME = 'application/x-leiifa-gamepad-btn';
 type MappingGroupTab = 'sticks-triggers' | 'face-dpad' | 'shoulders-system';
 
 const MAPPING_GROUP_OPTIONS: readonly { value: MappingGroupTab; label: string }[] = [
-  { value: 'sticks-triggers', label: 'Sticks & Triggers' },
-  { value: 'face-dpad', label: 'Face & D-Pad' },
-  { value: 'shoulders-system', label: 'Shoulders & System' },
+  { value: 'sticks-triggers', label: 'Sticks & triggers' },
+  { value: 'face-dpad', label: 'Face & D-pad' },
+  { value: 'shoulders-system', label: 'Shoulders & system' },
 ];
 
 const FACE_BTNS = [1, 2, 3, 4] as const;
@@ -96,8 +96,6 @@ export function GamepadView() {
     clearKeySelection,
     boardFinish,
     accentHex,
-    depthsMm,
-    analogSamples,
     localPrefs,
     isPolling,
     source,
@@ -107,6 +105,7 @@ export function GamepadView() {
     addToast,
     savingDraft,
   } = useStudio();
+  const { depthsMm, analogSamples } = useTelemetry();
 
   const [mappingGroup, setMappingGroup] = useState<MappingGroupTab>('sticks-triggers');
   const [confirmClearAll, setConfirmClearAll] = useState(false);
@@ -182,10 +181,10 @@ export function GamepadView() {
   if (!draft || !gpOptions) {
     return (
       <Card>
-        <CardTitle icon="keyboard">Analog Gamepad</CardTitle>
+        <CardTitle icon="keyboard">Analog gamepad</CardTitle>
         <p className="mt-2 text-[13px] text-muted">
-          Connect in LeiifaMLv2 mode (or Demo Mode) to configure Xbox XInput analog sticks,
-          triggers, and the 4-point response curve.
+          Connect MAD60 HE V2 running LeiifaMLv2 or enter Demo mode to configure Xbox analog
+          sticks, triggers, and the 4-point response curve.
         </p>
       </Card>
     );
@@ -226,8 +225,8 @@ export function GamepadView() {
       d.gamepadButtons[17] = 25;
       d.gamepadButtons[56] = 1;
       d.gamepadButtons[41] = 14;
-    }, 'Applied WASD → Left Stick + Q/E Triggers preset');
-    addToast('ok', 'WASD Stick preset staged', 'W/A/S/D → Left Stick, Q/E → LT/RT, Space → A.');
+    }, 'Applied WASD Left Stick and Q/E triggers preset');
+    addToast('ok', 'WASD stick preset staged', 'W/A/S/D mapped to Left Stick, Q/E to LT/RT, Space to A.');
   };
 
   const handleClearAllClick = () => {
@@ -352,13 +351,13 @@ export function GamepadView() {
         <div className="flex flex-wrap items-center gap-2.5 min-w-0">
           <div className="flex items-center gap-2">
             <span className="text-[14px] font-semibold tracking-[-0.01em] text-ink">
-              Analog Gamepad
+              Analog gamepad
             </span>
             <HelpDot title={gpHelpText} />
           </div>
           <span className="h-4 w-px bg-line-subtle" aria-hidden="true" />
           <span className="text-[12.5px] text-muted truncate">
-            Select keys above to map · Drag any controller button onto a keycap
+            Select keys above to map, or drag a controller button onto a keycap.
           </span>
         </div>
 
@@ -397,9 +396,9 @@ export function GamepadView() {
         <Card className="flex flex-col gap-4">
           <div className="flex items-start justify-between gap-3">
             <div>
-              <h3 className="text-[14.5px] font-semibold text-ink">Enable Gamepad</h3>
+              <h3 className="text-[14.5px] font-semibold text-ink">Enable gamepad</h3>
               <p className="mt-0.5 text-[12.5px] leading-relaxed text-muted">
-                Map magnetic key travel to smooth Xbox XInput sticks and triggers.
+                Map magnetic key travel to Xbox controller sticks and analog triggers.
               </p>
             </div>
             <Switch
@@ -430,7 +429,7 @@ export function GamepadView() {
             />
             <ToggleRow
               label="Override mapped keys"
-              description="Suppress regular key output on mapped controller keys."
+              description="Stop normal key output on keys mapped to controller buttons."
               checked={gpOptions.gamepadOverride}
               disabled={savingDraft}
               onChange={() =>
@@ -441,7 +440,7 @@ export function GamepadView() {
             />
             <ToggleRow
               label="Square joystick gate"
-              description="Allow full (±1.0, ±1.0) diagonals instead of circular clamping."
+              description="Allow full diagonal corners instead of a circular stick boundary."
               checked={gpOptions.squareJoystick}
               disabled={savingDraft}
               onChange={() =>
@@ -452,7 +451,7 @@ export function GamepadView() {
             />
             <ToggleRow
               label="Snappy opposing axes"
-              description="Resolve opposing stick directions in favor of deeper press."
+              description="When opposing stick keys are pressed together, use whichever key is pressed deeper."
               checked={gpOptions.snappyJoystick}
               disabled={savingDraft}
               last
@@ -481,7 +480,7 @@ export function GamepadView() {
               disabled={savingDraft}
               onClick={applyWasdPreset}
             >
-              WASD → Left Stick
+              WASD to Left Stick
             </Button>
             <Button
               variant={confirmClearAll ? 'danger' : 'secondary'}
@@ -490,7 +489,7 @@ export function GamepadView() {
               disabled={savingDraft || boundCount === 0}
               onClick={handleClearAllClick}
             >
-              {confirmClearAll ? 'Confirm Clear All?' : 'Clear All'}
+              {confirmClearAll ? 'Confirm clear all?' : 'Clear all'}
             </Button>
           </div>
         </Card>
@@ -518,7 +517,7 @@ export function GamepadView() {
                 </div>
               }
             >
-              Controller Mapping
+              Controller mapping
             </CardTitle>
 
             {!hasSelection && (
@@ -543,7 +542,7 @@ export function GamepadView() {
 
             {mappingGroup === 'sticks-triggers' && (
               <div className="flex flex-col gap-2">
-                <CapsLabel>Analog Sticks &amp; Triggers</CapsLabel>
+                <CapsLabel>Analog sticks &amp; triggers</CapsLabel>
                 {renderPaletteRow(LSTICK_BTNS)}
                 {renderPaletteRow(RSTICK_BTNS)}
                 <div className="grid grid-cols-2 gap-1.5">
@@ -583,7 +582,7 @@ export function GamepadView() {
 
             {mappingGroup === 'face-dpad' && (
               <div className="flex flex-col gap-2">
-                <CapsLabel>Face Buttons &amp; D-Pad</CapsLabel>
+                <CapsLabel>Face buttons &amp; D-pad</CapsLabel>
                 {renderPaletteRow(FACE_BTNS)}
                 {renderPaletteRow(DPAD_BTNS)}
               </div>
@@ -591,7 +590,7 @@ export function GamepadView() {
 
             {mappingGroup === 'shoulders-system' && (
               <div className="flex flex-col gap-2">
-                <CapsLabel>Shoulders, Stick Clicks &amp; System</CapsLabel>
+                <CapsLabel>Shoulders, stick clicks &amp; system</CapsLabel>
                 {renderPaletteRow(SHOULDER_BTNS)}
                 {renderPaletteRow(SYSTEM_BTNS)}
               </div>
@@ -600,8 +599,8 @@ export function GamepadView() {
 
           {/* Interactive SVG 4-Point Response Curve Card */}
           <Card className="flex flex-col gap-3">
-            <CardTitle subtitle="Maps physical magnetic key travel (0–100%) to analog stick/trigger intensity.">
-              Analog Response Curve
+            <CardTitle subtitle="Maps magnetic key travel from 0 to 100% to stick and trigger output.">
+              Analog response curve
             </CardTitle>
             <CurveEditor
               curve={gpOptions.analogCurve}

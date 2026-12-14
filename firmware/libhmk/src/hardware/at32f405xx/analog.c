@@ -469,6 +469,12 @@ void analog_task(void) {}
 
 uint16_t analog_read(uint8_t key) { return adc_values_bank[adc_read_bank][key]; }
 
+const volatile uint16_t *analog_read_bank_ptr(void) {
+  const uint8_t bank = adc_read_bank;
+  __DMB();
+  return adc_values_bank[bank];
+}
+
 uint32_t analog_frame_count(void) { return adc_frame_seq; }
 
 void analog_get_health(analog_health_t *out) {
@@ -524,7 +530,7 @@ void analog_get_health(analog_health_t *out) {
   out->temp_deci_c = temp_deci_c;
   out->sysclk_mhz = (uint16_t)(system_core_clock / 1000000UL);
   out->brownout_active = (valid && brownout) ? 1U : 0U;
-  out->reserved = 12U;
+  out->reserved = 13U;
   out->frame_seq = adc_frame_seq;
 }
 

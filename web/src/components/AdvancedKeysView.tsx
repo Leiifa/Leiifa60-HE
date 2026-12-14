@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   LIBHMK_LIMITS,
   displayMmFor,
+  freeMacroChain,
   mmToDistFor,
   type LibhmkAdvancedKey,
   type LibhmkAdvancedKeyData,
@@ -9,7 +10,7 @@ import {
 import { HELP_POPOVERS } from '@/data/helpContent';
 import { formatKeycode } from '@/data/keycodes';
 import { KEYS_61, KEY_COUNT, keyByIndex } from '@/layout/keys61';
-import { useStudio } from '@/state/studioStore';
+import { useStudio, useTelemetry } from '@/state/studioStore';
 import { Keyboard61, type KeyVisualMeta } from '@/components/Keyboard61';
 import { Icon, type IconName } from '@/components/Icon';
 import { Button, CapsLabel, Card, CardTitle, HelpDot, InfoBox, StatusPill } from '@/components/ui';
@@ -58,7 +59,7 @@ const MODE_CARDS: readonly {
     icon: 'ak-rs',
     title: 'Rappy Snappy (Rapid Stop)',
     description:
-      'Monitors 2 opposing keys in real time and activates whichever key is pressed deeper.',
+      'Compares 2 opposing keys in real time and activates whichever key is pressed deeper.',
   },
   {
     kind: 'socd',
@@ -66,7 +67,7 @@ const MODE_CARDS: readonly {
     icon: 'ak-socd',
     title: 'Snappy Tappy (SOCD / Null Bind)',
     description:
-      'Resolves simultaneous opposing keys (e.g. A + D) using Last Input, Priority, or Neutral.',
+      'Resolves simultaneous opposing keys such as A and D using Last Input, Priority, or Neutral.',
   },
   {
     kind: 'dks',
@@ -74,7 +75,7 @@ const MODE_CARDS: readonly {
     icon: 'ak-dks',
     title: 'Dynamic Keystroke (DKS)',
     description:
-      'Up to 4 independent bindings across shallow press, bottom-out, shallow release, and top release.',
+      'Binds up to 4 actions across shallow press, bottom-out, shallow release, and top release.',
   },
   {
     kind: 'mt',
@@ -82,7 +83,7 @@ const MODE_CARDS: readonly {
     icon: 'ak-mt',
     title: 'Mod-Tap (MT)',
     description:
-      'Send one keycode on quick tap and a second keycode (e.g. Ctrl/Shift/Fn) when held.',
+      'Sends one key on a quick tap and a second key when held.',
   },
   {
     kind: 'tgl',
@@ -90,7 +91,7 @@ const MODE_CARDS: readonly {
     icon: 'ak-tgl',
     title: 'Toggle Key (TGL)',
     description:
-      'Latch an action held down on tap and release it on the next tap (hold works normally).',
+      'Holds an action down on tap and releases it on the next tap. Holding works normally.',
   },
 ];
 
@@ -173,16 +174,16 @@ function slotDescription(ak: LibhmkAdvancedKey, travelMm: number): string {
     case 'dks': {
       const bound = ak.data.keycodes.filter((c) => c !== 0).map((c) => formatKeycode(c));
       const mm = displayMmFor(ak.data.bottomOutPoint, travelMm).toFixed(2);
-      return `${k1} → ${bound.length > 0 ? bound.join(' / ') : 'No bindings'} (${mm} mm) · ${layerTag}`;
+      return `${k1}: ${bound.length > 0 ? bound.join(' / ') : 'No bindings'} (${mm} mm) · ${layerTag}`;
     }
     case 'tap_hold':
-      return `${k1} → Tap ${formatKeycode(ak.data.tapKeycode)} / Hold ${formatKeycode(
+      return `${k1}: Tap ${formatKeycode(ak.data.tapKeycode)} / Hold ${formatKeycode(
         ak.data.holdKeycode,
       )} (${ak.data.tappingTerm} ms) · ${layerTag}`;
     case 'toggle':
-      return `${k1} → Latch ${formatKeycode(ak.data.keycode)} (${ak.data.tappingTerm} ms) · ${layerTag}`;
+      return `${k1}: Hold ${formatKeycode(ak.data.keycode)} (${ak.data.tappingTerm} ms) · ${layerTag}`;
     case 'macro':
-      return `${k1} → Macro chain #${ak.data.head} · ${layerTag}`;
+      return `${k1}: Macro #${ak.data.head} · ${layerTag}`;
     default:
       return '';
   }
@@ -199,7 +200,6 @@ export function AdvancedKeysView() {
     dirtyKeys,
     boardFinish,
     accentHex,
-    depthsMm,
     localPrefs,
     getTravelMm,
     mutateDraft,
@@ -210,6 +210,7 @@ export function AdvancedKeysView() {
     addToast,
     savingDraft,
   } = useStudio();
+  const { depthsMm } = useTelemetry();
 
   const [activeLayer, setActiveLayer] = useState<number>(0);
   const [editor, setEditor] = useState<AdvEditorState | null>(null);
@@ -376,8 +377,8 @@ export function AdvancedKeysView() {
     } else if (ak.data.kind === 'macro') {
       addToast(
         'warn',
-        'Macro slot edited in Remap & Macros',
-        `Slot #${slotIdx + 1} is an on-key macro binding. Opening Remap & Macros…`,
+        'Macro slot edited in Remap & macros',
+        `Slot #${slotIdx + 1} is an on-key macro binding. Opening Remap & macros...`,
       );
       setActiveTab('remap');
     }
@@ -389,6 +390,10 @@ export function AdvancedKeysView() {
     const badge = removed ? slotBadge(removed.data).title : `Slot #${slotIdx + 1}`;
     mutateDraft(
       (d) => {
+        const cur = d.advancedKeys[slotIdx];
+        if (cur?.data.kind === 'macro') {
+          freeMacroChain(d.macros, cur.data.head);
+        }
         d.advancedKeys[slotIdx] = { layer: 0, key: 0, data: { kind: 'none' } };
       },
       `Removed ${badge} (slot #${slotIdx + 1})`,
@@ -503,10 +508,10 @@ export function AdvancedKeysView() {
   if (!draft) {
     return (
       <Card>
-        <CardTitle icon="advanced">32-Slot Advanced Keys</CardTitle>
+        <CardTitle icon="advanced">Advanced keys</CardTitle>
         <p className="mt-2 text-[13px] text-muted">
-          Connect in LeiifaMLv2 mode (or Demo Mode) to configure Rappy Snappy, SOCD, DKS,
-          Mod-Tap, and Toggle keys.
+          Connect MAD60 HE V2 running LeiifaMLv2 or enter Demo mode to configure Rappy Snappy,
+          SOCD, Dynamic Keystroke, Mod-Tap, and Toggle Key.
         </p>
       </Card>
     );
@@ -539,7 +544,7 @@ export function AdvancedKeysView() {
         <div className="flex flex-wrap items-center gap-2.5 min-w-0">
           <div className="flex items-center gap-2">
             <span className="text-[14px] font-semibold tracking-[-0.01em] text-ink">
-              Advanced Keys
+              Advanced keys
             </span>
             <HelpDot title={advHelpText} />
           </div>
@@ -585,12 +590,12 @@ export function AdvancedKeysView() {
         {!editor ? (
           <Card className="flex flex-col gap-3">
             <CardTitle subtitle="Select an advanced key type below, or click any active binding on the right to edit it.">
-              Add Advanced Key
+              Add advanced key
             </CardTitle>
 
             {isFull && (
               <InfoBox tone="warn" icon="warning" title="All 32 slots are in use">
-                Delete an existing binding on the right before adding a new Advanced Key.
+                Delete an existing binding on the right before adding a new advanced key.
               </InfoBox>
             )}
 
@@ -615,7 +620,7 @@ export function AdvancedKeysView() {
                     </div>
                     <p className="mt-0.5 text-[12px] leading-relaxed text-muted">{m.description}</p>
                   </div>
-                  <span className="text-muted group-hover:text-accent">→</span>
+                  <Icon name="chev-down" size={14} className="-rotate-90 text-muted group-hover:text-accent shrink-0" />
                 </button>
               ))}
             </div>
@@ -672,7 +677,7 @@ export function AdvancedKeysView() {
                         : 'border-[#1E2430] bg-[#0E1116] hover:border-[#272E3D]'
                     }`}
                   >
-                    <CapsLabel>Key 1 (Primary)</CapsLabel>
+                    <CapsLabel>Key 1 (primary)</CapsLabel>
                     <span
                       className={`text-[14px] font-bold ${
                         editor.key1 !== null ? 'text-accent' : 'text-muted'
@@ -690,9 +695,9 @@ export function AdvancedKeysView() {
                     onClick={() =>
                       setEditor({ ...editor, key1: editor.key2, key2: editor.key1 })
                     }
-                    className="self-center px-2.5 font-mono"
+                    className="self-center px-2.5"
                   >
-                    ↔
+                    Swap
                   </Button>
 
                   <button
@@ -704,7 +709,7 @@ export function AdvancedKeysView() {
                         : 'border-[#1E2430] bg-[#0E1116] hover:border-[#272E3D]'
                     }`}
                   >
-                    <CapsLabel>Key 2 (Opposing)</CapsLabel>
+                    <CapsLabel>Key 2 (opposing)</CapsLabel>
                     <span
                       className={`text-[14px] font-bold ${
                         editor.key2 !== null ? 'text-accent' : 'text-muted'
@@ -736,7 +741,7 @@ export function AdvancedKeysView() {
 
                 {editor.kind === 'socd' && (
                   <div className="flex flex-col gap-1.5">
-                    <CapsLabel>Resolution Priority Mode</CapsLabel>
+                    <CapsLabel>Resolution priority mode</CapsLabel>
                     <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
                       {SOCD_MODES.map((m) => {
                         const on = editor.socdBehavior === m.behavior;
@@ -875,7 +880,7 @@ export function AdvancedKeysView() {
                         : 'border-[#1E2430] bg-[#0E1116] hover:border-[#272E3D]'
                     }`}
                   >
-                    <CapsLabel>Tap Action (Short Press)</CapsLabel>
+                    <CapsLabel>Tap action</CapsLabel>
                     <span className="text-[14px] font-semibold text-ink">
                       {editor.mtTapCode ? formatKeycode(editor.mtTapCode) : 'Click to choose'}
                     </span>
@@ -896,7 +901,7 @@ export function AdvancedKeysView() {
                         : 'border-[#1E2430] bg-[#0E1116] hover:border-[#272E3D]'
                     }`}
                   >
-                    <CapsLabel>Hold Action (Modifier / Layer)</CapsLabel>
+                    <CapsLabel>Hold action</CapsLabel>
                     <span className="text-[14px] font-semibold text-ink">
                       {editor.mtHoldCode ? formatKeycode(editor.mtHoldCode) : 'Click to choose'}
                     </span>
@@ -1037,7 +1042,7 @@ export function AdvancedKeysView() {
                       : 'border-[#1E2430] bg-[#0E1116] hover:border-[#272E3D]'
                   }`}
                 >
-                  <CapsLabel>Key to Latch on Tap</CapsLabel>
+                  <CapsLabel>Key to hold on tap</CapsLabel>
                   <span className="text-[14px] font-semibold text-ink">
                     {editor.tglCode ? formatKeycode(editor.tglCode) : 'Click to choose'}
                   </span>
@@ -1055,8 +1060,8 @@ export function AdvancedKeysView() {
                 )}
 
                 <p className="border-t border-[#1E2430] pt-3 text-[12px] leading-relaxed text-muted">
-                  A short press latches the key down; the next short press releases it. Holding the
-                  key past {editor.tglTermMs} ms acts like a normal hold-and-release press.
+                  A short press holds the key down. The next short press releases it. Holding past{' '}
+                  {editor.tglTermMs} ms acts like a normal hold and release.
                 </p>
               </div>
             )}
@@ -1067,7 +1072,7 @@ export function AdvancedKeysView() {
                 Cancel
               </Button>
               <Button variant="primary" icon="check" disabled={!canSaveEditor} onClick={commitEditor}>
-                {editor.editSlot !== null ? 'Update Slot in Draft' : 'Save to Draft'}
+                {editor.editSlot !== null ? 'Update slot in draft' : 'Save to draft'}
               </Button>
             </div>
           </Card>
@@ -1076,7 +1081,7 @@ export function AdvancedKeysView() {
         {/* RIGHT CARD: 32-Slot Active Advanced Keys Manager */}
         <Card className="flex flex-col gap-3">
           <div className="flex items-center justify-between gap-2">
-            <CardTitle>Active Advanced Keys</CardTitle>
+            <CardTitle>Active advanced keys</CardTitle>
             <StatusPill
               tone={isFull ? 'warn' : usedCount > 0 ? 'accent' : 'neutral'}
               dot={false}
@@ -1106,7 +1111,7 @@ export function AdvancedKeysView() {
           {/* Slot List */}
           {activeSlots.length === 0 ? (
             <div className="py-8 text-center">
-              <p className="text-[13px] font-medium text-body">No Advanced Keys configured yet.</p>
+              <p className="text-[13px] font-medium text-body">No advanced keys configured yet.</p>
               <p className="mt-1 text-[12px] text-muted">
                 Select one from the list on the left to add it.
               </p>
@@ -1204,8 +1209,8 @@ export function AdvancedKeysView() {
           )}
 
           <div className="border-t border-[#1E2430] pt-2.5 text-[11.5px] text-muted">
-            All {KEYS_61.length} keys share up to 32 active slots per profile (including on-key
-            macros). Edits stay in Draft until Save.
+            All {KEYS_61.length} keys share 32 active slots per profile, including on-key macros.
+            Edits stay in your draft until you save.
           </div>
         </Card>
       </div>

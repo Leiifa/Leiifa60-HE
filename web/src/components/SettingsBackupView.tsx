@@ -58,6 +58,7 @@ export function SettingsBackupView() {
     refreshBoardHealth,
     exportCustomBackup,
     loadCustomBackupIntoDraft,
+    restoreCustomBackupToKeyboard,
     setReviewModalOpen,
     setActiveTab,
     addToast,
@@ -80,6 +81,9 @@ export function SettingsBackupView() {
   const [importFileName, setImportFileName] = useState<string | null>(null);
   const [importPreview, setImportPreview] = useState<LibhmkBackupValidationResult | null>(null);
   const [restoreLocalPrefs, setRestoreLocalPrefs] = useState(true);
+  const [restoringAllProfiles, setRestoringAllProfiles] = useState(false);
+  const [restoreAllStatus, setRestoreAllStatus] = useState<string | null>(null);
+  const [confirmRestoreAll, setConfirmRestoreAll] = useState(false);
   const [confirmResetProfile, setConfirmResetProfile] = useState(false);
   const [confirmDuplicateDst, setConfirmDuplicateDst] = useState<number | null>(null);
   const [confirmSwitchProfile, setConfirmSwitchProfile] = useState<number | null>(null);
@@ -105,6 +109,12 @@ export function SettingsBackupView() {
     return () => window.clearTimeout(timer);
   }, [confirmSwitchProfile, isDirty]);
 
+  useEffect(() => {
+    if (!confirmRestoreAll) return;
+    const timer = window.setTimeout(() => setConfirmRestoreAll(false), 4000);
+    return () => window.clearTimeout(timer);
+  }, [confirmRestoreAll]);
+
   const applyCustomHex = () => {
     const clean = hexInput.trim().startsWith('#') ? hexInput.trim() : `#${hexInput.trim()}`;
     if (!/^#[0-9A-Fa-f]{6}$/.test(clean)) {
@@ -116,7 +126,7 @@ export function SettingsBackupView() {
     const upper = clean.toUpperCase();
     if (!isAccentContrastSafe(upper)) {
       const ratio = contrastRatio(upper, COLORS.panel);
-      const warning = `Too dark (${ratio.toFixed(1)}:1) — choose a brighter accent (≥ 4.5:1 contrast).`;
+      const warning = `Too dark (${ratio.toFixed(1)}:1). Choose a brighter accent (at least 4.5:1 contrast).`;
       setHexContrastError(warning);
       return;
     }
@@ -156,6 +166,27 @@ export function SettingsBackupView() {
     if (!importPreview?.ok || !importPreview.backup) return;
     loadCustomBackupIntoDraft(importPreview.backup, restoreLocalPrefs);
     setReviewModalOpen(true);
+  };
+
+  const handleRestoreAllFourProfiles = async () => {
+    if (!importPreview?.ok || !importPreview.backup || restoringAllProfiles || savingDraft) return;
+    if (!confirmRestoreAll) {
+      setConfirmRestoreAll(true);
+      return;
+    }
+    setConfirmRestoreAll(false);
+    setRestoringAllProfiles(true);
+    setRestoreAllStatus('Starting 4-profile restore…');
+    try {
+      await restoreCustomBackupToKeyboard(
+        importPreview.backup,
+        restoreLocalPrefs,
+        (msg) => setRestoreAllStatus(msg),
+      );
+    } finally {
+      setRestoringAllProfiles(false);
+      setRestoreAllStatus(null);
+    }
   };
 
   const handleDuplicate = async (dst: number) => {
@@ -229,7 +260,7 @@ export function SettingsBackupView() {
   const healthPowerVal =
     boardHealth && healthVddaV !== null
       ? boardHealth.brownoutActive
-        ? `${healthVddaV.toFixed(2)} V · Low Power — RGB auto-dimmed`
+        ? `${healthVddaV.toFixed(2)} V · Low Power (RGB auto-dimmed)`
         : healthVddaV < 3.05
           ? `${healthVddaV.toFixed(2)} V · Low Power`
           : `${healthVddaV.toFixed(2)} V · Healthy`
@@ -338,7 +369,7 @@ export function SettingsBackupView() {
                     if (!isAccentContrastSafe(clean)) {
                       const ratio = contrastRatio(clean, COLORS.panel);
                       setHexContrastError(
-                        `Too dark (${ratio.toFixed(1)}:1) — choose a brighter accent (≥ 4.5:1 contrast).`,
+                        `Too dark (${ratio.toFixed(1)}:1). Choose a brighter accent (at least 4.5:1 contrast).`,
                       );
                     } else {
                       setHexContrastError(null);
@@ -820,7 +851,7 @@ export function SettingsBackupView() {
                 Power: {healthLowPower ? 'Low Power' : 'Healthy'}
               </StatusPill>
               <span className="text-[12px] text-muted">
-                Live sensors inside your keyboard — safe temperatures stay below 55 °C and steady
+                Live sensors inside your keyboard. Safe temperatures stay below 55 °C and steady
                 USB power sits near 3.30 V.
               </span>
             </div>
@@ -1022,19 +1053,38 @@ export function SettingsBackupView() {
                       </label>
                     )}
 
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                      <span className="text-[11.5px] text-muted">
-                        Loads into Draft and opens Change Review Modal before writing.
-                      </span>
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        icon="check"
-                        disabled={!isCustom || savingDraft}
-                        onClick={handleLoadBackupIntoDraft}
-                      >
-                        Load into Draft & Review Changes
-                      </Button>
+                    <div className="flex flex-col gap-2.5 pt-1">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11.5px] text-muted">
+                          {restoringAllProfiles
+                            ? restoreAllStatus ?? 'Restoring all 4 profiles to keyboard…'
+                            : 'Load just the active profile into Draft for review, or write all 4 profiles directly to flash.'}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-end gap-2">
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          icon="check"
+                          disabled={!isCustom || savingDraft || restoringAllProfiles}
+                          onClick={handleLoadBackupIntoDraft}
+                        >
+                          Load Active Profile into Draft
+                        </Button>
+                        <Button
+                          variant={confirmRestoreAll ? 'danger' : 'primary'}
+                          size="sm"
+                          icon="backup"
+                          disabled={!isCustom || savingDraft || restoringAllProfiles}
+                          onClick={() => void handleRestoreAllFourProfiles()}
+                        >
+                          {restoringAllProfiles
+                            ? restoreAllStatus ?? 'Restoring…'
+                            : confirmRestoreAll
+                              ? 'Confirm Restore All 4 Profiles?'
+                              : 'Restore All 4 Profiles to Keyboard'}
+                        </Button>
+                      </div>
                     </div>
                   </>
                 )

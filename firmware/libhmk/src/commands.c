@@ -63,6 +63,20 @@ static bool command_write_staged_advanced_key(void) {
   if (profile >= NUM_PROFILES || key_index >= NUM_ADVANCED_KEYS)
     return false;
 
+  const advanced_key_t *ak = &staged_buffer.data.advanced_key;
+  if (ak->type >= AK_TYPE_COUNT)
+    return false;
+  if (ak->type != AK_TYPE_NONE) {
+    if (ak->layer >= NUM_LAYERS || ak->key >= NUM_KEYS)
+      return false;
+    if (ak->type == AK_TYPE_NULL_BIND &&
+        ak->null_bind.secondary_key >= NUM_KEYS)
+      return false;
+    if (ak->type == AK_TYPE_MACRO && ak->macro.head != MACRO_NODE_NONE &&
+        ak->macro.head >= NUM_MACRO_NODES)
+      return false;
+  }
+
   if (profile == eeconfig->current_profile)
     advanced_key_clear();
 
@@ -95,6 +109,11 @@ static bool command_write_staged_macro(void) {
   const uint8_t node_id = staged_buffer.offset / sizeof(macro_node_t);
 
   if (profile >= NUM_PROFILES || node_id >= NUM_MACRO_NODES)
+    return false;
+
+  const macro_node_t *node = &staged_buffer.data.macro_node;
+  if (node->action >= MACRO_ACTION_COUNT ||
+      (node->next != MACRO_NODE_NONE && node->next >= NUM_MACRO_NODES))
     return false;
 
   if (profile == eeconfig->current_profile)
@@ -476,6 +495,7 @@ static bool command_process(void) {
     const command_in_tick_rate_t *p = &in->tick_rate;
 
     COMMAND_VERIFY(p->profile < NUM_PROFILES);
+    COMMAND_VERIFY(p->tick_rate > 0U);
 
     success = EECONFIG_WRITE(profiles[p->profile].tick_rate, &p->tick_rate);
     break;

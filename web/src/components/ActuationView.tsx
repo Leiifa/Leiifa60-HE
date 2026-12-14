@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { KEYS_61 } from '@/layout/keys61';
 import { displayMmFor, mmToDistFor } from '@/hid';
-import { useStudio } from '@/state/studioStore';
+import { useStudio, useTelemetry } from '@/state/studioStore';
 import { Keyboard61, type KeyVisualMeta } from './Keyboard61';
 import {
   Button,
@@ -34,7 +34,6 @@ export function ActuationView() {
   const {
     source,
     draft,
-    depthsMm,
     dirtyKeys,
     mutateDraft,
     selectedKeys,
@@ -52,6 +51,7 @@ export function ActuationView() {
     demoKeyPressStart,
     demoKeyPressEnd,
   } = useStudio();
+  const { depthsMm } = useTelemetry();
 
   const isDemo = source === 'demo';
   const [splitRt, setSplitRt] = useState(false);
@@ -100,10 +100,9 @@ export function ActuationView() {
 
   if (!draft) {
     return (
-      <InfoBox tone="neutral" icon="info" title="LeiifaMLv2 Mode Required">
-        Connect in LeiifaMLv2 mode (
-        <code className="font-mono">373B:1123</code>) to edit per-key actuation and Rapid
-        Trigger settings.
+      <InfoBox tone="neutral" icon="info" title="LeiifaMLv2 mode required">
+        Connect MAD60 HE V2 running LeiifaMLv2 to edit per-key actuation and Rapid Trigger
+        settings.
       </InfoBox>
     );
   }
@@ -290,7 +289,7 @@ export function ActuationView() {
           </span>
           <span className="h-4 w-px bg-[#232938]" aria-hidden="true" />
           <span className="text-[12.5px] text-muted truncate">
-            Click or drag keys above to toggle · Shift+Click selects range
+            Click or drag keys above to toggle. Shift+Click selects a range.
           </span>
         </div>
 
@@ -340,7 +339,7 @@ export function ActuationView() {
         <Card className="flex flex-col gap-4">
           <div className="flex items-center justify-between gap-2">
             <h2 className="font-display text-[14.5px] font-semibold text-ink">
-              Set Actuation Point
+              Actuation point
             </h2>
             <span className="rounded-full border border-line bg-field px-2.5 py-0.5 font-mono text-[11px] text-muted">
               {!hasSelection ? 'No keys selected' : `${targets.length} selected`}
@@ -348,7 +347,7 @@ export function ActuationView() {
           </div>
 
           <p className="text-[12.5px] leading-relaxed text-muted">
-            Customize the exact distance a key must travel before registering a keypress.
+            Set how far a key must travel before it registers a press.
           </p>
 
           <div className={`flex flex-col gap-2.5 ${!hasSelection ? 'opacity-45' : ''}`}>
@@ -393,7 +392,7 @@ export function ActuationView() {
           </div>
 
           <div className="flex flex-col gap-1.5">
-            <CapsLabel>Quick Stops</CapsLabel>
+            <CapsLabel>Quick stops</CapsLabel>
             <div className="flex flex-wrap gap-1.5">
               {[0.1, 0.3, 0.4, 0.8, 1.2, 1.6, 2.2].map((v) => {
                 if (v > minTravel) return null;
@@ -418,8 +417,7 @@ export function ActuationView() {
           </div>
 
           <p className="mt-auto border-t border-line-subtle pt-3 text-[11.5px] text-muted">
-            LeiifaMLv2 runs zero-deadband
-            8.2 kHz Hall scanning across full switch travel.
+            LeiifaMLv2 scans all 61 key sensors at 4,044 Hz across full switch travel.
           </p>
         </Card>
 
@@ -533,7 +531,7 @@ export function ActuationView() {
             </div>
           )}
 
-          {/* Continuous Rapid Trigger — flat hairline footer row */}
+          {/* Continuous Rapid Trigger footer row */}
           <div className="mt-auto flex items-center justify-between gap-3 border-t border-line-subtle pt-3">
             <div>
               <div className="flex items-center gap-1.5 text-[12.5px] font-semibold text-ink">
@@ -541,7 +539,7 @@ export function ActuationView() {
                 Continuous RT
               </div>
               <div className="text-[11.5px] text-muted">
-                Stays armed until full 0.00 mm release
+                Stays active until full 0.00 mm release
               </div>
             </div>
             <Switch
@@ -554,14 +552,14 @@ export function ActuationView() {
           </div>
         </Card>
 
-        {/* Visual Feedback Live Depth Meter (matches desktop-real-actuation.png) */}
+        {/* Live Depth Meter */}
         <Card className="flex flex-col gap-3">
           <h2 className="font-display text-[14.5px] font-semibold text-ink">
-            Visual Feedback
+            Live depth meter
           </h2>
 
           <p className="text-[12.5px] text-muted">
-            Press any key on your keyboard to see live travel against actuation.
+            Press any key on your keyboard to compare live depth against its actuation line.
           </p>
 
           <div className="flex flex-1 items-center justify-center gap-6 py-2">
@@ -602,12 +600,12 @@ export function ActuationView() {
               </div>
               <SpecRow
                 label="Threshold"
-                value={meterAct !== null ? `${meterAct.toFixed(2)} mm` : '–'}
+                value={meterAct !== null ? `${meterAct.toFixed(2)} mm` : '-'}
                 mono
               />
               <SpecRow
                 label="Travel"
-                value={meterKey ? `${meterTravel.toFixed(1)} mm` : '–'}
+                value={meterKey ? `${meterTravel.toFixed(1)} mm` : '-'}
                 mono
                 last
               />

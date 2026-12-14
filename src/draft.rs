@@ -1088,13 +1088,13 @@ fn check_draft_advanced_room(p: &Perf, layer: Layer, row: u8, col: u8) -> Result
 fn alloc_draft_key_slot(
     p: &Perf,
     layer: Layer,
-    row: u8,
-    col: u8,
+    pos: (u8, u8),
     label: &str,
     kind: fn(AdvancedRef) -> Option<u8>,
     first: u8,
     last: u8,
 ) -> Result<u8> {
+    let (row, col) = pos;
     ensure!(is_real_key(proto::key_index(row as usize, col as usize)), "refusing to place {label} on empty slot ({row}, {col})");
     check_draft_advanced_room(p, layer, row, col)?;
     pick_draft_slot(p, layer, row, col, kind, first, last)
@@ -1106,7 +1106,7 @@ pub fn set_dks_on_key(p: &mut Perf, layer: Layer, row: u8, col: u8, dks: Dks) ->
         ensure!(b.status & !DKS_STATUS_MASK == 0, "DKS status uses bits above bit 9");
         keymap::check_writable(b.keycode)?;
     }
-    let slot = alloc_draft_key_slot(p, layer, row, col, "DKS", |r| if let AdvancedRef::Dks(s) = r { Some(s) } else { None }, 0, DKS_SLOTS - 1)?;
+    let slot = alloc_draft_key_slot(p, layer, (row, col), "DKS", |r| if let AdvancedRef::Dks(s) = r { Some(s) } else { None }, 0, DKS_SLOTS - 1)?;
     p.dks.insert(slot, dks);
     p.keymap.set(layer, row, col, advanced::dks_keycode(slot));
     prune_unreferenced_slots(p);
@@ -1117,7 +1117,7 @@ pub fn set_dks_on_key(p: &mut Perf, layer: Layer, row: u8, col: u8, dks: Dks) ->
 pub fn set_mt_on_key(p: &mut Perf, layer: Layer, row: u8, col: u8, mt: HoldTap) -> Result<u8> {
     ensure!(mt.tap <= 0xFF && mt.hold <= 0xFF, "Mod Tap keys must be basic keycodes (0x00..=0xFF)");
     ensure!((MT_HOLD_MS_MIN..=MT_HOLD_MS_MAX).contains(&mt.hold_ms), "Mod Tap hold time must be {MT_HOLD_MS_MIN}..={MT_HOLD_MS_MAX} ms");
-    let slot = alloc_draft_key_slot(p, layer, row, col, "Mod Tap", |r| if let AdvancedRef::Mt(s) = r { Some(s) } else { None }, 0, MT_LAST)?;
+    let slot = alloc_draft_key_slot(p, layer, (row, col), "Mod Tap", |r| if let AdvancedRef::Mt(s) = r { Some(s) } else { None }, 0, MT_LAST)?;
     p.tap_dance.insert(slot, TapDance { tap: mt.tap, hold: mt.hold, timer_ms: mt.hold_ms });
     p.keymap.set(layer, row, col, advanced::tap_dance_keycode(slot));
     prune_unreferenced_slots(p);
@@ -1127,7 +1127,7 @@ pub fn set_mt_on_key(p: &mut Perf, layer: Layer, row: u8, col: u8, mt: HoldTap) 
 /// Bind or update a Toggle Key (TGL) on `(layer, row, col)` in the draft.
 pub fn set_tgl_on_key(p: &mut Perf, layer: Layer, row: u8, col: u8, tgl: Toggle) -> Result<u8> {
     keymap::check_writable(tgl.key)?;
-    let slot = alloc_draft_key_slot(p, layer, row, col, "Toggle Key", |r| if let AdvancedRef::Tgl(s) = r { Some(s) } else { None }, TGL_FIRST, TGL_LAST)?;
+    let slot = alloc_draft_key_slot(p, layer, (row, col), "Toggle Key", |r| if let AdvancedRef::Tgl(s) = r { Some(s) } else { None }, TGL_FIRST, TGL_LAST)?;
     p.tap_dance.insert(slot, TapDance { tap: tgl.key, hold: 0, timer_ms: TGL_TIMER_MS });
     p.keymap.set(layer, row, col, advanced::tap_dance_keycode(slot));
     prune_unreferenced_slots(p);
@@ -1206,7 +1206,7 @@ pub fn set_switch_type(p: &mut Perf, keys: &[usize], t: u8) {
     }
     let lim = TravelLimits::for_switch(t, p.competitive);
     for &i in keys {
-        if i >= p.switch_types.len() {
+        if i >= p.switch_types.len() || !is_real_key(i) {
             continue;
         }
         p.switch_types[i] = t;
@@ -2615,5 +2615,20 @@ mod tests {
         for a in [Area::Keymap, Area::Macros, Area::Dks, Area::TapDance, Area::KeyPairs, Area::Features] {
             assert!(!a.write_verified(), "{a:?} must remain NOT YET VERIFIED");
         }
+    }
+
+    #[test]
+    fn set_switch_type_ignores_empty_matrix_slots() {
+        let mut p = sample();
+        let (empty_r, empty_c) = EMPTY_POSITIONS[0];
+        let empty_idx = proto::key_index(empty_r as usize, empty_c as usize);
+        let real_idx = proto::key_index(0, 0); // Esc
+        let orig_empty = p.switch_types[empty_idx];
+        assert_ne!(orig_empty, 5);
+
+        set_switch_type(&mut p, &[empty_idx, real_idx], 5);
+
+        assert_eq!(p.switch_types[empty_idx], orig_empty, "empty matrix slot must not be modified");
+        assert_eq!(p.switch_types[real_idx], 5, "real key switch type should update");
     }
 }
