@@ -6,8 +6,8 @@ Leiifa60 HE is an open-source firmware and configurator suite for the MADLIONS M
   <a href="https://github.com/Leiifa/Leiifa60-HE/releases/latest/download/Leiifa60-HE-v2.13-Windows-x64.zip">
     <img src="https://img.shields.io/badge/Download%20Desktop%20App-Windows%20(.zip)-F3D660?style=for-the-badge&logo=windows&logoColor=1A1A1A" alt="Download Desktop App for Windows (ZIP)" />
   </a>
-  <a href="https://leiifa.pages.dev">
-    <img src="https://img.shields.io/badge/Open%20Web%20App-leiifa.pages.dev-1D222D?style=for-the-badge&logo=googlechrome&logoColor=F2F4F8" alt="Open Web App at leiifa.pages.dev" />
+  <a href="https://keyboard.leiifa.tech">
+    <img src="https://img.shields.io/badge/Open%20Web%20App-keyboard.leiifa.tech-1D222D?style=for-the-badge&logo=googlechrome&logoColor=F2F4F8" alt="Open Web App at keyboard.leiifa.tech" />
   </a>
   <a href="https://ko-fi.com/leiifa">
     <img src="https://img.shields.io/badge/Support%20on-Ko--fi-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=FFFFFF" alt="Support on Ko-fi" />
@@ -16,7 +16,7 @@ Leiifa60 HE is an open-source firmware and configurator suite for the MADLIONS M
 
 <p align="center">
   <a href="https://github.com/Leiifa/Leiifa60-HE/releases/latest">All Downloads &amp; Releases</a> |
-  <a href="https://leiifa.pages.dev">Launch Leiifa60 HE Web</a> |
+  <a href="https://keyboard.leiifa.tech">Launch Leiifa60 HE Web</a> |
   <a href="https://ko-fi.com/leiifa">Support on Ko-fi</a>
 </p>
 
@@ -28,7 +28,7 @@ Leiifa60 HE is an open-source firmware and configurator suite for the MADLIONS M
 
 ## Choose an app
 
-- **Leiifa60 HE Web runs in the browser on Windows, Linux, and macOS.** Open [leiifa.pages.dev](https://leiifa.pages.dev) in Chrome, Edge, Brave, or Opera and connect your MAD60 HE V2. It requires no installation, includes every setting available in the Windows app, and offers a Demo Mode that works without a connected keyboard.
+- **Leiifa60 HE Web runs in the browser on Windows, Linux, and macOS.** Open [keyboard.leiifa.tech](https://keyboard.leiifa.tech) in Chrome, Edge, Brave, or Opera and connect your MAD60 HE V2. It requires no installation, includes every setting available in the Windows app, and offers a Demo Mode that works without a connected keyboard.
 - **Leiifa60 HE runs offline on 64-bit Windows 10 and 11.** Download [`Leiifa60-HE-v2.13-Windows-x64.zip`](https://github.com/Leiifa/Leiifa60-HE/releases/latest/download/Leiifa60-HE-v2.13-Windows-x64.zip). The portable archive embeds the verified LeiifaMLv2 v2.13 firmware inside `leiifa60-he.exe`, includes local help guides, and checks GitHub for updates only when you request a check.
 
 Linux and macOS users should use Leiifa60 HE Web in a Chromium browser because the native desktop app builds for Windows only.
@@ -130,15 +130,15 @@ In the table above, `us` means microseconds, `um` means micrometers, ADC is the 
 ### Leiifa60 HE Web on Windows, Linux, and macOS
 
 1. Close `hub.f.gg` and `leiifa60-he.exe` so only one program accesses the keyboard over USB.
-2. On Linux, open [leiifa.pages.dev](https://leiifa.pages.dev), click the Linux USB help link on the landing screen, and run the single `udev` command for vendor ID `373b`. Unplug and reconnect the keyboard once after running it.
-3. Open [leiifa.pages.dev](https://leiifa.pages.dev) in Chrome, Edge, Brave, or Opera. Firefox and Safari do not support WebHID.
+2. On Linux, open [keyboard.leiifa.tech](https://keyboard.leiifa.tech), click the Linux USB help link on the landing screen, and run the single `udev` command for vendor ID `373b`. Unplug and reconnect the keyboard once after running it.
+3. Open [keyboard.leiifa.tech](https://keyboard.leiifa.tech) in Chrome, Edge, Brave, or Opera. Firefox and Safari do not support WebHID.
 4. Plug in your MAD60 HE V2, click **Connect Keyboard**, pick the keyboard in the browser popup, and click **Connect**.
 
 ### Leiifa60 HE on Windows
 
 1. Click the **Download Desktop App** badge at the top of this page, or download `Leiifa60-HE-v2.13-Windows-x64.zip` from the [Latest Release](https://github.com/Leiifa/Leiifa60-HE/releases/latest) page. Ignore GitHub's `Source code` archives.
 2. Right-click the `.zip` file, click **Extract All...**, and unpack it to a regular folder such as Documents or Desktop. Because LeiifaMLv2 v2.13 is embedded inside `leiifa60-he.exe`, you can move `leiifa60-he.exe` to any folder and still flash firmware or check for updates.
-3. Close `hub.f.gg` and `leiifa.pages.dev` so the desktop app has exclusive USB access.
+3. Close `hub.f.gg` and `keyboard.leiifa.tech` so the desktop app has exclusive USB access.
 4. Plug in your MAD60 HE V2 with a USB cable.
 5. Open the extracted `Leiifa60-HE-v2.13` folder and launch `leiifa60-he.exe`. If Windows shows a blue "Windows protected your PC" prompt, click **More info**, then click **Run anyway**. Windows displays that prompt because this free project does not pay for a code-signing certificate.
 6. Confirm your keyboard status under **MAD60 HE V2** in the left sidebar.
@@ -217,7 +217,7 @@ The repository includes a pre-verified LeiifaMLv2 v2.13 IAP image at `firmware/b
 
 ```text
 ├── src/                  # Rust core library, madctl CLI with OBS overlay, and GPUI desktop app
-├── web/                  # Leiifa60 HE Web configurator hosted at leiifa.pages.dev
+├── web/                  # Leiifa60 HE Web configurator hosted at keyboard.leiifa.tech
 ├── firmware/
 │   ├── libhmk/           # LeiifaMLv2 AT32F405 Hall-effect and layered RGB firmware
 │   └── builds/           # Pre-verified LeiifaMLv2 v2.13 IAP firmware binary
