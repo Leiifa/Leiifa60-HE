@@ -30,6 +30,7 @@ static uint8_t num_6kro_keys;
 static hid_nkro_kb_report_t kb_report;
 static uint8_t nkro_refcnt[NUM_NKRO_BYTES * 8];
 static uint8_t mod_refcnt[8];
+static uint8_t mouse_btn_refcnt[5];
 static uint8_t host_kb_leds;
 
 static uint16_t system_report;
@@ -171,6 +172,7 @@ void hid_init(void) {
   memset(&kb_report, 0, sizeof(kb_report));
   memset(nkro_refcnt, 0, sizeof(nkro_refcnt));
   memset(mod_refcnt, 0, sizeof(mod_refcnt));
+  memset(mouse_btn_refcnt, 0, sizeof(mouse_btn_refcnt));
   host_kb_leds = 0U;
 #if defined(MAD60HE_V2_RGB_ENABLED) && MAD60HE_V2_RGB_ENABLED
   rgb_notify_host_leds(host_kb_leds);
@@ -230,7 +232,13 @@ void hid_keycode_add(uint8_t keycode) {
     break;
 
   case MOUSE_KEYCODE_RANGE:
-    mouse_report.buttons |= (uint8_t)hid_code;
+    for (uint32_t bit = 0U; bit < M_ARRAY_SIZE(mouse_btn_refcnt); bit++) {
+      if ((hid_code & (1U << bit)) != 0U) {
+        if (mouse_btn_refcnt[bit] < UINT8_MAX)
+          mouse_btn_refcnt[bit]++;
+        mouse_report.buttons |= (uint8_t)(1U << bit);
+      }
+    }
     break;
 
   default:
@@ -291,7 +299,14 @@ void hid_keycode_remove(uint8_t keycode) {
     break;
 
   case MOUSE_KEYCODE_RANGE:
-    mouse_report.buttons &= (uint8_t)~hid_code;
+    for (uint32_t bit = 0U; bit < M_ARRAY_SIZE(mouse_btn_refcnt); bit++) {
+      if ((hid_code & (1U << bit)) != 0U) {
+        if (mouse_btn_refcnt[bit] > 0U)
+          mouse_btn_refcnt[bit]--;
+        if (mouse_btn_refcnt[bit] == 0U)
+          mouse_report.buttons &= (uint8_t)~(1U << bit);
+      }
+    }
     break;
 
   default:

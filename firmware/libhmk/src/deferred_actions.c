@@ -26,7 +26,6 @@ static bool queue_lock;
 // ready entries from corrupting queue indices)
 static uint32_t queue_size;
 static deferred_action_t queue[MAX_DEFERRED_ACTIONS];
-static uint32_t last_tick_ms;
 
 static void deferred_action_execute(const deferred_action_t *action) {
   static deferred_action_t deferred_action = {0};
@@ -60,7 +59,6 @@ static void deferred_action_execute(const deferred_action_t *action) {
 void deferred_action_init(void) {
   queue_lock = false;
   queue_size = 0;
-  last_tick_ms = timer_read();
 }
 
 bool deferred_action_push(const deferred_action_t *action) {
@@ -69,12 +67,10 @@ bool deferred_action_push(const deferred_action_t *action) {
 
   queue_lock = true;
 
-  if (queue_size == 0)
-    last_tick_ms = timer_read();
-
   deferred_action_t *slot = &queue[queue_size++];
   *slot = *action;
-  slot->ticks = (uint8_t)M_MAX(1U, (uint32_t)CURRENT_PROFILE.tick_rate);
+  slot->wait_ms = (uint16_t)M_MAX(1U, (uint32_t)CURRENT_PROFILE.tick_rate);
+  slot->enqueued_ms = timer_read();
 
   queue_lock = false;
 
@@ -108,20 +104,10 @@ bool deferred_action_cancel(uint8_t key, uint8_t keycode, uint8_t type) {
 void deferred_action_process(void) {
   static deferred_action_t buffer[MAX_DEFERRED_ACTIONS];
 
-  if (queue_lock)
+  if (queue_lock || queue_size == 0)
     return;
 
   const uint32_t now = timer_read();
-  if (queue_size == 0) {
-    last_tick_ms = now;
-    return;
-  }
-
-  // Pace deferred action countdown strictly at 1 ms per tick (matching
-  // `advanced_key_tick()` / `MACRO_ACTION_TAP`), regardless of scan rate.
-  const uint32_t elapsed = now - last_tick_ms;
-  if (elapsed > 0)
-    last_tick_ms = now;
 
   queue_lock = true;
 
@@ -129,22 +115,18 @@ void deferred_action_process(void) {
   // the queue can be unlocked before executing callbacks.
   uint32_t action_count = 0;
   uint32_t remaining_count = 0;
-  const uint8_t max_ticks =
-      (uint8_t)M_MAX(1U, (uint32_t)CURRENT_PROFILE.tick_rate);
+  const uint16_t max_wait_ms =
+      (uint16_t)M_MAX(1U, (uint32_t)CURRENT_PROFILE.tick_rate);
 
   for (uint32_t i = 0; i < queue_size; i++) {
     deferred_action_t action = queue[i];
+    const uint32_t wait_ms =
+        (action.wait_ms > max_wait_ms) ? (uint32_t)max_wait_ms
+                                       : (uint32_t)action.wait_ms;
 
-    // Make sure the ticks are not greater than the current tick rate
-    if (action.ticks > max_ticks)
-      action.ticks = max_ticks;
-
-    if (elapsed > 0 && action.ticks > 0) {
-      action.ticks =
-          (elapsed >= action.ticks) ? 0 : (uint8_t)(action.ticks - elapsed);
-    }
-
-    if (action.ticks == 0)
+    // Strict `>` guarantees at least `wait_ms` FULL milliseconds elapsed,
+    // guarding against sub-ms SysTick boundary collapse when tick_rate == 1.
+    if ((now - action.enqueued_ms) > wait_ms)
       buffer[action_count++] = action;
     else
       queue[remaining_count++] = action;
@@ -170,7 +152,6 @@ void deferred_action_clear(void) {
   for (uint32_t i = 0; i < count; i++)
     pending[i] = queue[i];
   queue_size = 0;
-  last_tick_ms = timer_read();
 
   queue_lock = false;
 

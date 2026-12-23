@@ -105,6 +105,8 @@ typedef enum {
   AW_WAKE_IDLE = 0,
   AW_WAKE_WAIT_EN,   /* EN=HIGH; waiting 2 ms before issuing RSTN */
   AW_WAKE_WAIT_RSTN, /* RSTN written; waiting 20 ms before programming regs */
+  AW_WAKE_DMA_SL,    /* Page 2 SL 218 B DMA in flight */
+  AW_WAKE_DMA_PWM,   /* Page 1 PWM 218 B DMA in flight */
 } aw_wake_state_t;
 
 __attribute__((aligned(4))) static uint8_t tx_buf[AW20216S_TX_FRAME_LEN];
@@ -157,10 +159,7 @@ static void aw_write_reg(uint8_t page_cmd, uint8_t reg, uint8_t val) {
   aw_spi_tx_blocking(pkt, sizeof(pkt));
 }
 
-/* Program AW20216S registers after RSTN settle delay completes */
-static void aw_program_post_reset_regs(uint8_t gccr) {
-  aw_write_reg(AW20216S_CMD_PAGE0_WR, AW20216S_REG_GCCR, gccr);
-
+static void aw_fill_page2_sl_buf(void) {
   /* Page 2: zero all 216 SL channels, then enable ONLY the 61 x 3 = 183
    * populated channels (eliminates sink bias on the 33 unpopulated channels) */
   tx_buf[0] = AW20216S_CMD_PAGE2_WR;
@@ -172,12 +171,36 @@ static void aw_program_post_reset_regs(uint8_t gccr) {
     tx_buf[2U + m->g_reg] = AW20216S_VAL_SL;
     tx_buf[2U + m->b_reg] = AW20216S_VAL_SL;
   }
-  aw_spi_tx_blocking(tx_buf, AW20216S_TX_FRAME_LEN);
+}
 
-  /* Page 1: clear all 216 PWM registers to 0 before enabling output */
+static void aw_fill_page1_zero_buf(void) {
   tx_buf[0] = AW20216S_CMD_PAGE1_WR;
   tx_buf[1] = 0x00U;
   memset(&tx_buf[2], 0x00U, AW20216S_PWM_COUNT);
+}
+
+static void aw_start_tx_dma(void) {
+  /* Reload only count and buffer address; static channel config lives in init */
+  DMA1_CHANNEL2->ctrl_bit.chen = FALSE;
+  dma_flag_clear(DMA1_GL2_FLAG);
+  DMA1_CHANNEL2->dtcnt = AW20216S_TX_FRAME_LEN;
+  DMA1_CHANNEL2->maddr = (uint32_t)(uintptr_t)tx_buf;
+
+  aw_cs_low();
+  dma_start_ms = timer_read();
+  dma_busy = true;
+  spi_i2s_dma_transmitter_enable(SPI3, TRUE);
+  DMA1_CHANNEL2->ctrl_bit.chen = TRUE;
+}
+
+/* Program AW20216S registers after RSTN settle delay completes (boot-time blocking) */
+static void aw_program_post_reset_regs(uint8_t gccr) {
+  aw_write_reg(AW20216S_CMD_PAGE0_WR, AW20216S_REG_GCCR, gccr);
+
+  aw_fill_page2_sl_buf();
+  aw_spi_tx_blocking(tx_buf, AW20216S_TX_FRAME_LEN);
+
+  aw_fill_page1_zero_buf();
   aw_spi_tx_blocking(tx_buf, AW20216S_TX_FRAME_LEN);
 
   /* Enable 12 SW scan lines + chip active + low-power idle */
@@ -198,7 +221,8 @@ static void aw_init_chip_regs(uint8_t gccr) {
   aw_program_post_reset_regs(gccr);
 }
 
-/* Advance non-blocking runtime wake state machine (0 ms stall on main loop) */
+/* Advance non-blocking runtime wake state machine using DMA1_CHANNEL2 for the
+ * 218 B Page 2 SL and Page 1 PWM transfers (eliminates 678 us blocking stall). */
 static void aw_wake_advance(void) {
   if (wake_state == AW_WAKE_WAIT_EN) {
     if (timer_elapsed(wake_ts_ms) >= 2U) {
@@ -208,8 +232,23 @@ static void aw_wake_advance(void) {
       wake_state = AW_WAKE_WAIT_RSTN;
     }
   } else if (wake_state == AW_WAKE_WAIT_RSTN) {
-    if (timer_elapsed(wake_ts_ms) >= 20U) {
-      aw_program_post_reset_regs(current_gccr);
+    if (timer_elapsed(wake_ts_ms) >= 20U && !dma_busy) {
+      aw_write_reg(AW20216S_CMD_PAGE0_WR, AW20216S_REG_GCCR, current_gccr);
+      aw_fill_page2_sl_buf();
+      aw_start_tx_dma();
+      wake_state = AW_WAKE_DMA_SL;
+    }
+  } else if (wake_state == AW_WAKE_DMA_SL) {
+    if (!dma_busy) {
+      aw_fill_page1_zero_buf();
+      aw_start_tx_dma();
+      wake_state = AW_WAKE_DMA_PWM;
+    }
+  } else if (wake_state == AW_WAKE_DMA_PWM) {
+    if (!dma_busy) {
+      aw_write_reg(AW20216S_CMD_PAGE0_WR, AW20216S_REG_GCR, AW20216S_VAL_GCR_ON);
+      aw_write_reg(AW20216S_CMD_PAGE0_WR, AW20216S_REG_MIXCR,
+                   AW20216S_VAL_MIXCR);
       wake_state = AW_WAKE_IDLE;
       hw_powered = true;
       chip_enabled = true;
@@ -383,6 +422,7 @@ bool rgb_hw_set_hw_power(bool enable) {
     }
     aw_cs_high();
     spi_enable(SPI3, FALSE);
+    crm_periph_clock_enable(CRM_SPI3_PERIPH_CLOCK, FALSE);
     gpio_bits_reset(GPIOC, GPIO_PINS_9); /* EN = LOW (< 1 uA shutdown) */
     hw_powered = false;
     chip_enabled = false;
@@ -394,12 +434,13 @@ bool rgb_hw_set_hw_power(bool enable) {
   if (dma_busy)
     return false;
 
-  /* Kick off non-blocking 2 ms (EN) + 20 ms (RSTN) wake state machine so USB,
-   * HID, and Hall scanning experience 0 ms stall on brightness 0 -> >0 or
+  /* Kick off non-blocking 2 ms (EN) + 20 ms (RSTN) + DMA wake state machine so
+   * USB, HID, and Hall scanning experience 0 ms stall on brightness 0 -> >0 or
    * USB resume. Caller waits until rgb_hw_is_waking() clears before flushing. */
   if (wake_state == AW_WAKE_IDLE) {
     aw_cs_high();
     gpio_bits_set(GPIOC, GPIO_PINS_9); /* EN = HIGH */
+    crm_periph_clock_enable(CRM_SPI3_PERIPH_CLOCK, TRUE);
     spi_enable(SPI3, TRUE);
     wake_ts_ms = timer_read();
     wake_state = AW_WAKE_WAIT_EN;
@@ -425,17 +466,7 @@ bool rgb_hw_flush(const rgb_color_t frame[RGB_LED_COUNT]) {
     tx_buf[2U + m->b_reg] = frame[i].b;
   }
 
-  /* Reload only count and buffer address; static channel config lives in init */
-  DMA1_CHANNEL2->ctrl_bit.chen = FALSE;
-  dma_flag_clear(DMA1_GL2_FLAG);
-  DMA1_CHANNEL2->dtcnt = AW20216S_TX_FRAME_LEN;
-  DMA1_CHANNEL2->maddr = (uint32_t)tx_buf;
-
-  aw_cs_low();
-  dma_start_ms = timer_read();
-  dma_busy = true;
-  spi_i2s_dma_transmitter_enable(SPI3, TRUE);
-  DMA1_CHANNEL2->ctrl_bit.chen = TRUE;
+  aw_start_tx_dma();
   return true;
 }
 

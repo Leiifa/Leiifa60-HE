@@ -17,7 +17,8 @@ use gpui::{
 use madctl::features::keymap::LAYOUT;
 use madctl::libhmk::{
     Actuation, AdvancedKey, AdvancedKeyData, KEYCODE_GROUPS, LibhmkStatus, MACRO_NODE_NONE, MacroNode,
-    NULL_BIND_BEHAVIORS, NUM_KEYS, NUM_LAYERS, NUM_MACRO_NODES, NUM_PROFILES, RGB_BASE_MODES, RGB_BLEND_MODES,
+    NULL_BIND_BEHAVIORS, NUM_KEYS, NUM_LAYERS, NUM_MACRO_NODES, NUM_PROFILES, PERF_MAX_PRIORITY_KEYS,
+    PERF_PRIORITY_PRESETS, PerfConfig, RGB_BASE_MODES, RGB_BLEND_MODES,
     RGB_DIRS, RGB_IND_ACTIVE_PROFILE, RGB_IND_CAPS_EN, RGB_IND_FN_DIM_UNMAPPED, RGB_IND_FN_EN,
     RGB_IND_FN_SMART_GROUPS, RGB_IND_SHOW_IN_TACHYON, RGB_MAX_LAYERS, RGB_PRESETS, RGB_SOFT_CAP, RgbColor,
     RgbGlobalState, RgbIndicators, RgbLayer, display_mm_for, dist_to_mm_for, gamepad_btn_name, kc_name, mm_to_dist_for,
@@ -542,6 +543,17 @@ pub fn quick_page(app: &Leiifa, cx: &mut Cx) -> Div {
         .child(hmk_body("Resets a key as soon as it moves up and presses it again as soon as it moves down.", has_sel));
     let card_rt = append_rt_sensitivity_controls(card_rt_base, app, prof, cur_act, targets, rt_on, split, rt_sens_en, "q-rt-split", cx);
 
+    let perf_opt = st.perf_config;
+    let hyper_label = match perf_opt {
+        Some(pc) if pc.hyper_tachyon && pc.priority_key_count() > 0 && tachyon => {
+            let khz = pc.estimated_priority_scan_hz().unwrap_or(0) / 1000;
+            format!("{} keys · ~{khz} kHz", pc.priority_key_count())
+        }
+        Some(pc) if pc.hyper_tachyon && pc.priority_key_count() > 0 => "Standby (Tachyon off)".into(),
+        Some(pc) if pc.hyper_tachyon => "Pick keys in Actuation".into(),
+        Some(_) => "Off".into(),
+        None => "v2.14+ required".into(),
+    };
     let card_tachyon = hmk_card()
         .min_w(px(300.))
         .child(div().flex().items_center().justify_between()
@@ -554,12 +566,16 @@ pub fn quick_page(app: &Leiifa, cx: &mut Cx) -> Div {
                         }
                     })),
             ))
-        .child(hmk_body("Pauses RGB animations to remove LED update overhead during play. Static key lighting stays on.", true))
+        .child(hmk_body("Pauses RGB animations to remove LED update overhead during play. Static key lighting stays on for dark rooms.", true))
         .child(div().flex_1())
         .child(
             div().flex().flex_col().w_full().pt_2().border_t_1().border_color(rgb(LINE_SUBTLE))
                 .child(spec_row("USB polling", if st.options.high_polling_rate_enabled { "8,000 Hz" } else { "1,000 Hz" }))
                 .child(spec_row("Dynamic RGB", if tachyon { "Paused" } else { "Active" }))
+                .child(spec_row("Hyper-Tachyon", hyper_label))
+                .when_some(perf_opt, |d, pc| {
+                    d.child(spec_row("Anti-touch shield", if pc.anti_touch { "On (Rest shield)" } else { "Off (0.10 mm)" }))
+                })
                 .child(spec_row("Input priority", if tachyon { "Low latency" } else { "Standard" }).border_b_0()),
         );
 
@@ -653,7 +669,296 @@ pub fn actuation_page(app: &Leiifa, cx: &mut Cx) -> Div {
         );
         right = right.child(div().flex().items_center().gap_4().pt_2().child(app.art.picture(live_sw, 86.0, live_depth)).child(bars));
     }
-    div().flex().flex_wrap().gap_3().w_full().child(left).child(right)
+    let top_row = div().flex().flex_wrap().gap_3().w_full().child(left).child(right);
+    let perf_row = perf_tuning_section(app, st, cx);
+    div().flex().flex_col().gap_3().w_full().child(top_row).child(perf_row)
+}
+
+fn mini_key_picker_row(
+    row_id: usize,
+    start_idx: usize,
+    count: usize,
+    pc: PerfConfig,
+    enabled: bool,
+    cx: &mut Cx,
+) -> Div {
+    let at_cap = pc.priority_key_count() >= PERF_MAX_PRIORITY_KEYS;
+    let mut row = div().flex().gap(px(3.)).w_full();
+    for offset in 0..count {
+        let key_idx = start_idx + offset;
+        let pk = &LAYOUT[key_idx];
+        let is_on = pc.has_priority_key(key_idx);
+        let can_toggle = enabled && (is_on || !at_cap);
+        let lbl = match pk.label {
+            "Backspace" => "Bksp",
+            "Caps Lock" => "Caps",
+            "Left Shift" => "LSh",
+            "Right Shift" => "RSh",
+            "Left Ctrl" => "LCt",
+            "Right Ctrl" => "RCt",
+            "Left Win" => "Win",
+            "Left Alt" => "LAl",
+            "Right Alt" => "RAl",
+            "Enter" => "Ent",
+            "Space" => "Space",
+            "Menu" => "Mnu",
+            other => other,
+        };
+        let w_units = pk.width;
+        let flex_w = (w_units * 100.0).round() as u16;
+        let el = div()
+            .id(("hmk-pk-key", row_id * 16 + offset))
+            .flex().items_center().justify_center()
+            .h(px(26.)).min_w(px(20.)).flex_grow().flex_basis(px(flex_w as f32 * 0.24))
+            .rounded_sm().border_1()
+            .border_color(rgb(if is_on { accent() } else { LINE_SUBTLE }))
+            .bg(rgb(if is_on { accent() } else { FIELD }))
+            .text_size(px(10.)).font_weight(if is_on { FontWeight::BOLD } else { FontWeight::MEDIUM })
+            .text_color(rgb(if is_on { on_accent() } else { BODY }))
+            .whitespace_nowrap().overflow_hidden()
+            .when(!can_toggle && !is_on, |d| d.opacity(0.42))
+            .when(can_toggle, |d| {
+                d.cursor_pointer().hover(move |s| {
+                    if is_on {
+                        s.bg(rgb(accent_hover())).border_color(rgb(accent_hover()))
+                    } else {
+                        s.bg(rgb(PANEL_HI)).border_color(rgb(accent())).text_color(rgb(TEXT))
+                    }
+                })
+            })
+            .child(lbl)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if !this.busy() && !this.calibrating() {
+                    let mut next = pc;
+                    if next.toggle_priority_key(key_idx) {
+                        this.libhmk_update_perf_config(next, cx);
+                    }
+                }
+            }));
+        row = row.child(el);
+    }
+    row
+}
+
+fn perf_tuning_section(app: &Leiifa, st: &LibhmkStatus, cx: &mut Cx) -> Div {
+    let locked = app.busy() || app.calibrating();
+    let Some(pc) = st.perf_config else {
+        return hmk_stacked_card()
+            .gap_2()
+            .child(
+                div().flex().flex_wrap().items_center().justify_between().gap_2()
+                    .child(hmk_title("Anti-accidental touch & Hyper-Tachyon Priority Keys", true)
+                        .child(help(app, cx, Topic::HyperTachyon, 0)))
+                    .child(status_pill("LeiifaMLv2 v2.14+ required", WARN, WARN_BG, WARN_BORDER).font_family(MONO_FONT)),
+            )
+            .child(info_box(
+                "Update to LeiifaMLv2 v2.14 or newer in General settings, then Firmware to unlock smooth zero-cliff gaming gating and 12–21 kHz priority-key scanning.",
+            ));
+    };
+
+    let anti_card = hmk_card()
+        .flex_none().flex_basis(px(320.)).w(px(320.)).gap_3()
+        .child(
+            div().flex().items_center().justify_between().gap_2()
+                .child(hmk_title("Anti-accidental touch", true).child(help(app, cx, Topic::AntiTouch, 0)))
+                .child(
+                    div().id("hmk-anti-touch-tog")
+                        .when(!locked, |d| d.cursor_pointer())
+                        .child(toggle(Some(pc.anti_touch), !locked))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if !this.busy() && !this.calibrating() {
+                                let mut next = pc;
+                                next.anti_touch = !next.anti_touch;
+                                this.libhmk_update_perf_config(next, cx);
+                            }
+                        })),
+                ),
+        )
+        .child(
+            div().flex().items_center().child(
+                if pc.anti_touch {
+                    status_pill("Rest shield · ~0.16 mm", WARN, WARN_BG, WARN_BORDER)
+                } else {
+                    status_pill("Gaming gate · 0.10 mm", OK, OK_BG, OK_BORDER)
+                },
+            ),
+        )
+        .child(hmk_body(
+            "Leave off for a true smooth 0.10 mm gaming gate with zero deadband cliff. Turn on for a raised smooth rest shield if you rest fingers on keys or type casually.",
+            true,
+        ))
+        .child(div().flex_1())
+        .child(
+            div().flex().flex_col().w_full().pt_2().border_t_1().border_color(rgb(LINE_SUBTLE))
+                .child(spec_row("Gate mode", if pc.anti_touch { "Rest shield" } else { "Gaming" }))
+                .child(spec_row("Transition", "Smooth ramp").border_b_0()),
+        );
+
+    let key_count = pc.priority_key_count();
+    let sel_keys = pc.priority_keys();
+    let rgb_opt = st.rgb;
+    let tachyon_on = rgb_opt.is_some_and(|r| r.tachyon_mode);
+    let active_hyper = tachyon_on && pc.hyper_tachyon && key_count > 0;
+    let est_hz = pc.estimated_priority_scan_hz();
+
+    let count_pill = status_pill(
+        format!("{key_count} / {PERF_MAX_PRIORITY_KEYS} keys"),
+        if key_count >= PERF_MAX_PRIORITY_KEYS { WARN } else if key_count > 0 { accent() } else { MUTED },
+        if key_count >= PERF_MAX_PRIORITY_KEYS { WARN_BG } else if key_count > 0 { PANEL_HI } else { FIELD },
+        if key_count >= PERF_MAX_PRIORITY_KEYS { WARN_BORDER } else if key_count > 0 { LINE } else { LINE_SUBTLE },
+    ).font_family(MONO_FONT);
+
+    let rate_pill = est_hz.map(|hz| {
+        let label = if active_hyper {
+            format!("Active · ~{} kHz", hz / 1000)
+        } else {
+            format!("~{} kHz est.", hz / 1000)
+        };
+        if active_hyper {
+            status_pill(label, OK, OK_BG, OK_BORDER).font_family(MONO_FONT)
+        } else {
+            status_pill(label, BODY, FIELD, LINE_SUBTLE).font_family(MONO_FONT)
+        }
+    });
+
+    let preset_row = div()
+        .flex().flex_wrap().items_center().gap(px(5.)).w_full()
+        .children(PERF_PRIORITY_PRESETS.iter().enumerate().map(|(pi, &(name, keys))| {
+            let matches = sel_keys == keys;
+            div()
+                .id(("hmk-pk-pre", pi))
+                .px(px(10.)).h(px(26.)).rounded_md().border_1()
+                .border_color(rgb(if matches { accent() } else { LINE_SUBTLE }))
+                .bg(rgb(if matches { accent() } else { FIELD }))
+                .flex().items_center().justify_center()
+                .text_size(px(11.5)).font_weight(if matches { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
+                .text_color(rgb(if matches { on_accent() } else { BODY }))
+                .whitespace_nowrap()
+                .when(!locked, |d| {
+                    d.cursor_pointer().hover(move |s| {
+                        if matches {
+                            s.bg(rgb(accent_hover()))
+                        } else {
+                            s.bg(rgb(PANEL_HI)).border_color(rgb(accent())).text_color(rgb(TEXT))
+                        }
+                    })
+                })
+                .child(name)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if !this.busy() && !this.calibrating() {
+                        let mut next = pc;
+                        next.set_priority_keys(keys);
+                        if !next.hyper_tachyon {
+                            next.hyper_tachyon = true;
+                        }
+                        this.libhmk_update_perf_config(next, cx);
+                    }
+                }))
+        }))
+        .child(
+            div()
+                .id("hmk-pk-clr")
+                .px(px(10.)).h(px(26.)).rounded_md().border_1()
+                .border_color(rgb(LINE_SUBTLE)).bg(rgb(FIELD))
+                .flex().items_center().justify_center()
+                .text_size(px(11.5)).font_weight(FontWeight::MEDIUM)
+                .text_color(rgb(if key_count > 0 && !locked { BODY } else { FAINT }))
+                .when(key_count > 0 && !locked, |d| {
+                    d.cursor_pointer().hover(|s| s.bg(rgb(PANEL_HI)).border_color(rgb(LINE)).text_color(rgb(TEXT)))
+                })
+                .child("Clear")
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if !this.busy() && !this.calibrating() && key_count > 0 {
+                        let mut next = pc;
+                        next.priority_key_mask = 0;
+                        this.libhmk_update_perf_config(next, cx);
+                    }
+                })),
+        );
+
+    let selected_badges = div()
+        .flex().flex_wrap().items_center().gap(px(5.)).w_full().min_h(px(24.))
+        .when(sel_keys.is_empty(), |d| {
+            d.child(small_text("No priority keys selected. Pick a preset or click up to 8 keys below."))
+        })
+        .children(sel_keys.into_iter().map(|k| {
+            div()
+                .id(("hmk-pk-chip", k))
+                .flex().items_center().gap(px(4.)).px(px(7.)).h(px(22.)).rounded_sm()
+                .bg(rgb(PANEL_HI)).border_1().border_color(rgb(LINE))
+                .text_size(px(11.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT))
+                .when(!locked, |d| d.cursor_pointer().hover(|s| s.border_color(rgb(BAD)).text_color(rgb(BAD))))
+                .child(short_key_label(k as u8))
+                .child(div().text_color(rgb(MUTED)).child("×"))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if !this.busy() && !this.calibrating() {
+                        let mut next = pc;
+                        if next.toggle_priority_key(k) {
+                            this.libhmk_update_perf_config(next, cx);
+                        }
+                    }
+                }))
+        }));
+
+    let key_grid = div()
+        .flex().flex_col().gap(px(3.)).w_full().p(px(8.)).rounded_lg()
+        .bg(rgb(SURFACE_CHROME)).border_1().border_color(rgb(LINE_SUBTLE))
+        .child(mini_key_picker_row(0, 0, 14, pc, !locked, cx))
+        .child(mini_key_picker_row(1, 14, 14, pc, !locked, cx))
+        .child(mini_key_picker_row(2, 28, 13, pc, !locked, cx))
+        .child(mini_key_picker_row(3, 41, 12, pc, !locked, cx))
+        .child(mini_key_picker_row(4, 53, 8, pc, !locked, cx));
+
+    let hyper_card = hmk_card()
+        .flex_1().min_w(px(380.)).gap_3()
+        .child(
+            div().flex().flex_wrap().items_center().justify_between().gap_2()
+                .child(
+                    div().flex().items_center().gap_2()
+                        .child(hmk_title("Hyper-Tachyon Priority Keys", true).child(help(app, cx, Topic::HyperTachyon, 0)))
+                        .child(count_pill)
+                        .children(rate_pill),
+                )
+                .child(
+                    div().id("hmk-hyper-tog")
+                        .when(!locked, |d| d.cursor_pointer())
+                        .child(toggle(Some(pc.hyper_tachyon), !locked))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if !this.busy() && !this.calibrating() {
+                                let mut next = pc;
+                                next.hyper_tachyon = !next.hyper_tachyon;
+                                this.libhmk_update_perf_config(next, cx);
+                            }
+                        })),
+                ),
+        )
+        .child(hmk_body(
+            "Scans chosen keys at ~12–21 kHz while other keys stay on the background sweep (~4.55 kHz full-board). Activates automatically when Tachyon Mode is on — Static RGB stays lit for dark rooms while animations pause.",
+            true,
+        ))
+        .when(pc.hyper_tachyon && !tachyon_on && rgb_opt.is_some(), |d| {
+            d.child(
+                div().flex().flex_wrap().items_center().justify_between().gap_2()
+                    .px_3().py(px(7.)).rounded_lg().bg(rgb(WARN_BG)).border_1().border_color(rgb(WARN_BORDER))
+                    .child(div().text_size(px(12.)).text_color(rgb(WARN)).child("Tachyon Mode is currently off — turn it on to activate Hyper-Tachyon scanning."))
+                    .child(
+                        button("hmk-enable-tachyon", "Turn on Tachyon Mode", !locked)
+                            .h(px(26.)).px_3().text_size(px(11.5))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if !this.busy() && !this.calibrating() && let Some(mut next_rgb) = rgb_opt {
+                                    next_rgb.tachyon_mode = true;
+                                    next_rgb.preset_id = 0xFF;
+                                    this.libhmk_update_rgb(next_rgb, cx);
+                                }
+                            })),
+                    ),
+            )
+        })
+        .child(preset_row)
+        .child(selected_badges)
+        .child(key_grid);
+
+    div().flex().flex_wrap().gap_3().w_full().child(anti_card).child(hyper_card)
 }
 
 // ---------------------------------------------------------------- Rapid Trigger
@@ -1325,7 +1630,15 @@ pub fn lighting_studio(app: &Leiifa, cx: &mut Cx) -> Div {
             div().flex().items_center().justify_between()
                 .child(card_title("Effects", false, true).child(help(app, cx, Topic::LayeredRgb, 0)))
                 .child(
-                    div().flex().items_center().gap_2().child(help(app, cx, Topic::TachyonMode, 0)).child(
+                    div().flex().items_center().gap_2()
+                        .when_some(
+                            st.perf_config.filter(|p| rgb_st.tachyon_mode && p.hyper_tachyon && p.priority_key_count() > 0),
+                            |d, pc| {
+                                let khz = pc.estimated_priority_scan_hz().unwrap_or(0) / 1000;
+                                d.child(status_pill(format!("Hyper · ~{khz} kHz"), OK, OK_BG, OK_BORDER).font_family(MONO_FONT))
+                            },
+                        )
+                        .child(help(app, cx, Topic::TachyonMode, 0)).child(
                         div().id("st-tachyon").flex().items_center().gap_2().cursor_pointer()
                             .child(div().text_size(px(12.)).text_color(rgb(MUTED)).child("Tachyon"))
                             .child(toggle(Some(rgb_st.tachyon_mode), !busy))

@@ -22,6 +22,7 @@ export interface ChangeReviewModalProps {
 
 const AREA_META: Record<DraftChangeArea, { label: string; icon: IconName }> = {
   options: { label: 'Hardware options', icon: 'settings' },
+  perf: { label: 'Performance tuning', icon: 'rapid' },
   actuation: { label: 'Actuation & Rapid Trigger', icon: 'actuation' },
   keymap: { label: 'Key remap layers', icon: 'remap' },
   advanced: { label: 'Advanced keys', icon: 'advanced' },

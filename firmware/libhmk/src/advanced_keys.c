@@ -78,14 +78,25 @@ static void advanced_key_null_bind(const advanced_key_event_t *event) {
       // we register both keys.
       is_pressed[0] = is_pressed[1] = true;
     } else if (null_bind->behavior == NB_BEHAVIOR_DISTANCE) {
-      // Always compare the distance, regardless of the event type. If there is
-      // a tie between the travel distances, the last pressed key is
-      // prioritized.
-      const uint8_t d0 = key_matrix[keys[0]].distance;
-      const uint8_t d1 = key_matrix[keys[1]].distance;
-      if (d0 != d1) {
-        is_pressed[0] = (d0 > d1);
-        is_pressed[1] = (d1 > d0);
+      // Compare travel distances with 2-unit hysteresis when both keys are
+      // held so sensor jitter never chatters the active SOCD winner.
+      const uint8_t d[2] = {
+          key_matrix[keys[0]].distance,
+          key_matrix[keys[1]].distance,
+      };
+      if (state->is_pressed[0] != state->is_pressed[1]) {
+        const uint8_t current = state->is_pressed[0] ? 0U : 1U;
+        const uint8_t challenger = (uint8_t)(current ^ 1U);
+        if ((uint32_t)d[challenger] >= (uint32_t)d[current] + 2U) {
+          is_pressed[challenger] = true;
+          is_pressed[current] = false;
+        } else {
+          is_pressed[current] = true;
+          is_pressed[challenger] = false;
+        }
+      } else if (d[0] != d[1]) {
+        is_pressed[0] = (d[0] > d[1]);
+        is_pressed[1] = (d[1] > d[0]);
       } else {
         const uint8_t last = state->last_pressed & 1U;
         is_pressed[last] = true;
@@ -573,23 +584,23 @@ void advanced_key_tick(bool has_non_tap_hold_press) {
         const macro_node_t *current_node =
             &CURRENT_PROFILE.macros[state->macro.current_node];
 
-        bool delay_elapsed =
-            timer_elapsed(state->macro.since) >= current_node->delay;
+        const uint32_t elapsed_ms = timer_elapsed(state->macro.since);
+        const bool delay_elapsed = elapsed_ms >= current_node->delay;
         switch (current_node->action) {
         case MACRO_ACTION_TAP:
-          // Run the next macro step in a different matrix scan than the one
-          // that unregistered the key in the case of consecutive taps of the
-          // same keycode.
-          if (state->macro.deferred_tap_ticks > 0) {
-            state->macro.deferred_tap_ticks--;
-            if (state->macro.deferred_tap_ticks == 0) {
+          // Hold MACRO_ACTION_TAP for at least `deferred_tap_ticks` FULL ms
+          // using real elapsed time (not per-keypress decrements), and run
+          // the next step on a subsequent scan after release.
+          if (state->macro.deferred_tap_ticks > 0U) {
+            if (elapsed_ms > (uint32_t)state->macro.deferred_tap_ticks) {
               layout_unregister(ak->key, current_node->keycode);
               advanced_key_macro_remove_active_keycode(&state->macro,
                                                        current_node->keycode);
+              state->macro.deferred_tap_ticks = 0U;
             }
-          } else if (state->macro.deferred_tap_ticks == 0 && delay_elapsed) {
+          } else if (delay_elapsed) {
             // Unlike other actions, we wait for both the delay and the
-            // deferred tap ticks to elapse before running the next step.
+            // tap hold duration to elapse before running the next step.
             advanced_key_macro_run_step(&state->macro, ak->key,
                                         current_node->next);
           }

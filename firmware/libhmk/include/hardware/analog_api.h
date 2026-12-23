@@ -125,10 +125,44 @@ uint16_t analog_read(uint8_t key);
 const volatile uint16_t *analog_read_bank_ptr(void);
 
 /**
+ * @brief Atomically take and clear the bitmask of background mux states whose
+ *        latest DMA transfer has completed and is ready for immediate scan.
+ */
+uint8_t analog_take_ready_mux_mask(void);
+
+/**
+ * @brief Non-destructively peek whether any background mux state or priority
+ *        plan has completed data waiting for `matrix_scan()`.
+ */
+bool analog_has_ready_data(void);
+
+/**
+ * @brief Atomically take and clear the bitmask of priority mux plan steps
+ *        whose latest DMA transfer has completed and is ready for scan.
+ */
+uint8_t analog_take_ready_prio_mask(void);
+
+/**
+ * @brief Return pointer to valid key indices belonging to `mux_state`.
+ */
+const uint8_t *analog_mux_keys(uint8_t mux_state, uint8_t *count_out);
+
+/**
+ * @brief Return pointer to valid key indices belonging to priority plan `step`.
+ */
+const uint8_t *analog_prio_plan_keys(uint8_t step, uint8_t *count_out);
+
+/**
+ * @brief Rebuild Hyper-Tachyon priority-key interleaved scan plan safely with
+ *        DMA IRQ masked (called whenever Tachyon or PRF1 changes).
+ */
+void analog_refresh_scan_plan(void);
+
+/**
  * @brief Return the monotonic count of completed full-board ADC scan frames
  *
  * Increments once each time all multiplexer channels (or raw inputs) have been
- * sampled. Used by `matrix_scan()` to pace filtering 1:1 with real ADC updates.
+ * sampled. Used by `matrix_recalibrate()` and health telemetry.
  *
  * @return Completed full-board ADC frame count
  */
@@ -144,7 +178,7 @@ typedef struct __attribute__((packed)) {
   int16_t temp_deci_c;
   uint16_t sysclk_mhz;
   uint8_t brownout_active;
-  uint8_t reserved; // Firmware minor revision (0 = v2.11, 12 = v2.12, 13 = v2.13, ...)
+  uint8_t reserved; // Firmware minor revision (0 = v2.11, 12 = v2.12, 13 = v2.13, 14 = v2.14)
   uint32_t frame_seq;
 } analog_health_t;
 

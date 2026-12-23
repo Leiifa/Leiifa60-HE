@@ -5,9 +5,12 @@ import {
   BOOT_PID,
   BlockedV1DeviceError,
   CMD_GET_HEALTH,
+  CMD_GET_PERF_CONFIG,
+  CMD_SET_PERF_CONFIG,
   DEMO_PROFILES,
   DemoController,
   HID_ENDPOINTS,
+  HYPER_TACHYON_PRESETS,
   HidCommandQueue,
   IAP_PACKET_SIZE,
   IAP_USAGE,
@@ -21,6 +24,9 @@ import {
   LINUX_UDEV_RULE,
   LibhmkClient,
   OFFICIAL_STOCK_CDN_URL,
+  PERF_CONFIG_WIRE_LEN,
+  PERF_FLAGS,
+  PERF_MAX_PRIORITY_KEYS,
   RGB_IND_FLAGS,
   STOCK_PACKET_SIZE,
   STOCK_PID,
@@ -43,20 +49,27 @@ import {
   decodeKeyCalChunk,
   decodeMacroNode,
   decodeOptionsReply,
+  decodePerfConfigReply,
   decodeRgbGlobalState,
   decodeRgbIndicators,
   decodeRgbLayer,
   decodeSwitchTypesReply,
   detectCustomReleaseVersion,
   displayMmFor,
+  encodePerfConfigPayload,
+  encodeSetPerfConfigRequest,
   encodeSwitchTypesRequest,
+  estimateHyperTachyonRates,
   formatLibhmkVersion,
   frameHidPayload,
   getFiltersForMode,
   isBlockedV1Pid,
+  keysToPriorityMaskBigInt,
   mmToDistFor,
   normalizeLocalPrefs,
+  priorityMaskBigIntToKeys,
   requestKeyboardDevice,
+  sanitizePriorityKeys,
   sanitizeSwitchType,
   type HidTransport,
   type InputReportListener,
@@ -672,6 +685,10 @@ describe('Custom libhmk golden-byte binary decoders (exact parity with src/libhm
             // Simulate v2.09 firmware returning CMD_UNKNOWN (0xFF) gracefully
             rep[0] = LIBHMK_CMD.UNKNOWN;
             break;
+          case LIBHMK_CMD.GET_PERF_CONFIG:
+            // Simulate v2.09 firmware returning CMD_UNKNOWN (0xFF) gracefully
+            rep[0] = LIBHMK_CMD.UNKNOWN;
+            break;
         }
         t.emitInput(rep);
       });
@@ -705,6 +722,7 @@ describe('Custom libhmk golden-byte binary decoders (exact parity with src/libhm
     expect(status.switchTypes).toBeNull();
     expect(status.health).toBeNull();
     expect(status.measuredScanHz).toBeNull();
+    expect(status.perfConfig).toBeNull();
 
     // Verify rebootToBootloader sends exact [0x02, 0..0] (64B) and tolerates disconnect
     await expect(client.rebootToBootloader()).resolves.toBeUndefined();
@@ -806,7 +824,7 @@ describe('Browser guards & DemoController', () => {
     const demo = new DemoController('custom');
     expect(DEMO_PROFILES).toHaveLength(4);
     expect(demo.getState().mode).toBe('custom');
-    expect(demo.getStatus().versionString).toBe('v2.13');
+    expect(demo.getStatus().versionString).toBe('v2.14');
     expect(demo.getStatus().switchTypes).toHaveLength(61);
     expect(demo.getStatus().switchTypes?.[0]).toBe(4);
     expect(demo.getStatus().health).toMatchObject({
@@ -814,7 +832,12 @@ describe('Browser guards & DemoController', () => {
       tempDeciC: 358,
       sysclkMhz: 168,
       brownoutActive: false,
-      fwMinor: 13,
+      fwMinor: 14,
+    });
+    expect(demo.getStatus().perfConfig).toEqual({
+      antiTouch: false,
+      hyperTachyon: true,
+      priorityKeys: [16, 29, 30, 31],
     });
     expect(demo.getStatus().measuredScanHz).toBe(8028);
     // Factory default 3.5 mm actuation gives crisp exact 0.40 mm on WASD (index 16)
@@ -846,7 +869,7 @@ describe('Browser guards & DemoController', () => {
     demo.switchMode('custom');
     expect(demo.getStatus().version).toBe(0x0108);
     expect(demo.getStatus().protocolVersion).toBe('v1.08');
-    expect(demo.getStatus().versionString).toBe('v2.13');
+    expect(demo.getStatus().versionString).toBe('v2.14');
     demo.start({ attachKeyboard: false, intervalMs: 10 });
     expect(demo.setKeyPressedByCode('KeyW', true)).toBe(16);
     await new Promise((r) => setTimeout(r, 45));
@@ -904,7 +927,7 @@ describe('Browser guards & DemoController', () => {
       isLatest: false,
     });
 
-    // Real v2.13 board (fwMinor=13): CMD 0x00 returns 0x0108, 0xEE health present -> 'v2.13' Latest
+    // Real v2.13 board (fwMinor=13): CMD 0x00 returns 0x0108, 0xEE health present -> 'v2.13' (update available)
     expect(
       detectCustomReleaseVersion({
         version: 0x0108,
@@ -916,6 +939,24 @@ describe('Browser guards & DemoController', () => {
       }),
     ).toEqual({
       releaseVersion: 'v2.13',
+      protocolVersion: 'v1.08',
+      isLatestV209: true,
+      isLatest: false,
+    });
+
+    // Real v2.14 board (fwMinor=14): CMD 0x00 returns 0x0108, 0xEE + 0xEF present -> 'v2.14' Latest
+    expect(
+      detectCustomReleaseVersion({
+        version: 0x0108,
+        rgb: { brightness: 166 },
+        keyCal: [{ liveSpan: 1200, savedSpan: 1200 }],
+        indicators: { flags: 0x3f },
+        switchTypes: new Array(61).fill(4),
+        health: { ...sampleHealth, fwMinor: 14 },
+        perfConfig: { antiTouch: false, hyperTachyon: true, priorityKeys: [16, 29, 30, 31] },
+      }),
+    ).toEqual({
+      releaseVersion: 'v2.14',
       protocolVersion: 'v1.08',
       isLatestV209: true,
       isLatest: true,
@@ -930,12 +971,12 @@ describe('Browser guards & DemoController', () => {
           keyCal: [],
           indicators: {},
           switchTypes: new Array(61).fill(4),
-          health: { ...sampleHealth, fwMinor: 13 },
+          health: { ...sampleHealth, fwMinor: 14 },
         },
-        'v2.12',
+        'v2.13',
       ),
     ).toEqual({
-      releaseVersion: 'v2.13',
+      releaseVersion: 'v2.14',
       protocolVersion: 'v1.08',
       isLatestV209: true,
       isLatest: true,
@@ -952,10 +993,10 @@ describe('Browser guards & DemoController', () => {
           switchTypes: new Array(61).fill(4),
           health: sampleHealth,
         },
-        'v2.13',
+        'v2.14',
       ),
     ).toEqual({
-      releaseVersion: 'v2.13',
+      releaseVersion: 'v2.14',
       protocolVersion: 'v1.08',
       isLatestV209: true,
       isLatest: true,
@@ -1257,6 +1298,88 @@ describe('Browser guards & DemoController', () => {
     expect(demoMeasured.health.sysclkMhz).toBe(168);
     expect(demoMeasured.scanHz).toBeGreaterThan(2900);
     demo.dispose();
+  });
+
+  it('encodes, decodes, and round-trips v2.14 perf config (0xEF / 0xF0) with exact 16-byte layout and u64 mask', async () => {
+    expect(CMD_GET_PERF_CONFIG).toBe(0xef);
+    expect(CMD_SET_PERF_CONFIG).toBe(0xf0);
+    expect(LIBHMK_CMD.GET_PERF_CONFIG).toBe(0xef);
+    expect(LIBHMK_CMD.SET_PERF_CONFIG).toBe(0xf0);
+    expect(PERF_FLAGS.ANTI_TOUCH).toBe(0x01);
+    expect(PERF_FLAGS.HYPER_TACHYON).toBe(0x02);
+    expect(PERF_MAX_PRIORITY_KEYS).toBe(8);
+    expect(PERF_CONFIG_WIRE_LEN).toBe(16);
+
+    // Presets map to exact physical MAD60 keys
+    expect(HYPER_TACHYON_PRESETS.map((p) => p.label)).toEqual([
+      'WASD',
+      "osu! L + '",
+      'osu! Z + X',
+      '4K D F J K',
+    ]);
+    expect(estimateHyperTachyonRates(2).priorityKhz).toBe(21);
+    expect(estimateHyperTachyonRates(4).priorityKhz).toBe(12);
+
+    // Sanitization deduplicates, sorts, bounds-checks 0..60, caps at 8
+    expect(sanitizePriorityKeys([61, -1, 42, 16, 42, 60, 0, 1, 2, 3, 4, 5, 6])).toEqual([
+      0, 1, 2, 3, 4, 5, 6, 16,
+    ]);
+
+    // Full 61-bit precision check including keys > 52 (Space=56, Fn=60)
+    const highKeys = [16, 29, 30, 31, 56, 60];
+    const mask = keysToPriorityMaskBigInt(highKeys);
+    expect(priorityMaskBigIntToKeys(mask)).toEqual(highKeys);
+
+    const cfg = { antiTouch: true, hyperTachyon: true, priorityKeys: highKeys };
+    const payload = encodePerfConfigPayload(cfg);
+    expect(payload.byteLength).toBe(16);
+    expect(payload[0]).toBe(0x03);
+    for (let i = 1; i <= 7; i++) expect(payload[i]).toBe(0);
+
+    const req = encodeSetPerfConfigRequest(cfg);
+    expect(req.byteLength).toBe(17);
+    expect(req[0]).toBe(0xf0);
+    expect(Array.from(req.slice(1))).toEqual(Array.from(payload));
+
+    const reply = new Uint8Array(64);
+    reply[0] = 0xef;
+    reply.set(payload, 1);
+    expect(decodePerfConfigReply(reply)).toEqual(cfg);
+
+    // Round-trip via MockHidTransport + LibhmkClient
+    let stored = new Uint8Array(16);
+    const transport = new MockHidTransport(64);
+    transport.onSend = (_rid, data, t) => {
+      const cmd = data[0];
+      queueMicrotask(() => {
+        const rep = new Uint8Array(64);
+        if (cmd === LIBHMK_CMD.SET_PERF_CONFIG) {
+          stored = data.slice(1, 17);
+          rep[0] = LIBHMK_CMD.SET_PERF_CONFIG;
+        } else if (cmd === LIBHMK_CMD.GET_PERF_CONFIG) {
+          rep[0] = LIBHMK_CMD.GET_PERF_CONFIG;
+          rep.set(stored, 1);
+        } else {
+          rep[0] = LIBHMK_CMD.UNKNOWN;
+        }
+        t.emitInput(rep);
+      });
+    };
+    const client = new LibhmkClient(transport);
+    await client.setPerfConfig(cfg);
+    expect(await client.getPerfConfig()).toEqual(cfg);
+
+    // Older firmware returning 0xFF (COMMAND_UNKNOWN) -> null cleanly
+    const oldTransport = new MockHidTransport(64);
+    oldTransport.onSend = (_rid, _data, t) => {
+      queueMicrotask(() => {
+        const rep = new Uint8Array(64);
+        rep[0] = LIBHMK_CMD.UNKNOWN;
+        t.emitInput(rep);
+      });
+    };
+    const oldClient = new LibhmkClient(oldTransport);
+    expect(await oldClient.getPerfConfig()).toBeNull();
   });
 
   it('localPrefs uses neutral Profile 1..4 defaults and migrates untouched legacy defaults', () => {

@@ -6,6 +6,18 @@ The protocol tables and limits below describe Stock HE 1.01 and the official `hu
 
 When you run LeiifaMLv2 instead of Stock HE 1.01, the actuation range expands to 0.10 to 4.00 mm in 0.01 mm steps, Rapid Trigger runs true 0.01 mm Continuous Rapid Trigger with split press and release distances, and the board stores mixed 3.4, 3.5, and 4.0 mm switch curves onboard.
 
+## LeiifaMLv2 v2.14 performance controls (`0xEF` / `0xF0`, `PRF1`)
+
+LeiifaMLv2 v2.14 adds onboard performance controls exposed in both Leiifa60 HE and Leiifa60 HE Web under **Actuation**:
+
+- **False-touch prevention (`PERF_FLAG_ANTI_TOUCH`, bit 0):**
+  - **OFF (gaming default):** Smooth zero-cliff `0.10 mm` gaming gate (`enter=6`, `exit=4`, linear ramp `4..12`) paired with a 3-sample median spike filter at rest.
+  - **ON:** Raises the smooth rest shield (`enter=12`, `exit=8`, linear ramp `8..20`) so heavy resting fingers or casual typing do not trigger unintended actuations.
+- **Hyper-Tachyon Priority Keys (`PERF_FLAG_HYPER_TACHYON`, bit 1):**
+  - Allows selecting up to 8 keys (keys `0..60`, stored in a little-endian `uint64_t` bitmask) to interleave after each background mux state whenever **Tachyon Mode** is enabled.
+  - Selected priority keys scan at `~12–21 kHz` (`~21 kHz` for 1–2 keys in 1 mux, `~16 kHz` for 2-mux pairs, `~12 kHz` for 4-key WASD) using `1/4` active EMA smoothing, while the remaining keys stay on the `~4.55 kHz` (`16 µs` full-fidelity mux settling) background sweep.
+- **Protocol & flash persistence:** Raw HID commands `0xEF` (`COMMAND_GET_PERF_CONFIG`) and `0xF0` (`COMMAND_SET_PERF_CONFIG`) read and write a 16-byte packed `perf_config_t` payload (`flags`, 7 zero bytes, LE `u64` `priority_key_mask`). Settings persist in the 28-byte `"PRF1"` wear-leveled record at `WL_VIRTUAL_SIZE - 112` (offset `8080`).
+
 ## How a Hall-effect key registers a press
 
 1. **Magnetic sensor.** A Hall-effect sensor sits under each switch. As you press the key, the magnet inside the switch stem moves closer to the sensor. The analog-to-digital converter, or ADC, reads the sensor voltage as a raw number. That raw number varies by switch and sensor, so the firmware cannot use it without calibration.

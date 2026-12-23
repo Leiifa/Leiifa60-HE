@@ -38,6 +38,12 @@ void layout_init(void);
  */
 void layout_load_advanced_keys(void);
 
+/**
+ * @brief Reset runtime layer mask, default layer, key lock bitmap, and
+ *        release any active normal keys (used by COMMAND_FACTORY_RESET).
+ */
+void layout_reset_state(void);
+
 bool layout_set_profile(uint8_t profile);
 
 /**

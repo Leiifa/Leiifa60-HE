@@ -4,6 +4,7 @@ import {
   RGB_BASE_MODES,
   RGB_PRESET_NAMES,
   displayMmFor,
+  estimateHyperTachyonRates,
   mmToDistFor,
   type LibhmkStatus,
 } from '@/hid';
@@ -474,7 +475,8 @@ export function QuickSettingsView() {
           </div>
 
           <p className="text-[12.5px] leading-relaxed text-muted">
-            Tachyon Mode pauses animated LED updates to keep key scan timing steady.
+            Tachyon Mode pauses animated LED updates (keeping static RGB lit for dark rooms) and
+            activates Hyper-Tachyon priority scanning.
           </p>
 
           <div className="mt-auto pt-1 border-t border-line-subtle">
@@ -484,12 +486,27 @@ export function QuickSettingsView() {
               mono
             />
             <SpecRow
-              label="Animated RGB"
-              value={tachyonOn ? 'Paused' : 'Active'}
+              label="False-touch shield"
+              value={
+                draft.perfConfig
+                  ? draft.perfConfig.antiTouch
+                    ? 'On (rest shield)'
+                    : 'Off (0.10 mm)'
+                  : 'v2.14+'
+              }
             />
             <SpecRow
-              label="Scan mode"
-              value={tachyonOn ? 'Tachyon' : 'Standard'}
+              label="Hyper-Tachyon"
+              value={(() => {
+                const pc = draft.perfConfig;
+                if (!pc) return 'v2.14+';
+                if (!pc.hyperTachyon || pc.priorityKeys.length === 0) return 'Off';
+                const r = estimateHyperTachyonRates(pc.priorityKeys.length);
+                return tachyonOn
+                  ? `${pc.priorityKeys.length} keys · ~${r.priorityKhz} kHz`
+                  : `Standby (${pc.priorityKeys.length} keys)`;
+              })()}
+              mono
               last
             />
           </div>

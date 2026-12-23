@@ -8,7 +8,13 @@
  * Firmware Hub.
  */
 
-import { LIBHMK_CMD, LIBHMK_LIMITS, RGB_IND_FLAGS } from './constants';
+import {
+  LIBHMK_CMD,
+  LIBHMK_LIMITS,
+  PERF_CONFIG_WIRE_LEN,
+  PERF_FLAGS,
+  RGB_IND_FLAGS,
+} from './constants';
 import { HidCommandQueue, type HidTransport } from './queue';
 import {
   buildResetKeyCalPacket,
@@ -20,7 +26,9 @@ import {
   encodeRgbGlobalState,
   encodeRgbIndicators,
   encodeRgbLayer,
+  encodeSetPerfConfigRequest,
   encodeSwitchTypesRequest,
+  priorityMaskBigIntToKeys,
   sanitizeSwitchType,
   validateAdvancedKeySpBoot,
   validateKeymapSpBoot,
@@ -168,6 +176,46 @@ export interface BoardHealthMeasurement {
   scanHz: number | null;
 }
 
+/**
+ * LeiifaMLv2 v2.14+ Performance Config (`0xEF` / `0xF0`).
+ * Wire layout (16 bytes after opcode):
+ *   byte 1: flags (`ANTI_TOUCH = 1<<0`, `HYPER_TACHYON = 1<<1`)
+ *   bytes 2..8: reserved (7 zero bytes)
+ *   bytes 9..16: priorityKeyMask (`u64` LE bitmask for keys `0..60`, max 8 set)
+ */
+export interface LibhmkPerfConfig {
+  antiTouch: boolean;
+  hyperTachyon: boolean;
+  /** Sorted unique key indices `0..60` (max 8). */
+  priorityKeys: number[];
+}
+
+export interface HyperTachyonPreset {
+  readonly id: string;
+  readonly label: string;
+  readonly keys: readonly number[];
+}
+
+export const HYPER_TACHYON_PRESETS: readonly HyperTachyonPreset[] = [
+  { id: 'wasd', label: 'WASD', keys: [16, 29, 30, 31] },
+  { id: 'osu-l-quote', label: "osu! L + '", keys: [37, 39] },
+  { id: 'osu-zx', label: 'osu! Z + X', keys: [42, 43] },
+  { id: '4k-dfjk', label: '4K D F J K', keys: [31, 32, 35, 36] },
+] as const;
+
+/** Estimated effective scan rates for the Hyper-Tachyon interleaved priority scanner. */
+export function estimateHyperTachyonRates(priorityKeyCount: number): {
+  priorityKhz: number;
+  otherKhz: number;
+} {
+  const n = Math.max(0, Math.min(8, priorityKeyCount));
+  if (n === 0) return { priorityKhz: 4.55, otherKhz: 4.55 };
+  if (n <= 2) return { priorityKhz: 21, otherKhz: 2.7 };
+  if (n <= 4) return { priorityKhz: 12, otherKhz: 1.5 };
+  if (n <= 6) return { priorityKhz: 12, otherKhz: 1.5 };
+  return { priorityKhz: 12, otherKhz: 1.5 };
+}
+
 export interface CustomReleaseInfo {
   /** Detected MAD60 HE V2 Custom firmware release string (e.g. `'v2.11'`, `'v2.10'`, `'v2.09'`, `'v2.04–v2.08'`, `'v2.00–v2.03'`). */
   readonly releaseVersion: string;
@@ -212,6 +260,8 @@ export interface LibhmkStatus {
   health?: BoardHealth | null;
   /** Live measured Hall-effect scan rate in Hz computed from `0xEE` `frameSeq` delta. Read-only telemetry. */
   measuredScanHz?: number | null;
+  /** Anti-Touch & Hyper-Tachyon priority-key config on Custom Firmware v2.14+ (`0xEF`/`0xF0`), or `null` on `<= v2.13`. */
+  perfConfig?: LibhmkPerfConfig | null;
 }
 
 export const RGB_BASE_MODES: readonly { id: number; name: string }[] = [
@@ -274,11 +324,13 @@ export function detectCustomReleaseVersion(
     indicators: unknown;
     switchTypes?: unknown;
     health?: unknown;
+    perfConfig?: unknown;
   },
   flashedReleaseHint?: string | null,
 ): CustomReleaseInfo {
   const protocolVersion = formatLibhmkVersion(status.version);
   const hint = typeof flashedReleaseHint === 'string' && flashedReleaseHint.trim() ? flashedReleaseHint.trim() : null;
+  const hasPerfConfig = status.perfConfig !== null && status.perfConfig !== undefined;
 
   if (status.health !== null && status.health !== undefined) {
     const rawFwMinor =
@@ -288,16 +340,26 @@ export function detectCustomReleaseVersion(
       typeof (status.health as { fwMinor?: unknown }).fwMinor === 'number'
         ? (status.health as { fwMinor: number }).fwMinor
         : 0;
-    const detected = rawFwMinor >= 12 ? `v2.${rawFwMinor}` : 'v2.11';
+    const detected =
+      rawFwMinor >= 12 ? `v2.${rawFwMinor}` : hasPerfConfig ? 'v2.14' : 'v2.11';
     const releaseVersion = rawFwMinor >= 12 ? detected : (hint ?? detected);
     const isLatest =
-      rawFwMinor >= 13 ||
-      (hint !== null && /^v?2\.(1[3-9]|[2-9]\d)/i.test(hint));
+      rawFwMinor >= 14 ||
+      hasPerfConfig ||
+      (hint !== null && /^v?2\.(1[4-9]|[2-9]\d)/i.test(hint));
     return {
       releaseVersion,
       protocolVersion,
       isLatestV209: true,
       isLatest,
+    };
+  }
+  if (hasPerfConfig) {
+    return {
+      releaseVersion: 'v2.14',
+      protocolVersion,
+      isLatestV209: true,
+      isLatest: true,
     };
   }
   if (status.switchTypes !== null && status.switchTypes !== undefined) {
@@ -661,6 +723,36 @@ export function decodeHealthReply(rep: Uint8Array): BoardHealth {
   };
 }
 
+/**
+ * Decodes a `0xEF` (`CMD_GET_PERF_CONFIG`) Raw HID reply (`[0xEF, perf_config_t (16 B LE)]`).
+ * Matches `fw-core` and `desktop-app` byte-for-byte:
+ *   byte 1: flags (`ANTI_TOUCH = 1<<0`, `HYPER_TACHYON = 1<<1`, mask `0x03`)
+ *   bytes 2..8: reserved
+ *   bytes 9..16: priorityKeyMask (`u64` LE bitmask for keys `0..60`, max 8 set)
+ */
+export function decodePerfConfigReply(rep: Uint8Array): LibhmkPerfConfig {
+  if (rep.length < 1 + PERF_CONFIG_WIRE_LEN) {
+    throw new Error(
+      `Short CMD_GET_PERF_CONFIG reply (${rep.length} < ${1 + PERF_CONFIG_WIRE_LEN})`,
+    );
+  }
+  if (rep[0] !== LIBHMK_CMD.GET_PERF_CONFIG) {
+    throw new Error(
+      `Unexpected CMD_GET_PERF_CONFIG opcode 0x${rep[0].toString(16).padStart(2, '0').toUpperCase()}`,
+    );
+  }
+  const flags = rep[1] & PERF_FLAGS.MASK;
+  let mask = 0n;
+  for (let i = 0; i < 8; i++) {
+    mask |= BigInt(rep[9 + i]) << BigInt(i * 8);
+  }
+  return {
+    antiTouch: (flags & PERF_FLAGS.ANTI_TOUCH) !== 0,
+    hyperTachyon: (flags & PERF_FLAGS.HYPER_TACHYON) !== 0,
+    priorityKeys: priorityMaskBigIntToKeys(mask),
+  };
+}
+
 export function getLibhmkMetadata(): LibhmkMetadata {
   return {
     numProfiles: LIBHMK_LIMITS.NUM_PROFILES,
@@ -931,6 +1023,15 @@ export class LibhmkClient implements LibhmkWriteTarget {
   }
 
   /**
+   * Read v2.14+ Anti-Touch & Hyper-Tachyon priority-key config (`0xEF`).
+   * Returns `null` cleanly when older firmware (`<= v2.13`) replies with `CMD_UNKNOWN (0xFF)`.
+   */
+  async getPerfConfig(): Promise<LibhmkPerfConfig | null> {
+    const rep = await this.xferOpt([LIBHMK_CMD.GET_PERF_CONFIG], 'get_perf_config');
+    return rep ? decodePerfConfigReply(rep) : null;
+  }
+
+  /**
    * Sample `0xEE` health twice over `windowMs` (clamped to `50..=2000` ms)
    * under `withExclusiveLock` to compute the live MCU analog scan rate in Hz
    * from `((h2.frameSeq - h1.frameSeq) >>> 0) / dtSec`.
@@ -1010,8 +1111,9 @@ export class LibhmkClient implements LibhmkWriteTarget {
       const keyCal = await this.getKeyCalibration();
       const switchTypes = await this.getSwitchTypes();
       const health = await this.getHealth();
+      const perfConfig = await this.getPerfConfig();
       const detected = detectCustomReleaseVersion(
-        { version, rgb, keyCal, indicators, switchTypes, health },
+        { version, rgb, keyCal, indicators, switchTypes, health, perfConfig },
         options?.flashedReleaseHint,
       );
 
@@ -1036,6 +1138,7 @@ export class LibhmkClient implements LibhmkWriteTarget {
         switchTypes,
         health,
         measuredScanHz: null,
+        perfConfig,
       };
     });
   }
@@ -1388,6 +1491,15 @@ export class LibhmkClient implements LibhmkWriteTarget {
   async setSwitchTypes(types: readonly number[]): Promise<void> {
     const req = encodeSwitchTypesRequest(types);
     await this.xferExpect(Array.from(req), 'set_switch_types');
+  }
+
+  /**
+   * Write v2.14+ Anti-Touch & Hyper-Tachyon priority-key config (`0xF0`).
+   * Callers performing standalone writes may wrap with `withExclusiveLock()`.
+   */
+  async setPerfConfig(cfg: LibhmkPerfConfig): Promise<void> {
+    const req = encodeSetPerfConfigRequest(cfg);
+    await this.xferExpect(Array.from(req), 'set_perf_config');
   }
 
   /**

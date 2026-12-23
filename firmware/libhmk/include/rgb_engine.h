@@ -119,6 +119,8 @@ void rgb_init(void);
 void rgb_task(void);
 void rgb_flush_pending_saves(void);
 bool rgb_needs_immediate_poll(void);
+bool rgb_is_tachyon_active(void);
+bool rgb_idle_skip(void);
 void rgb_notify_key_press(uint8_t key);
 bool rgb_reset_to_default(void);
 

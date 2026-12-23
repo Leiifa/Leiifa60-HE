@@ -36,21 +36,19 @@
 #define MAD60HE_V2_RGB_ENABLED 1
 
 /* 168 MHz @ 1.2V, true in-spec 28.0 MHz ADC (ADC_DIV_6 applied after adc_reset):
- * 28.5-cycle sample time (1.018 us — 54% longer real S/H window than v2.08's
- * zero-bleed 0.662 us) + active-only 61-key per-mux sequences + 2 us hardware
- * TMR3_TRGOUT RC settling (on top of ~1.5 us ISR overlap) gives true ~8.0 kHz
- * tear-free double-buffered scan with zero crosstalk, 3x lower ADC switching
- * power, and true 8 kHz USB HS. */
+ * 28.5-cycle sample time (1.018 us) + active-only 61-key per-mux sequences +
+ * 16 us hardware TMR3_TRGOUT RC settling (gives 16.35 us on Rank 0 to match
+ * the 512 Hall sensor's tau ~ 3.1-4.24 us falling edge, reaching 97.9-99.9%
+ * full travel on every key) -> ~4.55 kHz full-board scan and 12-21 kHz
+ * Hyper-Tachyon priority scanning with 3-sample median rest spike rejection. */
 #define ADC_NUM_SAMPLE_CYCLES ADC_SAMPLETIME_28_5
 
 /* Adaptive Q4 EMA thresholds (ADC counts) & rest/bottom-out stability tuning:
- * - Rest deadband 9 cnt (~0.09-0.11 mm noise gate on MAD60 512 Hall sensors,
- *   stock-style gate-only without subtracting deadband from the LUT origin).
+ * - Gaming rest gate enter=6/exit=4 (ramp 4..12) with 3-sample median filter
+ *   at rest to reject isolated single-sample EMI spikes (especially on PA7)
+ *   without slowing active presses.
  * - Bottom-out deadband 40 cnt (~0.03 mm near magnet): locks full presses
- *   cleanly at 255 without finger-pressure wobble or flex overshoot.
- * - Med/Fast thresholds 4/8 cnt with 1/8 quiet shift at ~8.0 kHz: keeps rest
- *   noise inside 1/8 smoothing while osu!/RT stream reversals engage 1/4 and
- *   1/2 immediately (~0.37-0.62 ms lag instead of 3.0-3.7 ms). */
+ *   cleanly at 255 without finger-pressure wobble or flex overshoot. */
 #define MATRIX_REST_DEADBAND 9U
 #define MATRIX_BOTTOM_DEADBAND 40U
 #define MATRIX_CALIBRATION_SWAP_MARGIN 120U

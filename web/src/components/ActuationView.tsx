@@ -1,14 +1,24 @@
 import { useMemo, useState } from 'react';
 import { KEYS_61 } from '@/layout/keys61';
-import { displayMmFor, mmToDistFor } from '@/hid';
+import {
+  HYPER_TACHYON_PRESETS,
+  PERF_MAX_PRIORITY_KEYS,
+  displayMmFor,
+  estimateHyperTachyonRates,
+  mmToDistFor,
+  sanitizePriorityKeys,
+} from '@/hid';
+import { HELP_POPOVERS } from '@/data/helpContent';
 import { useStudio, useTelemetry } from '@/state/studioStore';
 import { Keyboard61, type KeyVisualMeta } from './Keyboard61';
 import {
   Button,
   CapsLabel,
   Card,
+  HelpDot,
   InfoBox,
   SpecRow,
+  StatusPill,
   Switch,
 } from './ui';
 
@@ -50,11 +60,14 @@ export function ActuationView() {
     accentHex,
     demoKeyPressStart,
     demoKeyPressEnd,
+    setActiveTab,
+    addToast,
   } = useStudio();
   const { depthsMm } = useTelemetry();
 
   const isDemo = source === 'demo';
   const [splitRt, setSplitRt] = useState(false);
+  const [pickingPriorityKeys, setPickingPriorityKeys] = useState(false);
 
   const targets = useMemo(
     () => Array.from(selectedKeys).sort((a, b) => a - b),
@@ -64,6 +77,12 @@ export function ActuationView() {
   const sampleIdx = targets[0] ?? selectedKeyIndex;
   const sampleTravel = getTravelMm(sampleIdx);
 
+  const perfConfig = draft?.perfConfig ?? null;
+  const priorityKeySet = useMemo(
+    () => new Set(perfConfig?.priorityKeys ?? []),
+    [perfConfig?.priorityKeys],
+  );
+
   const keyMeta = useMemo<readonly (KeyVisualMeta | undefined)[]>(() => {
     if (!draft) return [];
     return KEYS_61.map((k) => {
@@ -72,15 +91,27 @@ export function ActuationView() {
       const actMm = displayMmFor(a.actuationPoint, travel);
       const rtDown = a.rtDown > 0 ? displayMmFor(a.rtDown, travel) : 0;
       const rtUp = a.rtUp > 0 ? displayMmFor(a.rtUp, travel) : 0;
+      const isPriority = priorityKeySet.has(k.index);
+      const showPriorityHighlight =
+        isPriority && (pickingPriorityKeys || Boolean(perfConfig?.hyperTachyon));
       return {
         actuationMm: actMm,
         rtDownMm: rtDown,
         rtUpMm: rtUp,
         continuousRt: a.continuous,
-        advBadge: rtDown > 0 ? (a.continuous ? 'CRT' : 'RT') : undefined,
+        highlighted: showPriorityHighlight,
+        tintColor: showPriorityHighlight ? '#14B8A6' : undefined,
+        advBadge:
+          showPriorityHighlight && (pickingPriorityKeys || rtDown === 0)
+            ? 'HT'
+            : rtDown > 0
+              ? a.continuous
+                ? 'CRT'
+                : 'RT'
+              : undefined,
       };
     });
-  }, [draft, getTravelMm]);
+  }, [draft, getTravelMm, perfConfig?.hyperTachyon, pickingPriorityKeys, priorityKeySet]);
 
   // Focus key for the vertical live depth meter: deepest actively pressed key,
   // falling back to the selected key only when user has an explicit selection.
@@ -260,6 +291,79 @@ export function ActuationView() {
     : null;
   const meterActuated = meterAct !== null && meterDepth >= meterAct && meterDepth > 0.04;
 
+  const tachyonOn = Boolean(draft.rgb?.tachyonMode);
+  const antiTouchOn = Boolean(perfConfig?.antiTouch);
+  const hyperTachyonOn = Boolean(perfConfig?.hyperTachyon);
+  const priorityKeys = perfConfig?.priorityKeys ?? [];
+  const hyperRates = estimateHyperTachyonRates(priorityKeys.length);
+
+  const toggleAntiTouch = () => {
+    if (!perfConfig) return;
+    const next = !perfConfig.antiTouch;
+    mutateDraft((d) => {
+      if (!d.perfConfig) return;
+      d.perfConfig.antiTouch = next;
+    }, `False-touch prevention ${next ? 'ON' : 'OFF'}`);
+  };
+
+  const toggleHyperTachyon = () => {
+    if (!perfConfig) return;
+    const next = !perfConfig.hyperTachyon;
+    mutateDraft((d) => {
+      if (!d.perfConfig) return;
+      d.perfConfig.hyperTachyon = next;
+    }, `Hyper-Tachyon priority scan ${next ? 'ON' : 'OFF'}`);
+  };
+
+  const setPriorityKeys = (nextKeys: readonly number[], label: string) => {
+    if (!perfConfig) return;
+    const sanitized = sanitizePriorityKeys(nextKeys);
+    mutateDraft((d) => {
+      if (!d.perfConfig) return;
+      d.perfConfig.priorityKeys = sanitized;
+    }, label);
+  };
+
+  const togglePriorityKey = (keyIdx: number) => {
+    if (!perfConfig) return;
+    const cur = sanitizePriorityKeys(perfConfig.priorityKeys);
+    if (cur.includes(keyIdx)) {
+      setPriorityKeys(
+        cur.filter((k) => k !== keyIdx),
+        `Remove priority key ${KEYS_61[keyIdx]?.shortLabel ?? keyIdx}`,
+      );
+      return;
+    }
+    if (cur.length >= PERF_MAX_PRIORITY_KEYS) {
+      addToast(
+        'warn',
+        `Maximum ${PERF_MAX_PRIORITY_KEYS} priority keys`,
+        'Remove a key first to add another to Hyper-Tachyon.',
+      );
+      return;
+    }
+    setPriorityKeys(
+      [...cur, keyIdx],
+      `Add priority key ${KEYS_61[keyIdx]?.shortLabel ?? keyIdx}`,
+    );
+  };
+
+  const enableTachyonMode = () => {
+    mutateDraft((d) => {
+      if (!d.rgb) return;
+      d.rgb.tachyonMode = true;
+      d.rgb.presetId = 0xff;
+    }, 'Enable Tachyon Mode');
+  };
+
+  const presetMatches = (presetKeys: readonly number[]) => {
+    const sorted = sanitizePriorityKeys(presetKeys);
+    return (
+      priorityKeys.length === sorted.length &&
+      priorityKeys.every((k, i) => k === sorted[i])
+    );
+  };
+
   return (
     <div className="flex flex-col gap-4 w-full">
       {/* 1. Floating Keyboard61 directly on #0D0F13 canvas (ZERO outer card) */}
@@ -272,10 +376,14 @@ export function ActuationView() {
           perKeyTravelMm={localPrefs.switchTravelMm}
           keyMeta={keyMeta}
           layer0Keymap={draft.keymaps[0]}
-          selectedKeys={selectedKeys}
+          selectedKeys={pickingPriorityKeys ? priorityKeySet : selectedKeys}
           dirtyKeys={dirtyKeys}
-          onKeyClick={handleKeyClick}
-          onKeyDragSelect={setKeySelected}
+          onKeyClick={
+            pickingPriorityKeys && perfConfig
+              ? (idx) => togglePriorityKey(idx)
+              : handleKeyClick
+          }
+          onKeyDragSelect={pickingPriorityKeys ? undefined : setKeySelected}
           onKeyPressStart={isDemo ? demoKeyPressStart : undefined}
           onKeyPressEnd={isDemo ? demoKeyPressEnd : undefined}
         />
@@ -289,47 +397,61 @@ export function ActuationView() {
           </span>
           <span className="h-4 w-px bg-[#232938]" aria-hidden="true" />
           <span className="text-[12.5px] text-muted truncate">
-            Click or drag keys above to toggle. Shift+Click selects a range.
+            {pickingPriorityKeys
+              ? `Picking Hyper-Tachyon keys (${priorityKeys.length}/${PERF_MAX_PRIORITY_KEYS}) — click any key above to toggle.`
+              : 'Click or drag keys above to toggle. Shift+Click selects a range.'}
           </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
-          <button
-            type="button"
-            onClick={selectWasdKeys}
-            className="rounded-md px-2.5 py-1 font-medium text-body hover:bg-[#1C222E] hover:text-ink cursor-pointer"
-          >
-            WASD
-          </button>
-          <button
-            type="button"
-            onClick={() => setSelectedKeys(ALPHA_INDICES)}
-            className="rounded-md px-2.5 py-1 font-medium text-body hover:bg-[#1C222E] hover:text-ink cursor-pointer"
-          >
-            Alphas
-          </button>
-          <button
-            type="button"
-            onClick={() => setSelectedKeys(MODIFIER_INDICES)}
-            className="rounded-md px-2.5 py-1 font-medium text-body hover:bg-[#1C222E] hover:text-ink cursor-pointer"
-          >
-            Modifiers
-          </button>
-          <span className="mx-1 h-4 w-px bg-[#232938]" aria-hidden="true" />
-          <button
-            type="button"
-            onClick={selectAllKeys}
-            className="rounded-md px-2.5 py-1 font-medium text-body hover:bg-[#1C222E] hover:text-ink cursor-pointer"
-          >
-            All
-          </button>
-          <button
-            type="button"
-            onClick={clearKeySelection}
-            className="rounded-md px-2.5 py-1 font-medium text-muted hover:bg-[#1C222E] hover:text-ink cursor-pointer"
-          >
-            Clear
-          </button>
+          {pickingPriorityKeys ? (
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={() => setPickingPriorityKeys(false)}
+            >
+              Done picking
+            </Button>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={selectWasdKeys}
+                className="rounded-md px-2.5 py-1 font-medium text-body hover:bg-[#1C222E] hover:text-ink cursor-pointer"
+              >
+                WASD
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedKeys(ALPHA_INDICES)}
+                className="rounded-md px-2.5 py-1 font-medium text-body hover:bg-[#1C222E] hover:text-ink cursor-pointer"
+              >
+                Alphas
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedKeys(MODIFIER_INDICES)}
+                className="rounded-md px-2.5 py-1 font-medium text-body hover:bg-[#1C222E] hover:text-ink cursor-pointer"
+              >
+                Modifiers
+              </button>
+              <span className="mx-1 h-4 w-px bg-[#232938]" aria-hidden="true" />
+              <button
+                type="button"
+                onClick={selectAllKeys}
+                className="rounded-md px-2.5 py-1 font-medium text-body hover:bg-[#1C222E] hover:text-ink cursor-pointer"
+              >
+                All
+              </button>
+              <button
+                type="button"
+                onClick={clearKeySelection}
+                className="rounded-md px-2.5 py-1 font-medium text-muted hover:bg-[#1C222E] hover:text-ink cursor-pointer"
+              >
+                Clear
+              </button>
+            </>
+          )}
         </div>
       </div>
 
@@ -611,6 +733,236 @@ export function ActuationView() {
               />
             </div>
           </div>
+        </Card>
+      </div>
+
+      {/* 4. LeiifaMLv2 v2.14 Performance Tuning: False-Touch Prevention & Hyper-Tachyon Priority Keys */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        {/* Anti-Accidental-Touch (False-Touch Prevention) */}
+        <Card className="flex flex-col gap-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <h2 className="font-display text-[14.5px] font-semibold text-ink truncate">
+                False-touch prevention
+              </h2>
+              <HelpDot title={HELP_POPOVERS.antiTouch.paragraphs.join(' ')} />
+            </div>
+            <div className="flex items-center gap-2.5 shrink-0">
+              {perfConfig ? (
+                <StatusPill tone={antiTouchOn ? 'ok' : 'neutral'} dot={false}>
+                  {antiTouchOn ? 'Rest shield' : '0.10 mm'}
+                </StatusPill>
+              ) : (
+                <StatusPill tone="warn" dot={false}>
+                  v2.14+
+                </StatusPill>
+              )}
+              <Switch
+                label="Enable false-touch prevention rest shield"
+                checked={antiTouchOn}
+                disabled={!perfConfig}
+                onChange={() => toggleAntiTouch()}
+              />
+            </div>
+          </div>
+
+          <p className="text-[12.5px] leading-relaxed text-muted">
+            {antiTouchOn
+              ? 'Smooth top rest shield (~0.15–0.18 mm) is active so resting heavy fingers or casual typing will not misfire.'
+              : 'OFF keeps a smooth, true 0.10 mm gaming response with zero deadzone cliff.'}
+          </p>
+
+          {!perfConfig ? (
+            <InfoBox tone="warn" icon="warning" title="Requires LeiifaMLv2 v2.14+">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  Update your keyboard in Firmware Hub to enable False-Touch Prevention and
+                  Hyper-Tachyon priority scanning.
+                </span>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  onClick={() => setActiveTab('firmware')}
+                >
+                  Open Firmware Hub
+                </Button>
+              </div>
+            </InfoBox>
+          ) : (
+            <div className="mt-auto border-t border-line-subtle pt-1">
+              <SpecRow
+                label="Top response"
+                value={antiTouchOn ? 'Smooth shield (~0.15–0.18 mm)' : 'True 0.10 mm (zero cliff)'}
+              />
+              <SpecRow
+                label="Best for"
+                value={antiTouchOn ? 'Heavy fingers & casual typing' : 'Competitive FPS & osu!'}
+                last
+              />
+            </div>
+          )}
+        </Card>
+
+        {/* Hyper-Tachyon Priority Keys (12-21 kHz) */}
+        <Card className="flex flex-col gap-3.5" highlight={Boolean(perfConfig && hyperTachyonOn && tachyonOn)}>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <h2 className="font-display text-[14.5px] font-semibold text-ink truncate">
+                Hyper-Tachyon priority keys
+              </h2>
+              <HelpDot title={HELP_POPOVERS.hyperTachyon.paragraphs.join(' ')} />
+            </div>
+            <div className="flex items-center gap-2.5 shrink-0">
+              {perfConfig ? (
+                <StatusPill
+                  tone={
+                    hyperTachyonOn && tachyonOn && priorityKeys.length > 0
+                      ? 'ok'
+                      : hyperTachyonOn
+                        ? 'accent'
+                        : 'neutral'
+                  }
+                  dot={hyperTachyonOn && tachyonOn && priorityKeys.length > 0}
+                  className="font-mono"
+                >
+                  {hyperTachyonOn && priorityKeys.length > 0
+                    ? tachyonOn
+                      ? `~${hyperRates.priorityKhz} kHz`
+                      : 'Standby'
+                    : 'Off'}
+                </StatusPill>
+              ) : (
+                <StatusPill tone="warn" dot={false}>
+                  v2.14+
+                </StatusPill>
+              )}
+              <Switch
+                tone="teal"
+                label="Enable Hyper-Tachyon priority key scanning"
+                checked={hyperTachyonOn}
+                disabled={!perfConfig}
+                onChange={() => toggleHyperTachyon()}
+              />
+            </div>
+          </div>
+
+          <p className="text-[12.5px] leading-relaxed text-muted">
+            Activates automatically when Tachyon Mode is ON — keeping Static RGB lit for dark rooms
+            — and scans chosen keys at ~12–21 kHz while other keys stay on the background sweep (~4.55 kHz full-board).
+          </p>
+
+          {!perfConfig ? (
+            <InfoBox tone="warn" icon="warning" title="Requires LeiifaMLv2 v2.14+">
+              Update in Firmware Hub to boost up to 8 priority keys to 12–21 kHz while in Tachyon
+              Mode.
+            </InfoBox>
+          ) : (
+            <>
+              {hyperTachyonOn && !tachyonOn && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warn-border bg-warn-bg px-3 py-2 text-[12px]">
+                  <span className="text-ink">
+                    Tachyon Mode is currently <strong className="font-semibold">OFF</strong>. Turn
+                    it on to activate ~{hyperRates.priorityKhz} kHz scanning.
+                  </span>
+                  <Button size="sm" variant="primary" onClick={enableTachyonMode}>
+                    Turn on Tachyon
+                  </Button>
+                </div>
+              )}
+
+              {/* 1-Click Presets */}
+              <div className="flex flex-col gap-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <CapsLabel>Quick presets</CapsLabel>
+                  <span className="font-mono text-[11px] text-muted tabular-nums">
+                    {priorityKeys.length} / {PERF_MAX_PRIORITY_KEYS} keys
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {HYPER_TACHYON_PRESETS.map((preset) => {
+                    const active = presetMatches(preset.keys);
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() =>
+                          setPriorityKeys(
+                            preset.keys,
+                            `Set Hyper-Tachyon preset: ${preset.label}`,
+                          )
+                        }
+                        className={`rounded-md border px-2.5 py-1 font-mono text-[11.5px] cursor-pointer transition-colors ${
+                          active
+                            ? 'border-[#14B8A6] bg-[#14B8A6] text-[#0D0F13] font-semibold'
+                            : 'border-line bg-field text-body hover:border-[#343E52] hover:text-ink'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    disabled={priorityKeys.length === 0}
+                    onClick={() =>
+                      setPriorityKeys([], 'Clear Hyper-Tachyon priority keys')
+                    }
+                    className="rounded-md border border-line bg-field px-2.5 py-1 text-[11.5px] font-medium text-muted hover:text-ink cursor-pointer disabled:opacity-40 disabled:cursor-default"
+                  >
+                    Clear
+                  </button>
+                </div>
+              </div>
+
+              {/* Selected Key Badges + Interactive Picker Toggle */}
+              <div className="flex flex-col gap-2 border-t border-line-subtle pt-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5 min-h-[26px]">
+                    {priorityKeys.length === 0 ? (
+                      <span className="text-[12px] text-muted">
+                        No priority keys selected — pick up to {PERF_MAX_PRIORITY_KEYS} keys.
+                      </span>
+                    ) : (
+                      priorityKeys.map((kIdx) => (
+                        <button
+                          key={kIdx}
+                          type="button"
+                          onClick={() => togglePriorityKey(kIdx)}
+                          title={`Remove ${KEYS_61[kIdx]?.label ?? kIdx}`}
+                          className="inline-flex items-center gap-1 rounded-md border border-[#14B8A6]/45 bg-[#14B8A6]/12 px-2 py-0.5 font-mono text-[11px] font-semibold text-ink hover:bg-[#14B8A6]/22 cursor-pointer"
+                        >
+                          <span>{KEYS_61[kIdx]?.shortLabel ?? kIdx}</span>
+                          <span className="text-muted">×</span>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                  <Button
+                    size="sm"
+                    variant={pickingPriorityKeys ? 'primary' : 'secondary'}
+                    onClick={() => setPickingPriorityKeys((v) => !v)}
+                  >
+                    {pickingPriorityKeys ? 'Done picking' : 'Pick keys'}
+                  </Button>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-muted tabular-nums">
+                  <span>
+                    Priority:{' '}
+                    <strong className="text-ink">
+                      {priorityKeys.length > 0 ? `~${hyperRates.priorityKhz} kHz` : '—'}
+                    </strong>
+                  </span>
+                  <span>
+                    Other keys:{' '}
+                    <strong className="text-ink">
+                      {priorityKeys.length > 0 ? `~${hyperRates.otherKhz.toFixed(1)} kHz` : '4.55 kHz'}
+                    </strong>
+                  </span>
+                </div>
+              </div>
+            </>
+          )}
         </Card>
       </div>
     </div>

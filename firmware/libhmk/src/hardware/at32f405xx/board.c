@@ -278,6 +278,7 @@ static void mad60_verify_app_crc(void) {
     mad60_reboot_to_duckbread();
 }
 
+extern uint32_t _siramfunc[], _sramfunc[], _eramfunc[];
 extern uint32_t _sidata[], _sdata[], _edata[], _sbss[], _ebss[];
 extern void SystemInit(void);
 extern void __libc_init_array(void);
@@ -286,7 +287,7 @@ extern int main(void);
 /* Override weak Reset_Handler right inside Page 0:
  * 1. Mask IRQs, stop SysTick, clear all NVIC enables/pendings, set SCB->VTOR = 0x08010000
  * 2. Run 100% Page-0 self-contained CRC32 over entire flash image
- * 3. Only if all pages are intact, copy .data, zero .bss, call SystemInit,
+ * 3. Only if all pages are intact, copy .data & .ramfunc, zero .bss, call SystemInit,
  *    immediately restore SCB->VTOR (SystemInit resets VTOR to 0x08000000!),
  *    then run __libc_init_array & main! */
 __attribute__((noreturn, section(".text.mad60_boot_safe")))
@@ -307,6 +308,10 @@ void Reset_Handler(void) {
   uint32_t *src = _sidata;
   uint32_t *dst = _sdata;
   while (dst < _edata)
+    *dst++ = *src++;
+  src = _siramfunc;
+  dst = _sramfunc;
+  while (dst < _eramfunc)
     *dst++ = *src++;
   dst = _sbss;
   while (dst < _ebss)

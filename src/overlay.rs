@@ -770,10 +770,18 @@ fn spawn_sensor_probe(state: Arc<SharedState>) {
                         .flatten()
                         .map(|s| s.tachyon_mode)
                         .unwrap_or(false);
-                    let pipeline = if tachyon {
-                        "EMA 0.12ms · 0 DEADBAND · TACHYON".to_string()
+                    let hyper = tachyon
+                        && dev
+                            .get_perf_config()
+                            .ok()
+                            .flatten()
+                            .is_some_and(|p| p.hyper_tachyon && p.priority_key_count() > 0);
+                    let pipeline = if hyper {
+                        "HYPER-TACHYON · 12-21 kHz · STATIC RGB".to_string()
+                    } else if tachyon {
+                        "TACHYON · STATIC RGB · CONSTANT LAG".to_string()
                     } else {
-                        "EMA 0.12ms · 0 DEADBAND · DMA RGB".to_string()
+                        "CONSTANT LAG · ZERO CLIFF · DMA RGB".to_string()
                     };
                     let meta = ProbeMeta {
                         fw_tag: "leiifa",

@@ -800,6 +800,9 @@ describe('4-Profile LibhmkBackup round-trip, DemoController editing, and localPr
         case LIBHMK_CMD.GET_HEALTH:
           rep[0] = LIBHMK_CMD.UNKNOWN;
           break;
+        case LIBHMK_CMD.GET_PERF_CONFIG:
+          rep[0] = LIBHMK_CMD.UNKNOWN;
+          break;
       }
       return rep;
     };
@@ -820,5 +823,55 @@ describe('4-Profile LibhmkBackup round-trip, DemoController editing, and localPr
     expect(restored.switchTypes?.[16]).toBe(3);
     expect(restored.switchTypes?.[29]).toBe(5);
     expect(restored.switchTypes?.[30]).toBe(4);
+  });
+
+  it('diffs, applies, and backs up v2.14 perfConfig (Anti-Touch & Hyper-Tachyon) including key indices > 52', async () => {
+    const demo = new DemoController('custom');
+    const live = demo.getStatus();
+
+    const edited = updateDraft(
+      createDraft(live),
+      (d) => {
+        if (!d.perfConfig) return;
+        d.perfConfig.antiTouch = true;
+        d.perfConfig.hyperTachyon = true;
+        d.perfConfig.priorityKeys = [37, 39, 56, 60]; // L, ', Space, Fn (includes bits > 52!)
+      },
+      'Enable Anti-Touch & Hyper-Tachyon',
+    );
+    const diff = computeDraftDiff(edited.live, edited.draft);
+    expect(diff.isDirty).toBe(true);
+    expect(diff.dirtyTabs.has('actuation')).toBe(true);
+    expect(diff.dirtyKeys.has(56)).toBe(true);
+    expect(diff.dirtyKeys.has(60)).toBe(true);
+    expect(diff.ops.some((o) => o.kind === 'set_perf_config')).toBe(true);
+    expect(diff.changes.some((c) => c.area === 'perf')).toBe(true);
+
+    const transport = new RecordingMockTransport();
+    const client = new LibhmkClient(transport);
+    await applyDiff(client, edited.live, edited.draft);
+    const perfWrites = transport.sent.filter((p) => p[0] === LIBHMK_CMD.SET_PERF_CONFIG);
+    expect(perfWrites).toHaveLength(1);
+    expect(perfWrites[0][1]).toBe(0x03); // ANTI_TOUCH | HYPER_TACHYON
+
+    // Demo apply + backup JSON round-trip preserves exact >52-bit key indices
+    await applyDiff(demo, edited.live, edited.draft);
+    const backup = demo.readFullBackup();
+    expect(backup.perf_config?.anti_touch).toBe(true);
+    expect(backup.perf_config?.hyper_tachyon).toBe(true);
+    expect(backup.perf_config?.priority_keys).toEqual([37, 39, 56, 60]);
+    expect(typeof backup.perf_config?.priority_key_mask).toBe('string');
+
+    const json = JSON.stringify(backup);
+    const validated = parseAndValidateLibhmkBackup(json);
+    expect(validated.ok).toBe(true);
+
+    await demo.setPerfConfig({ antiTouch: false, hyperTachyon: false, priorityKeys: [] });
+    const restored = demo.restoreFullBackup(json);
+    expect(restored.perfConfig).toEqual({
+      antiTouch: true,
+      hyperTachyon: true,
+      priorityKeys: [37, 39, 56, 60],
+    });
   });
 });

@@ -5,7 +5,7 @@ pub enum Topic {
     Actuation, RapidTrigger, RtSensitivity, RtSplit, Deadzone, Competitive, FalseTouch, VisualFeedback,
     SwitchSelector, PickSwitch, Calibration, CheckSwitches, Lighting, LightingEffect, LightingControls,
     CustomColors, Layers, Remap, Macros, Advanced, KeyboardSwitches, Nkro, WinLock, MacMode, WasdSwap,
-    Backups, TachyonMode, ContinuousRt, CustomProfiles, CustomLayers, LayeredRgb, LightingIndicators,
+    Backups, TachyonMode, AntiTouch, HyperTachyon, ContinuousRt, CustomProfiles, CustomLayers, LayeredRgb, LightingIndicators,
     BrightnessCap, GamepadAnalog, PollingRate, CustomCalibration, FirmwareUpdater,
 }
 
@@ -126,7 +126,15 @@ impl Topic {
             ]),
             Self::TachyonMode => ("Tachyon Mode", &[
                 "Pauses RGB animations to remove LED update overhead during play.",
-                "Static key lighting stays lit. Turn Tachyon Mode off anytime to resume animated effects.",
+                "Static key lighting stays lit for dark rooms. When enabled, Hyper-Tachyon Priority Keys activate automatically.",
+            ]),
+            Self::AntiTouch => ("Anti-accidental touch", &[
+                "Controls how the keyboard filters tiny movement at the top of key travel.",
+                "Leave off for a smooth 0.10 mm gaming gate with zero deadband cliff. Turn on for a raised smooth rest shield if you rest fingers on keys or type casually.",
+            ]),
+            Self::HyperTachyon => ("Hyper-Tachyon Priority Keys", &[
+                "Scans up to 8 chosen keys at roughly 12 to 21 kHz while all other keys stay on the ~4.55 kHz background sweep.",
+                "Activates automatically whenever Tachyon Mode is turned on. Static RGB stays lit in dark rooms while animations stay paused.",
             ]),
             Self::ContinuousRt => ("Continuous Rapid Trigger", &[
                 "Keeps Rapid Trigger active until a key returns all the way to rest, rather than stopping above the actuation point.",

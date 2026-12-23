@@ -22,6 +22,7 @@
 #include "hid.h"
 #include "layout.h"
 #include "matrix.h"
+#include "perf_config.h"
 #include "rgb_engine.h"
 #include "switch_types.h"
 #include "tusb.h"
@@ -42,6 +43,7 @@ int main(void) {
   wear_leveling_init();
   eeconfig_init();
   switch_types_init();
+  perf_config_init();
 #if defined(MAD60HE_V2_SAFE_BOOT)
   board_watchdog_feed();
 #endif
@@ -100,10 +102,19 @@ int main(void) {
   // HID report, command, or active key travel before entering idle __WFI().
   uint32_t last_active_ms = timer_read();
 #endif
+#if defined(MAD60HE_V2_SAFE_BOOT)
+  uint32_t last_wdt_ms = timer_read();
+#endif
 
   while (1) {
 #if defined(MAD60HE_V2_SAFE_BOOT)
-    board_watchdog_feed();
+    {
+      const uint32_t loop_ms = timer_read();
+      if (loop_ms != last_wdt_ms) {
+        last_wdt_ms = loop_ms;
+        board_watchdog_feed();
+      }
+    }
     if (tud_mounted()) {
 #if defined(MAD60HE_BRINGUP_USB_ONLY) && MAD60HE_BRINGUP_USB_ONLY &&           \
     defined(MAD60HE_BRINGUP_AUTO_FALLBACK_MS)
@@ -147,6 +158,9 @@ int main(void) {
       const bool is_suspended = tud_suspended();
       if (is_suspended != was_suspended) {
         was_suspended = is_suspended;
+        if (was_suspended) {
+          perf_config_flush_pending_saves();
+        }
         analog_set_suspended(was_suspended, board_usb_remote_wakeup_enabled());
 #if defined(__arm__) && defined(MAD60HE_V2_SAFE_BOOT)
         if (!was_suspended) {
@@ -181,8 +195,11 @@ int main(void) {
       command_task();
     }
 #if defined(MAD60HE_V2_RGB_ENABLED) && MAD60HE_V2_RGB_ENABLED
-    rgb_task();
+    if (!rgb_idle_skip()) {
+      rgb_task();
+    }
 #endif
+    perf_config_flush_if_due();
 #endif
 
 #if defined(__arm__) && defined(MAD60HE_V2_SAFE_BOOT)

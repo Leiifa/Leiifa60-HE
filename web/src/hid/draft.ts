@@ -8,6 +8,7 @@
 import { LIBHMK_LIMITS } from './constants';
 import {
   displayMmFor,
+  estimateHyperTachyonRates,
   RGB_BASE_MODES,
   RGB_FX_TYPES,
   type LibhmkActuation,
@@ -15,6 +16,7 @@ import {
   type LibhmkGamepadOptions,
   type LibhmkMacroNode,
   type LibhmkOptions,
+  type LibhmkPerfConfig,
   type LibhmkRgbGlobalState,
   type LibhmkRgbIndicators,
   type LibhmkRgbLayer,
@@ -25,6 +27,7 @@ import {
   changedRanges,
   computeRgbIndicatorsFlags,
   libhmkKeycodeName,
+  sanitizePriorityKeys,
   validateKeymapSpBoot,
   type LibhmkWriteTarget,
 } from './libhmkWrite';
@@ -41,6 +44,7 @@ export type StudioDirtyTab =
 
 export type DraftChangeArea =
   | 'options'
+  | 'perf'
   | 'actuation'
   | 'keymap'
   | 'advanced'
@@ -59,6 +63,7 @@ export interface DraftChangeItem {
 
 export type DraftWriteOp =
   | { readonly kind: 'set_options'; readonly options: LibhmkOptions }
+  | { readonly kind: 'set_perf_config'; readonly perfConfig: LibhmkPerfConfig }
   | { readonly kind: 'set_actuation_range'; readonly profile: number; readonly offset: number; readonly slice: LibhmkActuation[] }
   | { readonly kind: 'set_keymap_range'; readonly profile: number; readonly layer: number; readonly offset: number; readonly slice: number[] }
   | { readonly kind: 'set_advanced_keys_range'; readonly profile: number; readonly startSlot: number; readonly slots: LibhmkAdvancedKey[] }
@@ -219,6 +224,15 @@ export function cloneLibhmkStatus(st: LibhmkStatus): LibhmkStatus {
     switchTypes: st.switchTypes ? [...st.switchTypes] : null,
     health: st.health ? { ...st.health } : null,
     measuredScanHz: st.measuredScanHz ?? null,
+    perfConfig: st.perfConfig
+      ? {
+          antiTouch: st.perfConfig.antiTouch,
+          hyperTachyon: st.perfConfig.hyperTachyon,
+          priorityKeys: sanitizePriorityKeys(st.perfConfig.priorityKeys),
+        }
+      : st.perfConfig === null
+        ? null
+        : undefined,
   };
 }
 
@@ -354,8 +368,19 @@ function rgbIndicatorsEq(a: LibhmkRgbIndicators | null, b: LibhmkRgbIndicators |
   );
 }
 
+function perfConfigEq(a: LibhmkPerfConfig | null | undefined, b: LibhmkPerfConfig | null | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (a.antiTouch !== b.antiTouch || a.hyperTachyon !== b.hyperTachyon) return false;
+  const ak = sanitizePriorityKeys(a.priorityKeys);
+  const bk = sanitizePriorityKeys(b.priorityKeys);
+  if (ak.length !== bk.length) return false;
+  return ak.every((v, i) => v === bk[i]);
+}
+
 export function statusSettingsEq(a: LibhmkStatus, b: LibhmkStatus): boolean {
   if (!optionsEq(a.options, b.options)) return false;
+  if (!perfConfigEq(a.perfConfig, b.perfConfig)) return false;
   for (let l = 0; l < LIBHMK_LIMITS.NUM_LAYERS; l++) {
     for (let k = 0; k < LIBHMK_LIMITS.NUM_KEYS; k++) {
       if (a.keymaps[l][k] !== b.keymaps[l][k]) return false;
@@ -563,6 +588,42 @@ export function computeDraftDiff(
       live.options.xinputEnabled === draft.options.xinputEnabled
     ) {
       pushChange('options', 'settings', 'USB Global Options updated');
+    }
+  }
+
+  // 1b. v2.14 Performance Config (Anti-Touch & Hyper-Tachyon Priority Keys)
+  if (draft.perfConfig && !perfConfigEq(live.perfConfig, draft.perfConfig)) {
+    const cleanPerf: LibhmkPerfConfig = {
+      antiTouch: Boolean(draft.perfConfig.antiTouch),
+      hyperTachyon: Boolean(draft.perfConfig.hyperTachyon),
+      priorityKeys: sanitizePriorityKeys(draft.perfConfig.priorityKeys),
+    };
+    ops.push({ kind: 'set_perf_config', perfConfig: cleanPerf });
+    const prevPerf = live.perfConfig ?? null;
+    if (!prevPerf || prevPerf.antiTouch !== cleanPerf.antiTouch) {
+      pushChange(
+        'perf',
+        'actuation',
+        `False-touch prevention: ${cleanPerf.antiTouch ? 'ON (smooth rest shield)' : 'OFF (true 0.10 mm gaming)'}`,
+      );
+    }
+    if (
+      !prevPerf ||
+      prevPerf.hyperTachyon !== cleanPerf.hyperTachyon ||
+      formatKeyList(sanitizePriorityKeys(prevPerf.priorityKeys)) !==
+        formatKeyList(cleanPerf.priorityKeys)
+    ) {
+      const rate = estimateHyperTachyonRates(cleanPerf.priorityKeys.length);
+      const keysText =
+        cleanPerf.priorityKeys.length > 0
+          ? `${formatKeyList(cleanPerf.priorityKeys)} (~${rate.priorityKhz} kHz)`
+          : 'no keys selected';
+      pushChange(
+        'perf',
+        'actuation',
+        `Hyper-Tachyon priority scan: ${cleanPerf.hyperTachyon ? 'ON' : 'OFF'} · ${keysText}`,
+        cleanPerf.priorityKeys,
+      );
     }
   }
 
@@ -869,6 +930,8 @@ function describeOp(op: DraftWriteOp): string {
   switch (op.kind) {
     case 'set_options':
       return 'Writing global USB options…';
+    case 'set_perf_config':
+      return 'Writing v2.14 performance config (Anti-Touch / Hyper-Tachyon)…';
     case 'set_actuation_range':
       return `Writing actuation range (${op.offset}..${op.offset + op.slice.length - 1})…`;
     case 'set_keymap_range':
@@ -929,6 +992,9 @@ export async function applyDiff(
       switch (op.kind) {
         case 'set_options':
           await target.setOptions(op.options);
+          break;
+        case 'set_perf_config':
+          await target.setPerfConfig(op.perfConfig);
           break;
         case 'set_actuation_range':
           await target.setActuationRange(op.profile, op.offset, op.slice);

@@ -21,7 +21,7 @@
   },
   "analog": {
     "invert_adc": true,
-    "delay": 2,
+    "delay": 16,
     "mux": {
       "select": [
         "B3",
@@ -134,7 +134,7 @@
     }
   },
   "calibration": {
-    "initial_rest_value": 1400,
+    "initial_rest_value": 1000,
     "initial_bottom_out_threshold": 950
   },
   "layout": {

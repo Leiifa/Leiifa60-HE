@@ -9,12 +9,12 @@ When your MAD60 HE V2 runs LeiifaMLv2 under USB ID `373B:1123`, the firmware rep
 - **Lossless base layer.** Pick Off, Solid, Gradient, or 24-bit per-key paint. LeiifaMLv2 stores raw RGB values without the HSV and CIE 1931 read-back darkening that occurs in Stock HE 1.01.
 - **Four stackable effect layers.** Stack up to 4 independent effects with their own direction, width, speed, opacity, and blend mode, including live Rapid Trigger depth glow.
 - **Rail-stability brightness cap.** LeiifaMLv2 defaults to a 70% master brightness cap to keep the 3.3 V power rail steady, with an explicit toggle to unlock 100% brightness.
-- **Real Tachyon mode.** Enabling Tachyon mode halts dynamic effect animations so background SPI3 traffic drops to 0 Hz.
+- **Real Tachyon mode.** Enabling Tachyon mode halts dynamic effect animations so background SPI3 traffic drops to 0 Hz while keeping static base RGB lit for dark rooms. In LeiifaMLv2 v2.14+, turning on Tachyon mode also automatically activates Hyper-Tachyon priority key scanning (`12–21 kHz`) when enabled under Actuation, and powers down the AW20216S (`EN = LOW`, SPI3 clock gated) when brightness is 0 and Tachyon indicators are off.
 - **Wear-leveled flash storage.** LeiifaMLv2 debounces saves and writes lighting data to the `"RGB2"` flash record, which uses 252 bytes at `RGB_WL_ADDR = WL_VIRTUAL_SIZE - 512`.
 
 ### Caps Lock and Fn layer indicators in LeiifaMLv2 v2.09 and newer
 
-LeiifaMLv2 v2.09 and newer, including v2.13, draw event-driven indicator overlays inside `render_frame()`. The firmware applies these overlays after the base and effect layers and before master brightness and gamma, so turning brightness to 0 or enabling Lights Out keeps every LED off.
+LeiifaMLv2 v2.09 and newer, including v2.14, draw event-driven indicator overlays inside `render_frame()`. The firmware applies these overlays after the base and effect layers and before master brightness and gamma, so turning brightness to 0 or enabling Lights Out keeps every LED off.
 
 | Setting | Behavior |
 | :--- | :--- |

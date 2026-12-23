@@ -47,8 +47,10 @@ typedef struct {
   uint8_t key;
   // Keycode associated with the action
   uint8_t keycode;
-  // Number of matrix scans to wait before executing the action
-  uint8_t ticks;
+  // Minimum full milliseconds to wait before executing
+  uint16_t wait_ms;
+  // Timer snapshot when action was enqueued
+  uint32_t enqueued_ms;
 } deferred_action_t;
 
 //--------------------------------------------------------------------+

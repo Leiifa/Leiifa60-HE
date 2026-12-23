@@ -63,6 +63,214 @@ pub const CMD_RGB_SET_INDICATORS: u8 = 0xEB;
 pub const CMD_GET_SWITCH_TYPES: u8 = 0xEC;
 pub const CMD_SET_SWITCH_TYPES: u8 = 0xED;
 pub const CMD_GET_HEALTH: u8 = 0xEE;
+pub const CMD_GET_PERF_CONFIG: u8 = 0xEF;
+pub const CMD_SET_PERF_CONFIG: u8 = 0xF0;
+
+pub const PERF_FLAG_ANTI_TOUCH: u8 = 1 << 0;
+pub const PERF_FLAG_HYPER_TACHYON: u8 = 1 << 1;
+pub const PERF_FLAGS_MASK: u8 = PERF_FLAG_ANTI_TOUCH | PERF_FLAG_HYPER_TACHYON;
+pub const PERF_MAX_PRIORITY_KEYS: usize = 8;
+pub const PERF_CONFIG_WIRE_LEN: usize = 16;
+pub const PERF_KEY_MASK_VALID: u64 = (1u64 << NUM_KEYS) - 1;
+
+/// Quick 1-click presets for Hyper-Tachyon priority keys (0-indexed `libhmk` key positions).
+pub const PERF_PRIORITY_PRESETS: &[(&str, &[usize])] = &[
+    ("WASD", &[16, 29, 30, 31]),
+    ("osu! L + '", &[37, 39]),
+    ("osu! Z + X", &[42, 43]),
+    ("4K D F J K", &[31, 32, 35, 36]),
+];
+
+/// Deserialize a `u64` bitmask from either a JSON integer or a decimal/`0x`-prefixed hex string
+/// so Web backups containing keys `53..60` (which exceed JS `Number.MAX_SAFE_INTEGER`) import losslessly.
+fn deserialize_u64_or_string<'de, D>(deserializer: D) -> std::result::Result<u64, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct U64OrStringVisitor;
+
+    impl<'de> serde::de::Visitor<'de> for U64OrStringVisitor {
+        type Value = u64;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("a u64 integer or a decimal/0x-hex string")
+        }
+
+        fn visit_u64<E>(self, v: u64) -> std::result::Result<u64, E> {
+            Ok(v)
+        }
+
+        fn visit_i64<E>(self, v: i64) -> std::result::Result<u64, E>
+        where
+            E: serde::de::Error,
+        {
+            u64::try_from(v).map_err(|_| E::custom(format!("negative bitmask value {v}")))
+        }
+
+        fn visit_str<E>(self, v: &str) -> std::result::Result<u64, E>
+        where
+            E: serde::de::Error,
+        {
+            let s = v.trim();
+            if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+                u64::from_str_radix(hex, 16)
+                    .map_err(|e| E::custom(format!("invalid hex bitmask {v:?}: {e}")))
+            } else {
+                s.parse::<u64>()
+                    .map_err(|e| E::custom(format!("invalid decimal bitmask {v:?}: {e}")))
+            }
+        }
+    }
+
+    deserializer.deserialize_any(U64OrStringVisitor)
+}
+
+/// Onboard performance tuning for Custom Firmware v2.14+ (`0xEF` GET / `0xF0` SET, `PRF1` flash).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub struct PerfConfig {
+    /// `false` = true smooth 0.10 mm gaming gate, `true` = raised smooth rest shield.
+    pub anti_touch: bool,
+    /// Enable Hyper-Tachyon interleaved priority-key scanning (12–21 kHz) when Tachyon Mode is ON.
+    pub hyper_tachyon: bool,
+    /// Little-endian 64-bit bitmask of priority keys `0..60` (at most `PERF_MAX_PRIORITY_KEYS` bits set).
+    #[serde(deserialize_with = "deserialize_u64_or_string")]
+    pub priority_key_mask: u64,
+}
+
+impl PerfConfig {
+    pub const fn flags(self) -> u8 {
+        let mut f = 0u8;
+        if self.anti_touch {
+            f |= PERF_FLAG_ANTI_TOUCH;
+        }
+        if self.hyper_tachyon {
+            f |= PERF_FLAG_HYPER_TACHYON;
+        }
+        f
+    }
+
+    pub const fn priority_key_count(self) -> usize {
+        (self.priority_key_mask & PERF_KEY_MASK_VALID).count_ones() as usize
+    }
+
+    pub const fn has_priority_key(self, key_idx: usize) -> bool {
+        if key_idx >= NUM_KEYS {
+            return false;
+        }
+        ((self.priority_key_mask >> key_idx) & 1) != 0
+    }
+
+    /// Toggle a single priority key (`0..61`). Returns `false` if the index is out of range
+    /// or adding it would exceed `PERF_MAX_PRIORITY_KEYS` (8).
+    pub fn toggle_priority_key(&mut self, key_idx: usize) -> bool {
+        if key_idx >= NUM_KEYS {
+            return false;
+        }
+        let bit = 1u64 << key_idx;
+        if (self.priority_key_mask & bit) != 0 {
+            self.priority_key_mask &= !bit;
+            true
+        } else if self.priority_key_count() < PERF_MAX_PRIORITY_KEYS {
+            self.priority_key_mask |= bit;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Replace the priority key selection with valid indices (`0..61`), capped at 8 keys.
+    pub fn set_priority_keys(&mut self, keys: &[usize]) {
+        let mut mask = 0u64;
+        for &k in keys {
+            if k < NUM_KEYS && mask.count_ones() < PERF_MAX_PRIORITY_KEYS as u32 {
+                mask |= 1u64 << k;
+            }
+        }
+        self.priority_key_mask = mask;
+    }
+
+    /// Sorted list of selected priority key indices (`0..61`).
+    pub fn priority_keys(self) -> Vec<usize> {
+        let valid = self.priority_key_mask & PERF_KEY_MASK_VALID;
+        (0..NUM_KEYS).filter(|&k| ((valid >> k) & 1) != 0).collect()
+    }
+
+    /// Estimated Hyper-Tachyon scan rate in Hz for the selected priority keys.
+    /// Actual hardware rate depends on how many mux groups the selected keys span (12–21 kHz).
+    pub const fn estimated_priority_scan_hz(self) -> Option<u32> {
+        match self.priority_key_count() {
+            0 => None,
+            1..=2 => Some(21_000),
+            3..=4 => Some(16_000),
+            5..=6 => Some(12_000),
+            _ => Some(12_000),
+        }
+    }
+
+    /// Encode the 16-byte wire payload (`flags`, 7 zero bytes, LE `u64` `priority_key_mask`).
+    pub fn to_wire(self) -> Result<[u8; PERF_CONFIG_WIRE_LEN]> {
+        ensure!(
+            (self.priority_key_mask & !PERF_KEY_MASK_VALID) == 0,
+            "priority_key_mask sets reserved bits above key {}",
+            NUM_KEYS - 1
+        );
+        let count = self.priority_key_count();
+        ensure!(
+            count <= PERF_MAX_PRIORITY_KEYS,
+            "too many Hyper-Tachyon priority keys ({count} > {PERF_MAX_PRIORITY_KEYS})"
+        );
+        let mut out = [0u8; PERF_CONFIG_WIRE_LEN];
+        out[0] = self.flags();
+        out[8..16].copy_from_slice(&(self.priority_key_mask & PERF_KEY_MASK_VALID).to_le_bytes());
+        Ok(out)
+    }
+
+    /// Decode the 16-byte wire payload (`flags`, 7 reserved bytes, LE `u64` `priority_key_mask`).
+    pub fn from_wire(buf: &[u8]) -> Result<Self> {
+        ensure!(
+            buf.len() >= PERF_CONFIG_WIRE_LEN,
+            "short PerfConfig payload ({} < {PERF_CONFIG_WIRE_LEN})",
+            buf.len()
+        );
+        let flags = buf[0] & PERF_FLAGS_MASK;
+        let mask = u64::from_le_bytes(buf[8..16].try_into().expect("8-byte mask slice"))
+            & PERF_KEY_MASK_VALID;
+        let count = mask.count_ones() as usize;
+        ensure!(
+            count <= PERF_MAX_PRIORITY_KEYS,
+            "PerfConfig reply has {count} priority keys (max {PERF_MAX_PRIORITY_KEYS})"
+        );
+        Ok(Self {
+            anti_touch: (flags & PERF_FLAG_ANTI_TOUCH) != 0,
+            hyper_tachyon: (flags & PERF_FLAG_HYPER_TACHYON) != 0,
+            priority_key_mask: mask,
+        })
+    }
+}
+
+/// Encode a `0xF0` (`CMD_SET_PERF_CONFIG`) Raw HID packet (17 bytes: opcode + 16-byte payload).
+pub fn encode_perf_config_request(cfg: &PerfConfig) -> Result<[u8; 1 + PERF_CONFIG_WIRE_LEN]> {
+    let mut req = [0u8; 1 + PERF_CONFIG_WIRE_LEN];
+    req[0] = CMD_SET_PERF_CONFIG;
+    req[1..].copy_from_slice(&cfg.to_wire()?);
+    Ok(req)
+}
+
+/// Decode a `0xEF` (`CMD_GET_PERF_CONFIG`) Raw HID reply (`[0xEF, perf_config_t (16 B LE)]`).
+pub fn decode_perf_config_reply(rep: &[u8]) -> Result<PerfConfig> {
+    ensure!(
+        rep.len() >= 1 + PERF_CONFIG_WIRE_LEN,
+        "short CMD_GET_PERF_CONFIG reply ({} < {})",
+        rep.len(),
+        1 + PERF_CONFIG_WIRE_LEN
+    );
+    ensure!(
+        rep[0] == CMD_GET_PERF_CONFIG,
+        "unexpected CMD_GET_PERF_CONFIG opcode 0x{:02X}",
+        rep[0]
+    );
+    PerfConfig::from_wire(&rep[1..1 + PERF_CONFIG_WIRE_LEN])
+}
 
 /// Live MCU & PCB analog health snapshot from firmware `0xEE` (`CMD_GET_HEALTH`, v2.11+).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,7 +281,7 @@ pub struct BoardHealth {
     pub temp_deci_c: i16,
     pub sysclk_mhz: u16,
     pub brownout_active: bool,
-    /// Firmware minor revision encoded in `analog_health_t.reserved` (`0` = v2.11, `12` = v2.12, ...).
+    /// Firmware minor revision encoded in `analog_health_t.reserved` (`0` = v2.11, `12` = v2.12, `14` = v2.14, ...).
     pub fw_minor: u8,
     pub frame_seq: u32,
 }
@@ -961,6 +1169,7 @@ pub struct LibhmkStatus {
     pub key_cal: Option<[KeyCalInfo; NUM_KEYS]>,
     pub switch_types: Option<[u8; NUM_KEYS]>,
     pub health: Option<BoardHealth>,
+    pub perf_config: Option<PerfConfig>,
     pub measured_scan_hz: Option<f64>,
 }
 
@@ -973,6 +1182,8 @@ impl LibhmkStatus {
             } else {
                 Some("v2.11".to_string())
             }
+        } else if self.perf_config.is_some() {
+            Some("v2.14".to_string())
         } else if self.switch_types.is_some() {
             Some("v2.10".to_string())
         } else if self.indicators.is_some() {
@@ -999,6 +1210,7 @@ impl LibhmkStatus {
             && self.layers == other.layers
             && self.per_key == other.per_key
             && self.indicators == other.indicators
+            && self.perf_config == other.perf_config
     }
 
     /// Count of individual unsaved setting changes from `self` (stored) to `draft`.
@@ -1017,6 +1229,7 @@ impl LibhmkStatus {
             + usize::from(self.rgb != draft.rgb)
             + diff(&self.layers, &draft.layers)
             + usize::from(self.indicators != draft.indicators)
+            + usize::from(self.perf_config != draft.perf_config)
     }
 }
 
@@ -1055,6 +1268,8 @@ pub struct LibhmkBackup {
     pub rgb_indicators: Option<RgbIndicators>,
     #[serde(default)]
     pub switch_types: Option<Vec<u8>>,      // optional 61 per-key GUI switch travel types
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub perf_config: Option<PerfConfig>,    // optional v2.14+ Anti-Touch & Hyper-Tachyon config
 }
 
 impl LibhmkBackup {
@@ -1107,6 +1322,18 @@ impl LibhmkBackup {
         }
         if let Some(sw) = &self.switch_types {
             check_len(sw.len(), NUM_KEYS, "switch_types")?;
+        }
+        if let Some(pc) = &self.perf_config {
+            ensure!(
+                (pc.priority_key_mask & !PERF_KEY_MASK_VALID) == 0,
+                "perf_config priority_key_mask sets reserved bits above key {}",
+                NUM_KEYS - 1
+            );
+            ensure!(
+                pc.priority_key_count() <= PERF_MAX_PRIORITY_KEYS,
+                "perf_config has {} priority keys (max {PERF_MAX_PRIORITY_KEYS})",
+                pc.priority_key_count()
+            );
         }
         Ok(())
     }
@@ -1188,8 +1415,14 @@ impl LibhmkBackup {
                 }
             }
         };
+        let perf_desc = match self.perf_config {
+            Some(pc) if pc.anti_touch && pc.hyper_tachyon => format!(" · Anti-Touch, Hyper-Tachyon ({} keys)", pc.priority_key_count()),
+            Some(pc) if pc.anti_touch => " · Anti-Touch".to_string(),
+            Some(pc) if pc.hyper_tachyon => format!(" · Hyper-Tachyon ({} keys)", pc.priority_key_count()),
+            _ => String::new(),
+        };
         format!(
-            "Profile P{} active ({} profiles) · {rt_str} · {adv_str} · {macro_str} · RGB: {rgb_desc}",
+            "Profile P{} active ({} profiles) · {rt_str} · {adv_str} · {macro_str} · RGB: {rgb_desc}{perf_desc}",
             self.active_profile.saturating_add(1),
             self.profiles.len()
         )
@@ -1511,6 +1744,21 @@ impl LibhmkDevice {
         self.xfer_opt(&[CMD_GET_HEALTH], 1500, "get_health")?
             .map(|rep| decode_health_reply(&rep))
             .transpose()
+    }
+
+    /// Read v2.14+ onboard performance tuning (`0xEF`).
+    /// Returns `Ok(None)` cleanly on `<= v2.13` firmware (`CMD_UNKNOWN` = `0xFF`).
+    pub fn get_perf_config(&self) -> Result<Option<PerfConfig>> {
+        self.xfer_opt(&[CMD_GET_PERF_CONFIG], 1500, "get_perf_config")?
+            .map(|rep| decode_perf_config_reply(&rep))
+            .transpose()
+    }
+
+    /// Write v2.14+ onboard performance tuning (`0xF0`).
+    pub fn set_perf_config(&self, cfg: &PerfConfig) -> Result<()> {
+        let req = encode_perf_config_request(cfg)?;
+        self.xfer_expect(&req, "set_perf_config")?;
+        Ok(())
     }
 
     /// Sample `0xEE` health twice over `window_ms` (clamped to `50..=2000` ms)
@@ -1882,12 +2130,13 @@ impl LibhmkDevice {
         let key_cal = self.get_key_calibration().context("reading per-key calibration")?;
         let switch_types = self.get_switch_types().context("reading onboard switch types")?;
         let health = self.get_health().context("reading board health")?;
+        let perf_config = self.get_perf_config().context("reading performance config")?;
         Ok(LibhmkStatus {
             version, profile, options,
             keymaps: p.keymaps, actuation: p.actuation, advanced_keys: p.advanced_keys,
             macros: p.macros, gamepad_buttons: p.gamepad_buttons, gamepad_options: p.gamepad_options,
             rgb, layers, per_key, indicators, key_cal, switch_types,
-            health, measured_scan_hz: None,
+            health, perf_config, measured_scan_hz: None,
         })
     }
 
@@ -1913,6 +2162,12 @@ impl LibhmkDevice {
         )? {
             written.push("Lighting");
         }
+        if draft.perf_config != stored.perf_config
+            && let Some(pc) = draft.perf_config
+        {
+            self.set_perf_config(&pc).context("writing performance config")?;
+            written.push("Performance tuning");
+        }
         Ok(written)
     }
 
@@ -1926,6 +2181,7 @@ impl LibhmkDevice {
         let (rgb, layers_arr, per_key_arr, rgb_indicators) = self.read_rgb_bundle()?;
         let (rgb_layers, rgb_per_key) = if rgb.is_some() { (layers_arr.to_vec(), per_key_arr.to_vec()) } else { (Vec::new(), Vec::new()) };
         let hw_switch_types = self.get_switch_types().ok().flatten();
+        let perf_config = self.get_perf_config().ok().flatten();
 
         let mut profiles = Vec::with_capacity(NUM_PROFILES);
         for p in 0..NUM_PROFILES {
@@ -1946,6 +2202,7 @@ impl LibhmkDevice {
             created_at, firmware_version, active_profile, options, macros, profiles,
             rgb, rgb_layers, rgb_per_key, rgb_indicators,
             switch_types: hw_switch_types.or(switch_types).map(|s| s.to_vec()),
+            perf_config,
         })
     }
 
@@ -2004,6 +2261,12 @@ impl LibhmkDevice {
             if target_sw != cur_sw {
                 self.set_switch_types(&target_sw).context("restoring onboard switch types")?;
             }
+        }
+        if let Some(target_pc) = backup.perf_config
+            && let Some(cur_pc) = self.get_perf_config().context("reading current performance config")?
+            && target_pc != cur_pc
+        {
+            self.set_perf_config(&target_pc).context("restoring performance config")?;
         }
         if cur_profile != backup.active_profile {
             self.set_profile(backup.active_profile).context("restoring active profile")?;
@@ -2312,6 +2575,7 @@ mod tests {
             key_cal: None,
             switch_types: Some([SWITCH_TYPE_DEFAULT; NUM_KEYS]),
             health: None,
+            perf_config: None,
             measured_scan_hz: None,
         };
         let mut draft = base.clone();
@@ -2327,18 +2591,23 @@ mod tests {
             temp_deci_c: 375,
             sysclk_mhz: 168,
             brownout_active: false,
-            fw_minor: 12,
+            fw_minor: 14,
             frame_seq: 42_000,
         });
         draft.measured_scan_hz = Some(3015.5);
         assert!(base.settings_eq(&draft));
         assert_eq!(base.change_count(&draft), 0);
 
-        // editing actuation + RGB layer increments change_count cleanly
+        // editing actuation + RGB layer + perf_config increments change_count cleanly
         draft.actuation[16].actuation_point = 64;
         draft.layers[0].opacity = 200;
+        draft.perf_config = Some(PerfConfig {
+            anti_touch: true,
+            hyper_tachyon: true,
+            priority_key_mask: (1u64 << 37) | (1u64 << 39),
+        });
         assert!(!base.settings_eq(&draft));
-        assert_eq!(base.change_count(&draft), 2);
+        assert_eq!(base.change_count(&draft), 3);
     }
 
     #[test]
@@ -2500,6 +2769,11 @@ mod tests {
             rgb_per_key,
             rgb_indicators: Some(RgbIndicators::default()),
             switch_types: Some(vec![1u8; NUM_KEYS]),
+            perf_config: Some(PerfConfig {
+                anti_touch: true,
+                hyper_tachyon: true,
+                priority_key_mask: (1u64 << 37) | (1u64 << 39),
+            }),
         }
     }
 
@@ -2519,6 +2793,7 @@ mod tests {
         assert!(summary.contains("2 Advanced Keys"), "summary={summary}");
         assert!(summary.contains("2 Macro steps"), "summary={summary}");
         assert!(summary.contains("Solid + 1 FX, Tachyon"), "summary={summary}");
+        assert!(summary.contains("Anti-Touch, Hyper-Tachyon (2 keys)"), "summary={summary}");
 
         // Backward-compatibility: backup without per-profile macros or switch_types still parses & validates
         let mut legacy = backup.clone();
@@ -2717,6 +2992,7 @@ mod tests {
             key_cal: None,
             switch_types: Some([SWITCH_TYPE_DEFAULT; NUM_KEYS]),
             health: None,
+            perf_config: None,
             measured_scan_hz: None,
         };
         assert_eq!(st.detected_release_version().as_deref(), Some("v2.10"));
@@ -2786,6 +3062,7 @@ mod tests {
             key_cal: None,
             switch_types: Some([SWITCH_TYPE_DEFAULT; NUM_KEYS]),
             health: Some(h),
+            perf_config: None,
             measured_scan_hz: Some(3015.0),
         };
         assert_eq!(st.detected_release_version().as_deref(), Some("v2.11"));
@@ -2797,9 +3074,141 @@ mod tests {
         h13.fw_minor = 13;
         st.health = Some(h13);
         assert_eq!(st.detected_release_version().as_deref(), Some("v2.13"));
+        let mut h14 = h;
+        h14.fw_minor = 14;
+        st.health = Some(h14);
+        assert_eq!(st.detected_release_version().as_deref(), Some("v2.14"));
         st.health = None;
         assert_eq!(st.detected_release_version().as_deref(), Some("v2.10"));
         st.switch_types = None;
         assert_eq!(st.detected_release_version().as_deref(), Some("v2.09"));
+    }
+
+    #[test]
+    fn perf_config_0xef_0xf0_wire_roundtrip_and_limits() {
+        assert_eq!(CMD_GET_PERF_CONFIG, 0xEF);
+        assert_eq!(CMD_SET_PERF_CONFIG, 0xF0);
+        assert_eq!(PERF_FLAG_ANTI_TOUCH, 0x01);
+        assert_eq!(PERF_FLAG_HYPER_TACHYON, 0x02);
+        assert_eq!(PERF_MAX_PRIORITY_KEYS, 8);
+        assert_eq!(PERF_CONFIG_WIRE_LEN, 16);
+
+        let mut cfg = PerfConfig::default();
+        assert!(!cfg.anti_touch && !cfg.hyper_tachyon && cfg.priority_key_mask == 0);
+        assert_eq!(cfg.priority_key_count(), 0);
+        assert_eq!(cfg.estimated_priority_scan_hz(), None);
+
+        // Toggle osu! L (37) + ' (39) and enable both flags
+        cfg.anti_touch = true;
+        cfg.hyper_tachyon = true;
+        assert!(cfg.toggle_priority_key(37));
+        assert!(cfg.toggle_priority_key(39));
+        assert_eq!(cfg.priority_keys(), vec![37, 39]);
+        assert_eq!(cfg.priority_key_count(), 2);
+        assert_eq!(cfg.estimated_priority_scan_hz(), Some(21_000));
+
+        // Encode 17-byte 0xF0 request and verify exact byte layout
+        let req = encode_perf_config_request(&cfg).unwrap();
+        assert_eq!(req.len(), 17);
+        assert_eq!(req[0], CMD_SET_PERF_CONFIG);
+        assert_eq!(req[1], PERF_FLAG_ANTI_TOUCH | PERF_FLAG_HYPER_TACHYON);
+        assert_eq!(&req[2..9], &[0u8; 7]);
+        let expected_mask = (1u64 << 37) | (1u64 << 39);
+        assert_eq!(u64::from_le_bytes(req[9..17].try_into().unwrap()), expected_mask);
+
+        // Decode 64-byte 0xEF reply
+        let mut rep = [0u8; 64];
+        rep[0] = CMD_GET_PERF_CONFIG;
+        rep[1..17].copy_from_slice(&req[1..17]);
+        let decoded = decode_perf_config_reply(&rep).unwrap();
+        assert_eq!(decoded, cfg);
+
+        // Reject wrong opcode / short reply
+        assert!(decode_perf_config_reply(&rep[..16]).is_err());
+        let mut bad_op = rep;
+        bad_op[0] = CMD_UNKNOWN;
+        assert!(decode_perf_config_reply(&bad_op).is_err());
+
+        // High reserved flag bits and key bits >= 61 are masked safely on decode
+        let mut masked_rep = rep;
+        masked_rep[1] = 0xFE; // bit 1 set, bit 0 clear, upper bits garbage
+        masked_rep[9..17].copy_from_slice(&((1u64 << 63) | (1u64 << 16)).to_le_bytes());
+        let masked_dec = decode_perf_config_reply(&masked_rep).unwrap();
+        assert!(!masked_dec.anti_touch);
+        assert!(masked_dec.hyper_tachyon);
+        assert_eq!(masked_dec.priority_keys(), vec![16]);
+
+        // Enforce max 8 priority keys in toggle, set, encode, decode, and backup validation
+        let mut full = PerfConfig::default();
+        for k in 0..8 {
+            assert!(full.toggle_priority_key(k));
+        }
+        assert_eq!(full.priority_key_count(), 8);
+        assert_eq!(full.estimated_priority_scan_hz(), Some(12_000));
+        assert!(!full.toggle_priority_key(9)); // 9th blocked
+        assert!(!full.toggle_priority_key(61)); // out of range blocked
+        assert!(full.toggle_priority_key(3)); // removing existing key succeeds
+        assert_eq!(full.priority_key_count(), 7);
+
+        let over_mask = PerfConfig { anti_touch: false, hyper_tachyon: true, priority_key_mask: 0x1FF };
+        assert!(encode_perf_config_request(&over_mask).is_err());
+        let mut over_rep = [0u8; 64];
+        over_rep[0] = CMD_GET_PERF_CONFIG;
+        over_rep[9..17].copy_from_slice(&0x1FFu64.to_le_bytes());
+        assert!(decode_perf_config_reply(&over_rep).is_err());
+
+        // Backup validation: legacy JSON without perf_config deserializes as None
+        let mut legacy = sample_valid_backup();
+        legacy.perf_config = None;
+        let json = serde_json::to_string(&legacy).unwrap();
+        assert!(!json.contains("perf_config"));
+        let parsed: LibhmkBackup = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed.perf_config, None);
+        parsed.validate().unwrap();
+
+        // Backup validation rejects > 8 keys or reserved key bits >= 61
+        let mut bad_backup = sample_valid_backup();
+        bad_backup.perf_config = Some(over_mask);
+        assert!(bad_backup.validate().is_err());
+        bad_backup.perf_config = Some(PerfConfig { anti_touch: false, hyper_tachyon: true, priority_key_mask: 1u64 << 62 });
+        assert!(bad_backup.validate().is_err());
+
+        // Verify all preset keys are valid indices within 0..61 and <= 8 keys
+        for &(name, keys) in PERF_PRIORITY_PRESETS {
+            assert!(!name.is_empty());
+            assert!(keys.len() <= PERF_MAX_PRIORITY_KEYS);
+            for &k in keys {
+                assert!(k < NUM_KEYS, "preset {name} has out-of-range key {k}");
+            }
+        }
+
+        // Web -> Desktop JSON interop: keys 53..60 exceed JS MAX_SAFE_INTEGER and export as strings
+        let space_mask = 1u64 << 56; // Spacebar = key 56 = 72057594037927936
+        let from_dec_str: PerfConfig = serde_json::from_str(&format!(
+            r#"{{"anti_touch":false,"hyper_tachyon":true,"priority_key_mask":"{space_mask}"}}"#
+        ))
+        .expect("decimal string mask must deserialize cleanly");
+        assert_eq!(from_dec_str.priority_key_mask, space_mask);
+        assert_eq!(from_dec_str.priority_keys(), vec![56]);
+
+        let from_hex_str: PerfConfig = serde_json::from_str(
+            r#"{"anti_touch":true,"hyper_tachyon":true,"priority_key_mask":"0x100000000000000"}"#,
+        )
+        .expect("0x-hex string mask must deserialize cleanly");
+        assert_eq!(from_hex_str.priority_key_mask, space_mask);
+        assert!(from_hex_str.anti_touch);
+
+        let from_int: PerfConfig = serde_json::from_str(&format!(
+            r#"{{"anti_touch":false,"hyper_tachyon":true,"priority_key_mask":{space_mask}}}"#
+        ))
+        .expect("integer u64 mask must deserialize cleanly");
+        assert_eq!(from_int.priority_key_mask, space_mask);
+
+        assert!(serde_json::from_str::<PerfConfig>(
+            r#"{"anti_touch":false,"hyper_tachyon":true,"priority_key_mask":"not-a-mask"}"#
+        ).is_err());
+        assert!(serde_json::from_str::<PerfConfig>(
+            r#"{"anti_touch":false,"hyper_tachyon":true,"priority_key_mask":-1}"#
+        ).is_err());
     }
 }

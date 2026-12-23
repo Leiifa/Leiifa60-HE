@@ -119,6 +119,9 @@ static uint16_t pending_buttons;
 // Track maximum analog values for analog buttons
 // (2 joysticks * 4 directions + 2 triggers)
 static uint16_t analog_states[10];
+static bool analog_dirty;
+// Last stronger direction per axis (+1 positive, -1 negative, 0 centered)
+static int8_t last_axis_dir[4];
 
 // Access analog states using the button index
 #define ANALOG_STATE(button) analog_states[(button) - GP_BUTTON_LS_UP]
@@ -137,7 +140,9 @@ static void xinput_reset_reports(void) {
 
 void xinput_init(void) {
   pending_buttons = 0;
+  analog_dirty = false;
   memset(analog_states, 0, sizeof(analog_states));
+  memset(last_axis_dir, 0, sizeof(last_axis_dir));
   xinput_reset_reports();
 }
 
@@ -162,6 +167,7 @@ void xinput_process(uint8_t key) {
   case GP_BUTTON_LS_UP ... GP_BUTTON_RT: {
     // Update the maximum analog value for the analog button
     ANALOG_STATE(keycode) = M_MAX(ANALOG_STATE(keycode), k->distance);
+    analog_dirty = true;
     break;
   }
   default: {
@@ -172,8 +178,14 @@ void xinput_process(uint8_t key) {
 
 __attribute__((optimize("O2"))) void xinput_task(void) {
   if (!eeconfig->options.xinput_enabled || endpoint_in == 0) {
-    pending_buttons = 0;
-    memset(analog_states, 0, sizeof(analog_states));
+    if (pending_buttons != 0U) {
+      pending_buttons = 0U;
+    }
+    if (analog_dirty) {
+      analog_dirty = false;
+      memset(analog_states, 0, sizeof(analog_states));
+      memset(last_axis_dir, 0, sizeof(last_axis_dir));
+    }
     return;
   }
 
@@ -254,22 +266,30 @@ __attribute__((optimize("O2"))) void xinput_task(void) {
     }
   }
 
-  // Update joystick states in the report
+  // Update joystick states in the report with symmetric linear scaling and
+  // last-stronger direction tie-breaking when opposite keys tie non-zero.
   for (uint32_t i = 0; i < 4; i++) {
     const uint8_t neg_axis = joystick_axes[i][0];
     const uint8_t pos_axis = joystick_axes[i][1];
+    const uint16_t neg_val = ANALOG_STATE(neg_axis);
+    const uint16_t pos_val = ANALOG_STATE(pos_axis);
 
-    // Assign signed joystick values to the report, reaching full [-32768, 32767]
-    if (ANALOG_STATE(pos_axis) > ANALOG_STATE(neg_axis)) {
-      // Positive axis
-      next_report.joysticks[i] = ((uint32_t)joystick_states[i] >= 255U)
-                                     ? 32767
-                                     : (int16_t)(joystick_states[i] << 7);
+    if (pos_val > neg_val) {
+      last_axis_dir[i] = 1;
+    } else if (neg_val > pos_val) {
+      last_axis_dir[i] = -1;
+    } else if (pos_val == 0U) {
+      last_axis_dir[i] = 0;
+    }
+
+    const int32_t scaled =
+        (int32_t)(((uint32_t)joystick_states[i] * 32767U) / 255U);
+    if (joystick_states[i] == 0U) {
+      next_report.joysticks[i] = 0;
+    } else if (last_axis_dir[i] >= 0) {
+      next_report.joysticks[i] = (int16_t)scaled;
     } else {
-      // Negative axis
-      next_report.joysticks[i] = ((uint32_t)joystick_states[i] >= 255U)
-                                     ? -32768
-                                     : (int16_t)-(int32_t)(joystick_states[i] << 7);
+      next_report.joysticks[i] = (int16_t)(-scaled);
     }
   }
 
@@ -290,7 +310,10 @@ __attribute__((optimize("O2"))) void xinput_task(void) {
   }
 
   // Reset analog states for the next scan
-  memset(analog_states, 0, sizeof(analog_states));
+  if (analog_dirty) {
+    analog_dirty = false;
+    memset(analog_states, 0, sizeof(analog_states));
+  }
 }
 
 //---------------------------------------------------------------------+
@@ -304,7 +327,9 @@ static void xinput_driver_reset(uint8_t rhport) {
   endpoint_in = 0;
   endpoint_out = 0;
   pending_buttons = 0;
+  analog_dirty = false;
   memset(analog_states, 0, sizeof(analog_states));
+  memset(last_axis_dir, 0, sizeof(last_axis_dir));
   xinput_reset_reports();
 }
 

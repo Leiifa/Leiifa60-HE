@@ -21,6 +21,7 @@ import {
   type LibhmkClient,
   type LibhmkGamepadOptions,
   type LibhmkOptions,
+  type LibhmkPerfConfig,
   type LibhmkRgbGlobalState,
   type LibhmkRgbIndicators,
   type LibhmkRgbLayer,
@@ -31,6 +32,9 @@ import {
   LIBHMK_KC_SP_BOOT,
   changedRanges,
   computeRgbIndicatorsFlags,
+  keysToPriorityMaskBigInt,
+  priorityMaskBigIntToKeys,
+  sanitizePriorityKeys,
   sanitizeSwitchType,
   validateAdvancedKeySpBoot,
   validateKeymapSpBoot,
@@ -125,6 +129,15 @@ export interface LibhmkProfileBackup {
   macros?: LibhmkBackupMacroNode[];
 }
 
+export interface LibhmkBackupPerfConfig {
+  anti_touch: boolean;
+  hyper_tachyon: boolean;
+  /** Lossless sorted priority key indices (`0..60`, max 8). */
+  priority_keys?: number[];
+  /** Optional `u64` bitmask (decimal/hex string or integer) for desktop-app interoperability. */
+  priority_key_mask?: number | string;
+}
+
 export interface LibhmkBackup {
   format_version: number;
   kind: string;
@@ -139,6 +152,7 @@ export interface LibhmkBackup {
   rgb_per_key: RgbColor[];
   rgb_indicators?: LibhmkBackupRgbIndicators | null;
   switch_types?: number[] | null;
+  perf_config?: LibhmkBackupPerfConfig | null;
   /** Optional Web Studio local preferences (nicknames, switch travel, accent, finish). */
   local_prefs?: StudioLocalPrefs | null;
 }
@@ -301,6 +315,41 @@ function fromBackupGamepadOptions(g: LibhmkBackupGamepadOptions): LibhmkGamepadO
   };
 }
 
+function toBackupPerfConfig(p: LibhmkPerfConfig): LibhmkBackupPerfConfig {
+  const keys = sanitizePriorityKeys(p.priorityKeys);
+  const mask = keysToPriorityMaskBigInt(keys);
+  return {
+    anti_touch: Boolean(p.antiTouch),
+    hyper_tachyon: Boolean(p.hyperTachyon),
+    priority_keys: keys,
+    priority_key_mask: mask <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(mask) : mask.toString(10),
+  };
+}
+
+function fromBackupPerfConfig(p: LibhmkBackupPerfConfig): LibhmkPerfConfig {
+  let keys: number[] = [];
+  if (Array.isArray(p.priority_keys)) {
+    keys = sanitizePriorityKeys(p.priority_keys);
+  } else if (typeof p.priority_key_mask === 'string' && p.priority_key_mask.trim()) {
+    try {
+      keys = priorityMaskBigIntToKeys(BigInt(p.priority_key_mask.trim()));
+    } catch {
+      keys = [];
+    }
+  } else if (
+    typeof p.priority_key_mask === 'number' &&
+    Number.isFinite(p.priority_key_mask) &&
+    p.priority_key_mask >= 0
+  ) {
+    keys = priorityMaskBigIntToKeys(BigInt(Math.trunc(p.priority_key_mask)));
+  }
+  return {
+    antiTouch: Boolean(p.anti_touch),
+    hyperTachyon: Boolean(p.hyper_tachyon),
+    priorityKeys: keys,
+  };
+}
+
 function toBackupOptions(o: LibhmkOptions): LibhmkBackupOptions {
   return {
     xinput_enabled: o.xinputEnabled,
@@ -449,6 +498,7 @@ export function buildLibhmkBackupFromProfiles(
       : options.localPrefs
         ? [...options.localPrefs.switchTypeIds]
         : null,
+    perf_config: active.perfConfig ? toBackupPerfConfig(active.perfConfig) : null,
     local_prefs: options.localPrefs ? normalizeLocalPrefs(options.localPrefs) : null,
   };
 }
@@ -657,7 +707,27 @@ export function backupProfileToStatus(
   const switchTypes = fallbackStatus?.switchTypes ? [...fallbackStatus.switchTypes] : null;
   const health = fallbackStatus?.health ? { ...fallbackStatus.health } : null;
   const measuredScanHz = fallbackStatus?.measuredScanHz ?? null;
-  const detected = detectCustomReleaseVersion({ version, rgb, keyCal, indicators, switchTypes, health });
+  const perfConfig =
+    fallbackStatus?.perfConfig === null
+      ? null
+      : backup.perf_config
+        ? fromBackupPerfConfig(backup.perf_config)
+        : fallbackStatus?.perfConfig
+          ? {
+              antiTouch: fallbackStatus.perfConfig.antiTouch,
+              hyperTachyon: fallbackStatus.perfConfig.hyperTachyon,
+              priorityKeys: [...fallbackStatus.perfConfig.priorityKeys],
+            }
+          : null;
+  const detected = detectCustomReleaseVersion({
+    version,
+    rgb,
+    keyCal,
+    indicators,
+    switchTypes,
+    health,
+    perfConfig,
+  });
   return {
     version,
     versionString: fallbackStatus?.versionString ?? detected.releaseVersion,
@@ -679,6 +749,7 @@ export function backupProfileToStatus(
     switchTypes,
     health,
     measuredScanHz,
+    perfConfig,
   };
 }
 
@@ -713,6 +784,7 @@ export async function readFullBackup(
       indicators = await client.getRgbIndicators();
     }
     const switchTypes = await client.getSwitchTypes();
+    const perfConfig = await client.getPerfConfig();
 
     const profilesStatus: LibhmkStatus[] = [];
     for (let p = 0; p < LIBHMK_LIMITS.NUM_PROFILES; p++) {
@@ -733,6 +805,7 @@ export async function readFullBackup(
         keyCal: null,
         indicators,
         switchTypes,
+        perfConfig,
       });
       profilesStatus.push({
         version: firmwareVersion,
@@ -753,6 +826,13 @@ export async function readFullBackup(
         indicators,
         keyCal: null,
         switchTypes: switchTypes ? [...switchTypes] : null,
+        perfConfig: perfConfig
+          ? {
+              antiTouch: perfConfig.antiTouch,
+              hyperTachyon: perfConfig.hyperTachyon,
+              priorityKeys: [...perfConfig.priorityKeys],
+            }
+          : null,
       });
     }
 
@@ -797,6 +877,7 @@ export async function restoreFullBackup(
       }
       const switchTypes = await client.getSwitchTypes();
       const health = await client.getHealth();
+      const perfConfig = await client.getPerfConfig();
       const profiles: LibhmkStatus[] = [];
       for (let p = 0; p < LIBHMK_LIMITS.NUM_PROFILES; p++) {
         const keymaps: number[][] = [];
@@ -810,6 +891,7 @@ export async function restoreFullBackup(
           indicators,
           switchTypes,
           health,
+          perfConfig,
         });
         profiles.push({
           version: firmwareVersion,
@@ -832,6 +914,13 @@ export async function restoreFullBackup(
           switchTypes: switchTypes ? [...switchTypes] : null,
           health: health ? { ...health } : null,
           measuredScanHz: null,
+          perfConfig: perfConfig
+            ? {
+                antiTouch: perfConfig.antiTouch,
+                hyperTachyon: perfConfig.hyperTachyon,
+                priorityKeys: [...perfConfig.priorityKeys],
+              }
+            : null,
         });
       }
       return {
@@ -840,6 +929,7 @@ export async function restoreFullBackup(
         hasRgb: rgb !== null,
         hasIndicators: indicators !== null,
         curSwitchTypes: switchTypes,
+        curPerfConfig: perfConfig,
       };
     })();
 
@@ -865,9 +955,16 @@ export async function restoreFullBackup(
         p === LIBHMK_LIMITS.NUM_PROFILES - 1 && curBackup.hasIndicators
           ? dstSt.indicators
           : curSt.indicators;
-      // Only write global options once (on profile 0)
+      // Only write global options & perf config once (on profile 0)
       if (p > 0) {
         dstSt.options = { ...curSt.options };
+        dstSt.perfConfig = curSt.perfConfig
+          ? {
+              antiTouch: curSt.perfConfig.antiTouch,
+              hyperTachyon: curSt.perfConfig.hyperTachyon,
+              priorityKeys: [...curSt.perfConfig.priorityKeys],
+            }
+          : curSt.perfConfig;
       }
 
       const diff = computeDraftDiff(curSt, dstSt);
@@ -875,6 +972,9 @@ export async function restoreFullBackup(
         switch (op.kind) {
           case 'set_options':
             await client.setOptions(op.options);
+            break;
+          case 'set_perf_config':
+            await client.setPerfConfig(op.perfConfig);
             break;
           case 'set_actuation_range':
             await client.setActuationRange(op.profile, op.offset, op.slice);

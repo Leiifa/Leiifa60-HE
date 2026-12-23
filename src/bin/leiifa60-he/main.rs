@@ -37,7 +37,7 @@ use madctl::features::performance::{self as perf, TravelLimits};
 use madctl::iap::{self, FirmwareCandidate, FirmwareSlot, ParsedIap, ReleaseCheck, UsbMode};
 use madctl::libhmk::{
     Actuation, AdvancedKey, AdvancedKeyData, BoardHealth, GamepadOptions, LibhmkBackup, LibhmkDevice, LibhmkOptions,
-    LibhmkStatus, MacroNode, NUM_ADVANCED_KEYS, NUM_KEYS, NUM_LAYERS, RGB_LED_COUNT, RGB_MAX_LAYERS, RgbColor,
+    LibhmkStatus, MacroNode, NUM_ADVANCED_KEYS, NUM_KEYS, NUM_LAYERS, PerfConfig, RGB_LED_COUNT, RGB_MAX_LAYERS, RgbColor,
     RgbGlobalState, RgbIndicators, RgbLayer,
 };
 use madctl::proto::{self, COLS, LiveKey, Rt};
@@ -1683,6 +1683,18 @@ impl Leiifa {
         if s.rgb.map(|r| r.tachyon_mode) != d.rgb.map(|r| r.tachyon_mode) {
             lines.push(format!("Tachyon Mode {}", if d.rgb.is_some_and(|r| r.tachyon_mode) { "enabled" } else { "disabled" }));
         }
+        if let (Some(a), Some(b)) = (s.perf_config, d.perf_config) {
+            if a.anti_touch != b.anti_touch {
+                lines.push(format!("Anti-accidental touch {}", if b.anti_touch { "enabled" } else { "disabled" }));
+            }
+            if a.hyper_tachyon != b.hyper_tachyon {
+                lines.push(format!("Hyper-Tachyon Priority Keys {}", if b.hyper_tachyon { "enabled" } else { "disabled" }));
+            }
+            if a.priority_key_mask != b.priority_key_mask {
+                let n = b.priority_key_count();
+                lines.push(format!("Priority keys updated ({n} / 8 selected)"));
+            }
+        }
         if Self::libhmk_rgb_non_tachyon_dirty(s, d) { lines.push("RGB lighting settings modified".into()); }
         if s.indicators != d.indicators { lines.push("Caps Lock & Fn indicator settings modified".into()); }
         let layer_n = (0..NUM_LAYERS).filter(|&l| s.keymaps[l] != d.keymaps[l]).count();
@@ -1704,8 +1716,8 @@ impl Leiifa {
         if self.conn.usb_mode == UsbMode::CustomLibhmk {
             let (Some(s), Some(d)) = (&self.libhmk_stored, &self.libhmk) else { return false };
             match page {
-                Page::Quick => s.actuation != d.actuation || s.rgb.map(|r| r.tachyon_mode) != d.rgb.map(|r| r.tachyon_mode),
-                Page::Actuation => (0..NUM_KEYS).any(|k| s.actuation[k].actuation_point != d.actuation[k].actuation_point),
+                Page::Quick => s.actuation != d.actuation || s.rgb.map(|r| r.tachyon_mode) != d.rgb.map(|r| r.tachyon_mode) || s.perf_config != d.perf_config,
+                Page::Actuation => (0..NUM_KEYS).any(|k| s.actuation[k].actuation_point != d.actuation[k].actuation_point) || s.perf_config != d.perf_config,
                 Page::Rapid => (0..NUM_KEYS).any(|k| {
                     let (a, b) = (s.actuation[k], d.actuation[k]);
                     a.rt_down != b.rt_down || a.rt_up != b.rt_up || a.continuous != b.continuous
@@ -1919,6 +1931,11 @@ impl Leiifa {
 
     pub fn libhmk_update_options(&mut self, next: LibhmkOptions, cx: &mut Context<Self>) {
         self.libhmk_edit(|st| st.options = next);
+        cx.notify();
+    }
+
+    pub fn libhmk_update_perf_config(&mut self, next: PerfConfig, cx: &mut Context<Self>) {
+        self.libhmk_edit(|st| st.perf_config = Some(next));
         cx.notify();
     }
 

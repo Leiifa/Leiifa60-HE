@@ -170,9 +170,16 @@ bool matrix_scan(void);
 bool matrix_has_active_travel(void);
 
 /**
- * @brief Check whether a new completed ADC frame is ready for `matrix_scan()`
+ * @brief Notify matrix scanner that PRF1 performance config changed
+ *        (recomputes cached effective bottom-out and reciprocal span tables).
+ */
+void matrix_on_perf_config_changed(void);
+
+/**
+ * @brief Check whether a new completed ADC frame or mux group is ready for
+ *        `matrix_scan()`
  *
- * @return true if `analog_frame_count()` has advanced since the last scan
+ * @return true if fresh ADC data is ready to process
  */
 bool matrix_has_new_frame(void);
 

@@ -31,6 +31,7 @@ import {
   type LibhmkKeyCalInfo,
   type LibhmkMacroNode,
   type LibhmkOptions,
+  type LibhmkPerfConfig,
   type LibhmkRgbGlobalState,
   type LibhmkRgbIndicators,
   type LibhmkRgbLayer,
@@ -40,6 +41,7 @@ import {
 import {
   computeRgbIndicatorsFlags,
   rgbPresetConfig,
+  sanitizePriorityKeys,
   sanitizeSwitchType,
   validateAdvancedKeySpBoot,
   validateMacroNodeSpBoot,
@@ -276,7 +278,7 @@ function makeDefaultDemoHealth(frameSeq = 124_800): BoardHealth {
     tempDeciC: 358,
     sysclkMhz: 168,
     brownoutActive: false,
-    fwMinor: 13,
+    fwMinor: 14,
     frameSeq,
   };
 }
@@ -466,7 +468,23 @@ function buildDemoProfileStatus(profileIndex: number): LibhmkStatus {
   const keyCal = makeDefaultKeyCal();
   const switchTypes = new Array<number>(LIBHMK_LIMITS.NUM_KEYS).fill(LIBHMK_LIMITS.SWITCH_TYPE_DEFAULT);
   const health = makeDefaultDemoHealth();
-  const detected = detectCustomReleaseVersion({ version, rgb, keyCal, indicators, switchTypes, health });
+  const perfConfig: LibhmkPerfConfig =
+    profile === 0
+      ? { antiTouch: false, hyperTachyon: true, priorityKeys: [16, 29, 30, 31] }
+      : profile === 1
+        ? { antiTouch: false, hyperTachyon: true, priorityKeys: [37, 39] }
+        : profile === 2
+          ? { antiTouch: true, hyperTachyon: false, priorityKeys: [] }
+          : { antiTouch: false, hyperTachyon: false, priorityKeys: [16, 29, 30, 31] };
+  const detected = detectCustomReleaseVersion({
+    version,
+    rgb,
+    keyCal,
+    indicators,
+    switchTypes,
+    health,
+    perfConfig,
+  });
 
   return {
     version,
@@ -493,6 +511,7 @@ function buildDemoProfileStatus(profileIndex: number): LibhmkStatus {
     switchTypes,
     health,
     measuredScanHz: 8028,
+    perfConfig,
   };
 }
 
@@ -573,7 +592,7 @@ export class DemoController implements LibhmkWriteTarget {
   getState(): DemoModeState {
     const productName =
       this.mode === 'custom'
-        ? 'MAD60 HE V2 · LeiifaMLv2 v2.13 (Demo)'
+        ? 'MAD60 HE V2 · LeiifaMLv2 v2.14 (Demo)'
         : this.mode === 'stock'
           ? 'MAD60 HE V2 · Stock HE 1.01 (Demo)'
           : 'DuckBread IAP Bootloader 373B:210D (Demo)';
@@ -645,6 +664,13 @@ export class DemoController implements LibhmkWriteTarget {
       p.switchTypes = cur.switchTypes ? [...cur.switchTypes] : null;
       p.health = cur.health ? { ...cur.health } : null;
       p.measuredScanHz = cur.measuredScanHz ?? null;
+      p.perfConfig = cur.perfConfig
+        ? {
+            antiTouch: cur.perfConfig.antiTouch,
+            hyperTachyon: cur.perfConfig.hyperTachyon,
+            priorityKeys: [...cur.perfConfig.priorityKeys],
+          }
+        : null;
     }
   }
 
@@ -673,6 +699,13 @@ export class DemoController implements LibhmkWriteTarget {
       ? { ...this.profiles[this.customProfile].health! }
       : null;
     fresh.measuredScanHz = this.profiles[this.customProfile].measuredScanHz ?? null;
+    fresh.perfConfig = this.profiles[this.customProfile].perfConfig
+      ? {
+          antiTouch: this.profiles[this.customProfile].perfConfig!.antiTouch,
+          hyperTachyon: this.profiles[this.customProfile].perfConfig!.hyperTachyon,
+          priorityKeys: [...this.profiles[this.customProfile].perfConfig!.priorityKeys],
+        }
+      : null;
     this.profiles[p] = fresh;
     this.syncGlobalAcrossProfiles();
     this.emitState();
@@ -837,6 +870,27 @@ export class DemoController implements LibhmkWriteTarget {
     this.emitState();
   }
 
+  async getPerfConfig(): Promise<LibhmkPerfConfig | null> {
+    const cur = this.profiles[this.customProfile].perfConfig;
+    return cur
+      ? {
+          antiTouch: cur.antiTouch,
+          hyperTachyon: cur.hyperTachyon,
+          priorityKeys: [...cur.priorityKeys],
+        }
+      : null;
+  }
+
+  async setPerfConfig(cfg: LibhmkPerfConfig): Promise<void> {
+    this.profiles[this.customProfile].perfConfig = {
+      antiTouch: Boolean(cfg.antiTouch),
+      hyperTachyon: Boolean(cfg.hyperTachyon),
+      priorityKeys: sanitizePriorityKeys(cfg.priorityKeys),
+    };
+    this.syncGlobalAcrossProfiles();
+    this.emitState();
+  }
+
   /** Simulates `0xEE` (`CMD_GET_HEALTH`) single-shot telemetry read in Demo Mode. */
   async getHealth(): Promise<BoardHealth | null> {
     const cur = this.profiles[this.customProfile].health;
@@ -861,7 +915,7 @@ export class DemoController implements LibhmkWriteTarget {
       tempDeciC: 358 + tempOffset,
       sysclkMhz: 168,
       brownoutActive: false,
-      fwMinor: 13,
+      fwMinor: 14,
       frameSeq: (prev.frameSeq + Math.round(scanHz * (clampedMs / 1000))) >>> 0,
     };
     this.profiles[this.customProfile].health = nextHealth;

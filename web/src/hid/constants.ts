@@ -187,10 +187,29 @@ export const LIBHMK_CMD = {
   GET_SWITCH_TYPES: 0xec,
   SET_SWITCH_TYPES: 0xed,
   GET_HEALTH: 0xee,
+  GET_PERF_CONFIG: 0xef,
+  SET_PERF_CONFIG: 0xf0,
 } as const;
 
 /** Alias for `LIBHMK_CMD.GET_HEALTH` (`0xEE`, LeiifaMLv2 v2.11+ live board health telemetry). */
 export const CMD_GET_HEALTH = LIBHMK_CMD.GET_HEALTH;
+
+/** Aliases for `0xEF`/`0xF0` (LeiifaMLv2 v2.14+ Anti-Touch & Hyper-Tachyon priority config). */
+export const CMD_GET_PERF_CONFIG = LIBHMK_CMD.GET_PERF_CONFIG;
+export const CMD_SET_PERF_CONFIG = LIBHMK_CMD.SET_PERF_CONFIG;
+
+/** Performance config flag bits (`0xEF`/`0xF0`, LeiifaMLv2 v2.14+). */
+export const PERF_FLAGS = {
+  ANTI_TOUCH: 1 << 0,
+  HYPER_TACHYON: 1 << 1,
+  MASK: 0x03,
+} as const;
+
+/** Maximum number of priority keys supported by the Hyper-Tachyon interleaved scanner. */
+export const PERF_MAX_PRIORITY_KEYS = 8;
+
+/** Wire payload length (bytes after opcode) for `GET_PERF_CONFIG` / `SET_PERF_CONFIG`. */
+export const PERF_CONFIG_WIRE_LEN = 16;
 
 /** RGB indicator flag bits (`src/libhmk.rs` v2.09+). */
 export const RGB_IND_FLAGS = {

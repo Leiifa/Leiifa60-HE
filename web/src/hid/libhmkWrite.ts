@@ -6,13 +6,20 @@
  * invariant matches `d:\Madlions\src\libhmk.rs` 100%.
  */
 
-import { LIBHMK_CMD, LIBHMK_LIMITS } from './constants';
+import {
+  LIBHMK_CMD,
+  LIBHMK_LIMITS,
+  PERF_CONFIG_WIRE_LEN,
+  PERF_FLAGS,
+  PERF_MAX_PRIORITY_KEYS,
+} from './constants';
 import type {
   LibhmkActuation,
   LibhmkAdvancedKey,
   LibhmkGamepadOptions,
   LibhmkMacroNode,
   LibhmkOptions,
+  LibhmkPerfConfig,
   LibhmkRgbGlobalState,
   LibhmkRgbIndicators,
   LibhmkRgbLayer,
@@ -264,6 +271,69 @@ export function encodeSwitchTypesRequest(types: readonly number[]): Uint8Array {
   for (let i = 0; i < LIBHMK_LIMITS.NUM_KEYS; i++) {
     req[1 + i] = sanitizeSwitchType(types[i]);
   }
+  return req;
+}
+
+/**
+ * Sanitizes Hyper-Tachyon priority key indices: unique integers in `0..60`,
+ * sorted ascending, capped at `PERF_MAX_PRIORITY_KEYS` (8).
+ */
+export function sanitizePriorityKeys(keys: readonly number[]): number[] {
+  const seen = new Set<number>();
+  for (const k of keys) {
+    if (Number.isInteger(k) && k >= 0 && k < LIBHMK_LIMITS.NUM_KEYS) {
+      seen.add(k);
+    }
+  }
+  return Array.from(seen)
+    .sort((a, b) => a - b)
+    .slice(0, PERF_MAX_PRIORITY_KEYS);
+}
+
+/** Converts priority key indices (`0..60`) to a lossless `u64` `bigint` bitmask. */
+export function keysToPriorityMaskBigInt(keys: readonly number[]): bigint {
+  let mask = 0n;
+  for (const k of sanitizePriorityKeys(keys)) {
+    mask |= 1n << BigInt(k);
+  }
+  return mask;
+}
+
+/** Converts a `u64` `bigint` priority key bitmask into sorted key indices (`0..60`, max 8). */
+export function priorityMaskBigIntToKeys(mask: bigint): number[] {
+  const out: number[] = [];
+  for (let k = 0; k < LIBHMK_LIMITS.NUM_KEYS && out.length < PERF_MAX_PRIORITY_KEYS; k++) {
+    if ((mask & (1n << BigInt(k))) !== 0n) {
+      out.push(k);
+    }
+  }
+  return out;
+}
+
+/**
+ * Encodes the 16-byte `perf_config_t` wire payload (bytes 1..16 after opcode):
+ *   byte 0: `flags` (`u8`, mask `0x03`)
+ *   bytes 1..7: `reserved` (7 zero bytes)
+ *   bytes 8..15: `priority_key_mask` (`u64` little-endian bitmask)
+ */
+export function encodePerfConfigPayload(cfg: LibhmkPerfConfig): Uint8Array {
+  const out = new Uint8Array(PERF_CONFIG_WIRE_LEN);
+  let flags = 0;
+  if (cfg.antiTouch) flags |= PERF_FLAGS.ANTI_TOUCH;
+  if (cfg.hyperTachyon) flags |= PERF_FLAGS.HYPER_TACHYON;
+  out[0] = flags & PERF_FLAGS.MASK;
+  const mask = keysToPriorityMaskBigInt(cfg.priorityKeys);
+  for (let i = 0; i < 8; i++) {
+    out[8 + i] = Number((mask >> BigInt(i * 8)) & 0xffn);
+  }
+  return out;
+}
+
+/** Encodes a full `0xF0` (`CMD_SET_PERF_CONFIG`) request packet (17 bytes). */
+export function encodeSetPerfConfigRequest(cfg: LibhmkPerfConfig): Uint8Array {
+  const req = new Uint8Array(1 + PERF_CONFIG_WIRE_LEN);
+  req[0] = LIBHMK_CMD.SET_PERF_CONFIG;
+  req.set(encodePerfConfigPayload(cfg), 1);
   return req;
 }
 
@@ -524,6 +594,7 @@ export interface LibhmkWriteTarget {
   setRgbPerKeyRange(offset: number, colors: readonly RgbColor[]): Promise<void>;
   setRgbIndicators(ind: LibhmkRgbIndicators): Promise<void>;
   setSwitchTypes(types: readonly number[]): Promise<void>;
+  setPerfConfig(cfg: LibhmkPerfConfig): Promise<void>;
   applyRgbPreset(presetId: number): Promise<void>;
   recalibrate(): Promise<void>;
   saveCalibrationThreshold(): Promise<void>;

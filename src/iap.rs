@@ -122,7 +122,8 @@ pub const SRAM_MIN_MSP: u32 = 0x2000_0400;
 pub const SRAM_END_96K: u32 = 0x2001_8000;
 pub const SRAM_CUSTOM_TOP: u32 = 0x2001_7FF0;
 
-/// Verified Custom `libhmk` v2.13 firmware embedded into the binary for portable flashing.
+/// Verified Custom `libhmk` v2.14 firmware embedded into the binary for portable flashing
+/// (59,626 B, 30 pages, SHA-256 `5220d116c90d10d6b4b568dd53b6ae57248b55a9e6355b21e57a5c0fbb2624a8`).
 pub const EMBEDDED_CUSTOM_IAP: &[u8] =
     include_bytes!("../firmware/builds/mad60he-v2-stage4-rgb-iap.bin");
 
@@ -392,7 +393,7 @@ impl FirmwareSlot {
     /// Resolve the best verified firmware candidate for this slot.
     ///
     /// - `StockHe101`: checks `%APPDATA%` then workspace/exe-relative (never embedded).
-    /// - `CustomLibhmk`: checks embedded v2.13, `%APPDATA%`, and workspace/exe-relative,
+    /// - `CustomLibhmk`: checks embedded v2.14, `%APPDATA%`, and workspace/exe-relative,
     ///   picking the highest verified `bcd_version_key` (on exact version tie, prefers
     ///   `Embedded` over `Workspace` over `AppStorage` so an upgraded `.exe` cleanly
     ///   supersedes a same-version cached file).
@@ -1378,17 +1379,21 @@ mod tests {
 
     #[test]
     fn embedded_custom_firmware_passes_full_verification() {
+        assert_eq!(EMBEDDED_CUSTOM_IAP.len(), 59_626);
         let parsed = parse_and_verify_bytes(
             EMBEDDED_CUSTOM_IAP,
             true,
             PathBuf::from("embedded:mad60he-v2-stage4-rgb-iap.bin"),
         )
-        .expect("embedded v2.13 custom firmware must pass full verification");
+        .expect("embedded v2.14 custom firmware must pass full verification");
         assert_eq!(parsed.ver_major, 0x02);
-        assert_eq!(parsed.ver_minor, 0x13);
-        assert_eq!(parsed.version_string(), "2.13");
-        assert_eq!(bcd_version_key(parsed.ver_major, parsed.ver_minor), (2, 13));
-        assert!(parsed.page0_crc32.is_some());
+        assert_eq!(parsed.ver_minor, 0x14);
+        assert_eq!(parsed.version_string(), "2.14");
+        assert_eq!(bcd_version_key(parsed.ver_major, parsed.ver_minor), (2, 14));
+        assert_eq!(parsed.payload.len(), 59_608);
+        assert_eq!(parsed.page_count(), 30);
+        assert_eq!(parsed.checksum, 0x54F7_C5AC);
+        assert_eq!(parsed.page0_crc32, Some(0xF529_6AB9));
     }
 
     #[test]
@@ -1398,11 +1403,14 @@ mod tests {
         assert_eq!(bcd_version_key(0x02, 0x11), (2, 11));
         assert_eq!(bcd_version_key(0x02, 0x12), (2, 12));
         assert_eq!(bcd_version_key(0x02, 0x13), (2, 13));
+        assert_eq!(bcd_version_key(0x02, 0x14), (2, 14));
+        assert!(bcd_version_key(0x02, 0x14) > bcd_version_key(0x02, 0x13));
         assert!(bcd_version_key(0x02, 0x13) > bcd_version_key(0x02, 0x12));
         assert!(bcd_version_key(0x02, 0x12) > bcd_version_key(0x02, 0x11));
         assert!(bcd_version_key(0x02, 0x11) > bcd_version_key(0x02, 0x10));
         assert!(bcd_version_key(0x02, 0x10) > bcd_version_key(0x02, 0x09));
 
+        assert_eq!(parse_version_tag("v2.14"), Some((2, 14)));
         assert_eq!(parse_version_tag("v2.11"), Some((2, 11)));
         assert_eq!(parse_version_tag("2.11"), Some((2, 11)));
         assert_eq!(parse_version_tag("v2.10.1"), Some((2, 10)));

@@ -20,6 +20,7 @@
 #include "layout.h"
 #include "matrix.h"
 #include "metadata.h"
+#include "perf_config.h"
 #include "switch_types.h"
 #include "tusb.h"
 
@@ -70,7 +71,8 @@ static bool command_write_staged_advanced_key(void) {
     if (ak->layer >= NUM_LAYERS || ak->key >= NUM_KEYS)
       return false;
     if (ak->type == AK_TYPE_NULL_BIND &&
-        ak->null_bind.secondary_key >= NUM_KEYS)
+        (ak->null_bind.secondary_key >= NUM_KEYS ||
+         ak->null_bind.secondary_key == ak->key))
       return false;
     if (ak->type == AK_TYPE_MACRO && ak->macro.head != MACRO_NODE_NONE &&
         ak->macro.head >= NUM_MACRO_NODES)
@@ -223,6 +225,7 @@ static bool command_process(void) {
 #if defined(MAD60HE_V2_RGB_ENABLED) && MAD60HE_V2_RGB_ENABLED
     rgb_flush_pending_saves();
 #endif
+    perf_config_flush_pending_saves();
     board_enter_bootloader();
     return true;
   }
@@ -238,6 +241,7 @@ static bool command_process(void) {
 #if defined(MAD60HE_V2_RGB_ENABLED) && MAD60HE_V2_RGB_ENABLED
     rgb_flush_pending_saves();
 #endif
+    perf_config_flush_pending_saves();
     board_reset();
     break;
   }
@@ -245,6 +249,7 @@ static bool command_process(void) {
 #if defined(MAD60HE_V2_RGB_ENABLED) && MAD60HE_V2_RGB_ENABLED
     rgb_flush_pending_saves();
 #endif
+    perf_config_flush_pending_saves();
     board_enter_bootloader();
     break;
   }
@@ -258,6 +263,9 @@ static bool command_process(void) {
 #endif
     if (!switch_types_reset())
       success = false;
+    if (!perf_config_reset())
+      success = false;
+    layout_reset_state();
     layout_load_advanced_keys();
     break;
   }
@@ -630,6 +638,14 @@ static bool command_process(void) {
     analog_health_t health;
     analog_get_health(&health);
     memcpy(&out->health, &health, sizeof(health));
+    break;
+  }
+  case COMMAND_GET_PERF_CONFIG: {
+    perf_config_get(&out->perf_config);
+    break;
+  }
+  case COMMAND_SET_PERF_CONFIG: {
+    success = perf_config_set(&in->perf_config);
     break;
   }
   default: {

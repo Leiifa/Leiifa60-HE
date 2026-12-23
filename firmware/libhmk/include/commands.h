@@ -18,6 +18,7 @@
 #include "common.h"
 #include "eeconfig.h"
 #include "hardware/analog_api.h"
+#include "perf_config.h"
 #include "rgb_engine.h"
 #include "usb_descriptors.h"
 
@@ -74,6 +75,8 @@ typedef enum {
   COMMAND_GET_SWITCH_TYPES = 0xEC,
   COMMAND_SET_SWITCH_TYPES = 0xED,
   COMMAND_GET_HEALTH = 0xEE,
+  COMMAND_GET_PERF_CONFIG = 0xEF,
+  COMMAND_SET_PERF_CONFIG = 0xF0,
 
   COMMAND_UNKNOWN = 255,
 } command_id_t;
@@ -196,6 +199,7 @@ typedef struct __attribute__((packed)) {
     command_in_get_key_cal_t get_key_cal;
     rgb_indicators_t rgb_indicators;
     uint8_t switch_types[NUM_KEYS];
+    perf_config_t perf_config;
   };
 } command_in_buffer_t;
 
@@ -273,6 +277,8 @@ typedef struct __attribute__((packed)) {
     uint8_t switch_types[NUM_KEYS];
     // For `COMMAND_GET_HEALTH`
     analog_health_t health;
+    // For `COMMAND_GET_PERF_CONFIG`
+    perf_config_t perf_config;
   };
 } command_out_buffer_t;
 

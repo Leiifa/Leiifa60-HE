@@ -628,8 +628,8 @@ export function SettingsBackupView() {
                         </StatusPill>
                       </div>
                       <div className="text-[11.5px] text-muted">
-                        Freezes animated RGB frames for minimum scan jitter while keeping static LEDs
-                        & LeiifaMLv2 indicators crisp.
+                        Keeps Static RGB lit for dark rooms while pausing animations, and activates
+                        Hyper-Tachyon priority scanning (12–21 kHz) when enabled in Actuation.
                       </div>
                     </div>
                     <Switch
@@ -1100,13 +1100,13 @@ export function SettingsBackupView() {
           </CardTitle>
 
           <div className="border-t border-[#1E2430] pt-1">
-            <SpecRow label="Bundled Firmware" value="LeiifaMLv2 v2.13 (168 MHz · MD60 CRC32)" mono />
+            <SpecRow label="Bundled Firmware" value="LeiifaMLv2 v2.14 (168 MHz · MD60 CRC32)" mono />
             <SpecRow label="Factory Bootloader" value="373B:210D (Never erased)" mono />
             <SpecRow label="Stock Revert" value="Official CDN + Local Verify" last />
           </div>
 
           <p className="text-[12px] leading-relaxed text-muted">
-            Switch between LeiifaMLv2 v2.13 and verified Stock HE 1.01, save your Stock backup, or
+            Switch between LeiifaMLv2 v2.14 and verified Stock HE 1.01, save your Stock backup, or
             recover from Bootloader Mode cleanly.
           </p>
 

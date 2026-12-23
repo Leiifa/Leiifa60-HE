@@ -2620,7 +2620,7 @@ fn firmware_switcher_card(app: &Leiifa, cx: &mut Cx) -> Div {
         on_custom,
         custom_title,
         custom_pill,
-        "8,000 Hz USB polling, clean zero-bleed Hall scanning, cooler low-power CPU sleep, 4 profiles, Continuous RT, Layered RGB + Tachyon Mode, and Analog Gamepad.",
+        "8,000 Hz USB polling, full-fidelity 16 µs Hall settling (~4.55 kHz full-board), smooth zero-cliff 0.10 mm gate, Anti-Touch shield, Hyper-Tachyon 12–21 kHz priority keys, dark-room Static RGB, 4 profiles, Continuous RT, and Analog Gamepad.",
         ("Bundled Image", bundled_val),
         ("Safety", "Page-0 CRC32 · Bootloader untouched"),
         custom_actions,

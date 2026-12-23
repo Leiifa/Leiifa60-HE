@@ -311,6 +311,12 @@ static bool rgb_ind_save_now(void) {
 }
 
 static void rgb_flush_save_if_due(uint32_t now_ms) {
+  // Bug #7: defer flash saves while any key has active travel so wear-leveling
+  // writes never stall mid-game scanning. Suspend/reboot/bootloader still flush
+  // immediately via rgb_flush_pending_saves().
+  if (matrix_has_active_travel()) {
+    return;
+  }
   if (save_pending && (now_ms - save_due_ms) >= RGB_SAVE_DEBOUNCE_MS) {
     save_pending = false;
     (void)rgb_save_now();
@@ -334,6 +340,28 @@ void rgb_flush_pending_saves(void) {
 
 bool rgb_needs_immediate_poll(void) {
   return rgb_hw_dma_in_flight() || pending_hw_off || pending_chip_sleep;
+}
+
+bool rgb_is_tachyon_active(void) {
+  return rgb_state.tachyon_mode != 0U;
+}
+
+static bool rgb_tachyon_indicators_enabled(void) {
+  return ((rgb_indicators.flags & RGB_IND_SHOW_IN_TACHYON) != 0U) &&
+         (((rgb_indicators.flags & RGB_IND_CAPS_EN) != 0U) ||
+          ((rgb_indicators.flags & RGB_IND_FN_EN) != 0U));
+}
+
+static void rgb_clear_reactive_state(void) {
+  memset(key_reactive_level, 0, sizeof(key_reactive_level));
+  memset(key_prev_pressed, 0, sizeof(key_prev_pressed));
+  memset(key_latched_press, 0, sizeof(key_latched_press));
+  memset(ripples, 0, sizeof(ripples));
+  next_ripple_slot = 0U;
+  reactive_fade_active = false;
+  reactive_ripple_active = false;
+  reactive_latched_pending = false;
+  reactive_was_active = false;
 }
 
 /* Precomputed exact perceptual gamma table: (v * v + 127) / 255 */
@@ -714,6 +742,35 @@ static uint8_t rgb_effective_brightness(uint8_t base_brightness) {
   const uint8_t red =
       (brownout_reduction > max_red) ? max_red : brownout_reduction;
   return (uint8_t)(base_brightness - red);
+}
+
+bool rgb_idle_skip(void) {
+  if (dirty || force_flush || pending_hw_off || pending_chip_sleep ||
+      pwr_state == RGB_PWR_WAKING || rgb_hw_dma_in_flight()) {
+    return false;
+  }
+  if (suspended_active != tud_suspended()) {
+    return false;
+  }
+  if ((save_pending || ind_save_pending) && !matrix_has_active_travel()) {
+    return false;
+  }
+  if (analog_is_brownout() != brownout_prev || brownout_reduction > 0U) {
+    return false;
+  }
+  if (rgb_state.tachyon_mode != 0U) {
+    return true;
+  }
+  if (rgb_effective_brightness(rgb_base_brightness()) == 0U) {
+    return (pwr_state == RGB_PWR_HW_OFF);
+  }
+  if (!has_continuous_anim_layers() && !reactive_was_active &&
+      !reactive_fade_active && !reactive_ripple_active &&
+      !reactive_latched_pending &&
+      !(has_rt_depth_layer() && matrix_has_active_travel())) {
+    return true;
+  }
+  return false;
 }
 
 static bool rgb_update_brownout(uint32_t now_ms, uint8_t base_brightness) {
@@ -1153,7 +1210,11 @@ bool rgb_apply_preset(uint8_t preset_id) {
     return false;
   }
 
+  if (rgb_state.tachyon_mode != 0U) {
+    rgb_clear_reactive_state();
+  }
   dirty = true;
+  analog_refresh_scan_plan();
   rgb_schedule_save();
   return true;
 }
@@ -1220,6 +1281,7 @@ void rgb_init(void) {
   brownout_prev = false;
   brownout_step_ms = last_frame_ms;
   brownout_clear_ms = last_frame_ms;
+  analog_refresh_scan_plan();
 }
 
 void rgb_task(void) {
@@ -1432,16 +1494,35 @@ void rgb_task(void) {
       (memcmp(frame_buf, prev_frame_buf, sizeof(frame_buf)) != 0);
 
   if (all_zero) {
-    if (frame_changed) {
+    // True Tachyon Mode: when all LEDs are zero and Tachyon indicators are off,
+    // power down AW20216S EN=LOW and gate SPI3 clock instead of chip-sleep.
+    const bool full_power_down =
+        (rgb_state.tachyon_mode != 0U) && !rgb_tachyon_indicators_enabled();
+    if (full_power_down) {
+      pending_chip_sleep = false;
+      pending_hw_off = true;
+      if (!rgb_hw_dma_in_flight()) {
+        if (rgb_hw_set_hw_power(false)) {
+          memset(prev_frame_buf, 0, sizeof(prev_frame_buf));
+          pwr_state = RGB_PWR_HW_OFF;
+          pending_hw_off = false;
+          force_flush = false;
+        }
+      }
+      dirty = false;
+    } else if (frame_changed) {
       if (!rgb_hw_flush(frame_buf))
         return;
       memcpy(prev_frame_buf, frame_buf, sizeof(prev_frame_buf));
       force_flush = false;
       pending_chip_sleep = true;
-    } else if (pwr_state == RGB_PWR_ACTIVE) {
-      pending_chip_sleep = true;
+      dirty = false;
+    } else {
+      if (pwr_state == RGB_PWR_ACTIVE) {
+        pending_chip_sleep = true;
+      }
+      dirty = false;
     }
-    dirty = false;
   } else {
     pending_chip_sleep = false;
     if (frame_changed || pwr_state == RGB_PWR_CHIP_SLEEP) {
@@ -1472,9 +1553,17 @@ void rgb_get_state(rgb_global_state_t *out) {
 bool rgb_set_state(const rgb_global_state_t *in) {
   if (in->base_mode > RGB_BASE_PER_KEY || in->base_dir > RGB_DIR_RADIAL)
     return false;
+  const bool prev_tachyon = (rgb_state.tachyon_mode != 0U);
   rgb_state = *in;
   rgb_state.brightness_unlock = in->brightness_unlock ? 1U : 0U;
   rgb_state.tachyon_mode = in->tachyon_mode ? 1U : 0U;
+  const bool next_tachyon = (rgb_state.tachyon_mode != 0U);
+  if (next_tachyon && !prev_tachyon) {
+    rgb_clear_reactive_state();
+  }
+  if (next_tachyon != prev_tachyon) {
+    analog_refresh_scan_plan();
+  }
   dirty = true;
   rgb_schedule_save();
   return true;

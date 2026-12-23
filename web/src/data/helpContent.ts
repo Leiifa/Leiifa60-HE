@@ -21,6 +21,8 @@ export type HelpTopicId =
   | 'rtSplit'
   | 'deadzone'
   | 'continuousRt'
+  | 'antiTouch'
+  | 'hyperTachyon'
   | 'visualFeedback'
   | 'switchSelector'
   | 'calibration'
@@ -93,6 +95,22 @@ export const HELP_POPOVERS: Readonly<Record<HelpTopicId, HelpPopover>> = {
       'Turn this on for fast counter-strafing and rapid repeat presses.',
     ],
   },
+  antiTouch: {
+    id: 'antiTouch',
+    title: 'False-touch prevention',
+    paragraphs: [
+      'OFF gives a smooth, true 0.10 mm gaming response with zero cliff.',
+      'ON adds a smooth top rest shield (~0.15–0.18 mm) so heavy fingers resting on keys or casual typing will not trigger accidental presses.',
+    ],
+  },
+  hyperTachyon: {
+    id: 'hyperTachyon',
+    title: 'Hyper-Tachyon priority keys',
+    paragraphs: [
+      'Activates automatically when Tachyon Mode is ON — while keeping Static RGB lit for dark rooms.',
+      'Boosts up to 8 selected keys to ~12–21 kHz (~21 kHz for 2 keys in 1 mux like A+D, ~16 kHz for 2-mux pairs like osu!, ~12 kHz for 4-key WASD) while other keys stay on the ~4.55 kHz full-board background sweep.',
+    ],
+  },
   visualFeedback: {
     id: 'visualFeedback',
     title: 'Live key travel',
@@ -137,8 +155,8 @@ export const HELP_POPOVERS: Readonly<Record<HelpTopicId, HelpPopover>> = {
     id: 'tachyonMode',
     title: 'Tachyon Mode',
     paragraphs: [
-      'Pauses animated LED updates on the keyboard so key scanning runs with minimum timing jitter.',
-      'Static base lighting stays on. Turn on Show in Tachyon Mode to keep Caps Lock and Fn indicators active.',
+      'Pauses animated LED updates on the keyboard for minimum timing jitter while keeping static RGB lit for dark rooms.',
+      'Automatically activates Hyper-Tachyon priority key scanning (12–21 kHz) when enabled in Actuation. Turn on Show in Tachyon Mode to keep Caps Lock and Fn indicators active.',
     ],
   },
   brightnessCap: {
@@ -217,7 +235,7 @@ export const HELP_POPOVERS: Readonly<Record<HelpTopicId, HelpPopover>> = {
     id: 'firmwareUpdater',
     title: 'Firmware updater',
     paragraphs: [
-      'Upgrades MAD60 HE V2 from Stock HE 1.01 to LeiifaMLv2 v2.13, updates LeiifaMLv2 builds, or reverts to your verified Stock HE 1.01 file.',
+      'Upgrades MAD60 HE V2 from Stock HE 1.01 to LeiifaMLv2 v2.14, updates LeiifaMLv2 builds, or reverts to your verified Stock HE 1.01 file.',
       'Leiifa60 HE Web checks every file locally before writing. The 32 KB factory recovery memory is never erased.',
     ],
   },
@@ -256,6 +274,8 @@ export const HELP_SECTIONS: readonly HelpGuideSection[] = [
       'Actuation point sets how far a key must travel to register. Use 1.20 to 2.00 mm for typing, or 0.30 to 1.00 mm for fast gaming response.',
       'Rapid Trigger releases a key as soon as your finger lifts and triggers again as soon as you press down. This helps with counter-strafing on WASD.',
       'Continuous Rapid Trigger keeps Rapid Trigger active until the key fully returns to rest at 0.00 mm.',
+      'False-touch prevention adds a smooth top rest shield (~0.15–0.18 mm) for heavy fingers or typing; leave it OFF for true 0.10 mm gaming response.',
+      'Hyper-Tachyon priority keys boost up to 8 chosen keys (such as WASD or osu! pairs) to ~12–21 kHz automatically whenever Tachyon Mode is ON.',
       'Edits stay in your draft until you review the list and click Confirm and save. Ctrl+Z and Ctrl+Y undo and redo any draft edit.',
     ],
     tags: ['actuation', 'rapid trigger', 'continuous rt', 'deadzone', 'profiles', 'wasd', 'draft'],
@@ -345,7 +365,7 @@ export const HELP_SECTIONS: readonly HelpGuideSection[] = [
       'Before upgrading from Stock HE 1.01, save your stock-default.json settings backup and download the official Stock HE 1.01 file from ATK if you want a quick revert path.',
       'For last-resort hardware recovery using BOOT0, unplug USB-C, hold the BOOT0 pad on the board while plugging USB-C back in, and restore with Artery ISP or madctl.',
     ],
-    tags: ['firmware', 'flash', 'iap', '210d', 'boot0', 'dfu', '2e3c', 'df11', 'recovery', 'brick', 'stock', 'v2.13', 'leiifamlv2'],
+    tags: ['firmware', 'flash', 'iap', '210d', 'boot0', 'dfu', '2e3c', 'df11', 'recovery', 'brick', 'stock', 'v2.14', 'leiifamlv2'],
   },
   {
     id: 'native-desktop-app',
@@ -354,7 +374,7 @@ export const HELP_SECTIONS: readonly HelpGuideSection[] = [
     icon: 'doc',
     summary: 'Use leiifa60-he.exe when you want offline flashing or access outside Chromium.',
     bullets: [
-      'Leiifa60 HE Web includes full LeiifaMLv2 v2.13 configuration, Stock HE 1.01 backup and restore, and verified browser flashing.',
+      'Leiifa60 HE Web includes full LeiifaMLv2 v2.14 configuration, Stock HE 1.01 backup and restore, and verified browser flashing.',
       'The native Windows app leiifa60-he.exe and the madctl CLI use the same protocol and JSON backup format while working completely offline.',
       'Every 4-profile LeiifaMLv2 backup and Stock HE 1.01 backup exported here works directly in the desktop app.',
     ],
@@ -407,7 +427,7 @@ export const HELP_FAQ: readonly HelpFaqItem[] = [
     id: 'faq-unplugged-mid-flash',
     question: 'What happens if USB unplugs or my browser tab closes mid-flash?',
     answer:
-      'The 32 KB factory recovery bootloader is never erased, and LeiifaMLv2 v2.13 runs a built-in integrity check at startup. If flashing stops halfway, MAD60 HE V2 stays in recovery mode so you can reconnect in Firmware hub and flash again.',
+      'The 32 KB factory recovery bootloader is never erased, and LeiifaMLv2 v2.14 runs a built-in integrity check at startup. If flashing stops halfway, MAD60 HE V2 stays in recovery mode so you can reconnect in Firmware hub and flash again.',
     category: 'Firmware & recovery',
     tags: ['unplug', 'brick', 'interrupt', 'recovery', '210d', 'crc32'],
   },

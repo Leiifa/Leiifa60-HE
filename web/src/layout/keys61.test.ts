@@ -80,19 +80,19 @@ describe('design tokens & static assets', () => {
     }
   });
 
-  it('bundles exact verified Stage 4 v2.13 firmware binary and valid manifest.json', () => {
+  it('bundles exact verified Stage 4 v2.14 firmware binary and valid manifest.json', () => {
     const fwPath = path.join(webRoot, 'public', 'firmware', 'mad60he-v2-stage4-rgb-iap.bin');
     const bytes = fs.readFileSync(fwPath);
-    expect(bytes.length).toBe(52422);
+    expect(bytes.length).toBe(59626);
     const sha = createHash('sha256').update(bytes).digest('hex').toUpperCase();
-    expect(sha).toBe('70C1D740950970211B19DD292FE1927207C01D34ACB644043EBC575078AAB9BB');
+    expect(sha).toBe('5220D116C90D10D6B4B568DD53B6AE57248B55A9E6355B21E57A5C0FBB2624A8');
 
     const manifest = JSON.parse(
       fs.readFileSync(path.join(webRoot, 'public', 'firmware', 'manifest.json'), 'utf8'),
     );
-    expect(manifest.custom.version).toBe('v2.13');
-    expect(manifest.custom.size).toBe(52422);
-    expect(manifest.custom.pages).toBe(26);
+    expect(manifest.custom.version).toBe('v2.14');
+    expect(manifest.custom.size).toBe(59626);
+    expect(manifest.custom.pages).toBe(30);
     expect(manifest.custom.sha256).toBe(sha);
     expect(manifest.stock.version).toBe('HE 1.01');
     expect(manifest.stock.pages).toBe(39);

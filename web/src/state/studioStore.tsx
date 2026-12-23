@@ -145,13 +145,13 @@ export const FALLBACK_MANIFEST: FirmwareManifest = {
     dfuPid: '0xDF11',
   },
   custom: {
-    version: 'v2.13',
+    version: 'v2.14',
     file: '/firmware/mad60he-v2-stage4-rgb-iap.bin',
-    size: 52422,
-    pages: 26,
-    sha256: '70C1D740950970211B19DD292FE1927207C01D34ACB644043EBC575078AAB9BB',
+    size: 59626,
+    pages: 30,
+    sha256: '5220D116C90D10D6B4B568DD53B6AE57248B55A9E6355B21E57A5C0FBB2624A8',
     releaseNotes:
-      'LeiifaMLv2 v2.13 runs true 8,028 Hz Hall scanning at the in-spec 28.0 MHz ADC clock with zero neighbor-key crosstalk and 37.8 C cool chip temperature. It retunes the adaptive sensor filter to cut Rapid Trigger reversal lag on rapid streams from 3.0 to 3.7 ms down to 0.37 to 0.62 ms, stops firm gaming presses from shifting calibrated bottom-out spans or triggering false recalibration dots, pauses idle rest drift during active Rapid Trigger, fixes stuck DKS releases and RGB Breathing or Dual Wave output, removes the 22 ms wake stall from zero brightness, and cuts static RAM usage by 48%.',
+      'LeiifaMLv2 v2.14 moves the Hall-effect scan loop and DMA ISR into SRAM for zero-jitter timing, uses 16 µs full-fidelity mux settling (97.9–99.9% true full travel on every key at ~4.55 kHz full-board), adds a 3-sample median rest spike killer with silent idle __WFI() sleep, adds toggleable False-Touch Prevention (smooth rest shield vs true 0.10 mm gaming response), and introduces Hyper-Tachyon Priority Keys (12–21 kHz interleaved scanning on up to 8 chosen keys automatically while Tachyon Mode is ON — keeping Static RGB lit for dark rooms).',
   },
   stock: {
     version: 'HE 1.01',
@@ -1279,7 +1279,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         addToast(
           'ok',
           'Connected in Stock HE 1.01 mode',
-          'Opened Firmware Hub for backup, verification, and LeiifaMLv2 v2.13 upgrade.',
+          'Opened Firmware Hub for backup, verification, and LeiifaMLv2 v2.14 upgrade.',
         );
       } else if (detectedMode === 'bootloader') {
         setDraftState(null);
@@ -1287,7 +1287,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         addToast(
           'warn',
           'Bootloader Recovery Mode (373B:210D)',
-          'Ready to flash verified LeiifaMLv2 v2.13 or user-supplied Stock HE 1.01.',
+          'Ready to flash verified LeiifaMLv2 v2.14 or user-supplied Stock HE 1.01.',
         );
       }
     },
@@ -1691,6 +1691,13 @@ export function StudioProvider({ children }: { children: ReactNode }) {
                 d.rgbLayers = restored.rgbLayers;
                 d.rgbPerKey = restored.rgbPerKey;
                 d.indicators = restored.indicators;
+                if (d.perfConfig !== null && restored.perfConfig) {
+                  d.perfConfig = {
+                    antiTouch: restored.perfConfig.antiTouch,
+                    hyperTachyon: restored.perfConfig.hyperTachyon,
+                    priorityKeys: [...restored.perfConfig.priorityKeys],
+                  };
+                }
               },
               'Load JSON backup into draft',
             )
