@@ -16,6 +16,7 @@
 #include "hid.h"
 
 #include "commands.h"
+#include "eeconfig.h"
 #include "hardware/hardware.h"
 #include "keycodes.h"
 #include "matrix.h"
@@ -25,9 +26,23 @@
 #include "tusb.h"
 #include "usb_descriptors.h"
 
+// 4-byte aligned NKRO report union (7 x uint32_t = 28 B exact) so report diff
+// and copy use aligned 32-bit word operations instead of unaligned ldr/str and
+// newlib-nano's byte-by-byte Flash memcmp().
+typedef union {
+  hid_nkro_kb_report_t report;
+  uint32_t words[7];
+} __attribute__((aligned(4))) hid_kb_report_aligned_t;
+
+_Static_assert(sizeof(hid_nkro_kb_report_t) == 28U,
+               "hid_nkro_kb_report_t must be 28 bytes (7 x u32)");
+_Static_assert(sizeof(hid_kb_report_aligned_t) == 28U,
+               "hid_kb_report_aligned_t size mismatch");
+
 // Track how many keys are currently in the 6KRO part of the report
 static uint8_t num_6kro_keys;
-static hid_nkro_kb_report_t kb_report;
+static hid_kb_report_aligned_t kb_report_u;
+#define kb_report (kb_report_u.report)
 static uint8_t nkro_refcnt[NUM_NKRO_BYTES * 8];
 static uint8_t mod_refcnt[8];
 static uint8_t mouse_btn_refcnt[5];
@@ -42,16 +57,41 @@ static uint16_t prev_consumer_report;
 static hid_mouse_report_t prev_mouse_report;
 
 #if !defined(HID_DISABLED)
-static hid_nkro_kb_report_t prev_kb_report;
+static hid_kb_report_aligned_t prev_kb_report_u;
+#define prev_kb_report (prev_kb_report_u.report)
 static bool should_send_reports;
 static bool wakeup_attempted;
 static uint32_t last_wakeup_ms;
+#if defined(__arm__) || defined(HMK_SIM_SOF_PHASE_LOCK)
+static bool kb_defer_active;
+static uint32_t kb_defer_start_ms;
+#endif
 
-static bool hid_aux_is_dirty(void) {
+__attribute__((always_inline)) static inline bool hid_kb_is_dirty(void) {
+  uint32_t diff = 0U;
+  for (uint32_t i = 0U; i < 7U; i++) {
+    diff |= kb_report_u.words[i] ^ prev_kb_report_u.words[i];
+  }
+  return diff != 0U;
+}
+
+__attribute__((always_inline)) static inline void hid_kb_commit_prev(void) {
+  for (uint32_t i = 0U; i < 7U; i++) {
+    prev_kb_report_u.words[i] = kb_report_u.words[i];
+  }
+}
+
+__attribute__((always_inline)) static inline bool hid_mouse_is_dirty(void) {
+  return (prev_mouse_report.buttons != mouse_report.buttons) ||
+         (prev_mouse_report.x != mouse_report.x) ||
+         (prev_mouse_report.y != mouse_report.y) ||
+         (prev_mouse_report.wheel != mouse_report.wheel) ||
+         (prev_mouse_report.pan != mouse_report.pan);
+}
+
+__attribute__((always_inline)) static inline bool hid_aux_is_dirty(void) {
   return (system_report != prev_system_report) ||
-         (consumer_report != prev_consumer_report) ||
-         (memcmp(&prev_mouse_report, &mouse_report,
-                 sizeof(prev_mouse_report)) != 0);
+         (consumer_report != prev_consumer_report) || hid_mouse_is_dirty();
 }
 #endif
 
@@ -63,7 +103,7 @@ static bool hid_aux_is_dirty(void) {
  * @return true if no report needed sending or the report was queued, false if
  * the TinyUSB transfer failed to queue
  */
-static bool hid_send_hid_report(uint8_t starting_report_id) {
+HMK_RAMFUNC static bool hid_send_hid_report(uint8_t starting_report_id) {
   for (uint8_t report_id = starting_report_id; report_id < REPORT_ID_COUNT;
        report_id++) {
     switch (report_id) {
@@ -88,8 +128,7 @@ static bool hid_send_hid_report(uint8_t starting_report_id) {
       return true;
 
     case REPORT_ID_MOUSE:
-      if (memcmp(&prev_mouse_report, &mouse_report,
-                 sizeof(prev_mouse_report)) == 0)
+      if (!hid_mouse_is_dirty())
         // Don't send the report if it hasn't changed
         break;
       if (!tud_hid_n_report(USB_ITF_HID, report_id, &mouse_report,
@@ -107,29 +146,37 @@ static bool hid_send_hid_report(uint8_t starting_report_id) {
 }
 
 #if !defined(HID_DISABLED)
-static void hid_flush_reports(bool allow_wakeup) {
-  const bool kb_dirty =
-      memcmp(&prev_kb_report, &kb_report, sizeof(prev_kb_report)) != 0;
+HMK_RAMFUNC static void hid_flush_reports(bool allow_wakeup) {
+  const bool kb_dirty = hid_kb_is_dirty();
   const bool aux_dirty = hid_aux_is_dirty();
 
   if (!kb_dirty && !aux_dirty) {
+#if defined(__arm__) || defined(HMK_SIM_SOF_PHASE_LOCK)
+    kb_defer_active = false;
+#endif
     should_send_reports = false;
     return;
   }
 
   if (!tud_mounted()) {
+#if defined(__arm__) || defined(HMK_SIM_SOF_PHASE_LOCK)
+    kb_defer_active = false;
+#endif
     should_send_reports = true;
     return;
   }
 
   if (tud_suspended()) {
+#if defined(__arm__) || defined(HMK_SIM_SOF_PHASE_LOCK)
+    kb_defer_active = false;
+#endif
     should_send_reports = true;
     // Wake up the host if suspended, rate-limiting retries so we never spin in
     // DWC2's remote-wakeup delay loop.
     if (allow_wakeup &&
         (!wakeup_attempted || timer_elapsed(last_wakeup_ms) >= 500U)) {
       wakeup_attempted = true;
-      last_wakeup_ms = timer_read();
+      last_wakeup_ms = timer_read_fast();
       (void)board_usb_remote_wakeup();
     }
     return;
@@ -141,15 +188,48 @@ static void hid_flush_reports(bool allow_wakeup) {
 
   if (kb_dirty) {
     if (tud_hid_n_ready(USB_ITF_KEYBOARD)) {
+#if defined(__arm__) || defined(HMK_SIM_SOF_PHASE_LOCK)
+      bool defer_kb = false;
+      if (eeconfig->options.high_polling_rate_enabled) {
+        const bool timed_out =
+            kb_defer_active && (timer_elapsed(kb_defer_start_ms) >= 2U);
+        if (!timed_out && board_usb_kb_should_defer_commit(NULL)) {
+          if (!kb_defer_active) {
+            kb_defer_active = true;
+            kb_defer_start_ms = timer_read_fast();
+          }
+          defer_kb = true;
+        }
+      }
+      if (defer_kb) {
+        still_pending = true;
+      } else {
+        kb_defer_active = false;
+        if (tud_hid_n_report(USB_ITF_KEYBOARD, 0, &kb_report,
+                             sizeof(kb_report))) {
+          hid_kb_commit_prev();
+#if defined(__arm__)
+          board_usb_sof_record_commit();
+#endif
+        } else {
+          still_pending = true;
+        }
+      }
+#else
       if (tud_hid_n_report(USB_ITF_KEYBOARD, 0, &kb_report,
                            sizeof(kb_report))) {
-        prev_kb_report = kb_report;
+        hid_kb_commit_prev();
       } else {
         still_pending = true;
       }
+#endif
     } else {
       still_pending = true;
     }
+  } else {
+#if defined(__arm__) || defined(HMK_SIM_SOF_PHASE_LOCK)
+    kb_defer_active = false;
+#endif
   }
 
   if (aux_dirty) {
@@ -174,14 +254,34 @@ void hid_init(void) {
   memset(mod_refcnt, 0, sizeof(mod_refcnt));
   memset(mouse_btn_refcnt, 0, sizeof(mouse_btn_refcnt));
   host_kb_leds = 0U;
+#if !defined(HID_DISABLED) && (defined(__arm__) || defined(HMK_SIM_SOF_PHASE_LOCK))
+  kb_defer_active = false;
+  kb_defer_start_ms = 0U;
+#endif
 #if defined(MAD60HE_V2_RGB_ENABLED) && MAD60HE_V2_RGB_ENABLED
   rgb_notify_host_leds(host_kb_leds);
 #endif
 }
 
+void hid_on_usb_reset(void) {
+#if !defined(HID_DISABLED)
+  memset(&prev_kb_report_u, 0, sizeof(prev_kb_report_u));
+  prev_system_report = 0U;
+  prev_consumer_report = 0U;
+  memset(&prev_mouse_report, 0, sizeof(prev_mouse_report));
+#if defined(__arm__) || defined(HMK_SIM_SOF_PHASE_LOCK)
+  kb_defer_active = false;
+  kb_defer_start_ms = 0U;
+#endif
+  if (hid_kb_is_dirty() || hid_aux_is_dirty()) {
+    should_send_reports = true;
+  }
+#endif
+}
+
 uint8_t hid_get_kb_leds(void) { return host_kb_leds; }
 
-void hid_keycode_add(uint8_t keycode) {
+HMK_RAMFUNC void hid_keycode_add(uint8_t keycode) {
   const uint16_t hid_code = keycode_to_hid[keycode];
 
   if (!hid_code)
@@ -246,7 +346,7 @@ void hid_keycode_add(uint8_t keycode) {
   }
 }
 
-void hid_keycode_remove(uint8_t keycode) {
+HMK_RAMFUNC void hid_keycode_remove(uint8_t keycode) {
   const uint16_t hid_code = keycode_to_hid[keycode];
 
   if (!hid_code)
@@ -262,12 +362,13 @@ void hid_keycode_remove(uint8_t keycode) {
     if (nkro_refcnt[hid_code] > 0U)
       break;
 
-    for (uint32_t i = 0; i < num_6kro_keys; i++) {
+    for (uint32_t i = 0U; i < num_6kro_keys; i++) {
       if (kb_report.keycodes[i] == hid_code) {
-        memmove(kb_report.keycodes + i, kb_report.keycodes + i + 1,
-                sizeof(uint8_t) * (num_6kro_keys - i - 1));
+        for (uint32_t j = i; j + 1U < num_6kro_keys; j++) {
+          kb_report.keycodes[j] = kb_report.keycodes[j + 1U];
+        }
         num_6kro_keys--;
-        kb_report.keycodes[num_6kro_keys] = 0;
+        kb_report.keycodes[num_6kro_keys] = 0U;
         break;
       }
     }
@@ -314,26 +415,24 @@ void hid_keycode_remove(uint8_t keycode) {
   }
 }
 
-void hid_send_reports(void) {
+HMK_RAMFUNC void hid_send_reports(void) {
 #if !defined(HID_DISABLED)
   hid_flush_reports(true);
 #endif
 }
 
-void hid_task(void) {
+HMK_RAMFUNC void hid_task(void) {
 #if !defined(HID_DISABLED)
   if (should_send_reports)
     hid_flush_reports(false);
 #endif
 }
 
-bool hid_has_pending_reports(void) {
+HMK_RAMFUNC bool hid_has_pending_reports(void) {
 #if !defined(HID_DISABLED)
   if (!should_send_reports || !tud_mounted() || tud_suspended())
     return false;
-  const bool kb_dirty =
-      memcmp(&prev_kb_report, &kb_report, sizeof(prev_kb_report)) != 0;
-  if (kb_dirty && tud_hid_n_ready(USB_ITF_KEYBOARD))
+  if (hid_kb_is_dirty() && tud_hid_n_ready(USB_ITF_KEYBOARD))
     return true;
   if (hid_aux_is_dirty() && tud_hid_n_ready(USB_ITF_HID))
     return true;

@@ -29,6 +29,12 @@
 void hid_init(void);
 
 /**
+ * @brief Resync host HID state after USB mount/umount/reset so prev_kb_report
+ *        never drifts out of parity with a freshly-reset host OS HID driver.
+ */
+void hid_on_usb_reset(void);
+
+/**
  * @brief Add a keycode to the appropriate HID report
  *
  * @param keycode Keycode to add

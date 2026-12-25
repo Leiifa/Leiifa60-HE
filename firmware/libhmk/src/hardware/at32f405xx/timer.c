@@ -17,14 +17,17 @@
 
 #include "at32f402_405.h"
 
-static volatile uint32_t counter;
+volatile uint32_t timer_ms_counter;
 
 void timer_init(void) { SysTick_Config(system_core_clock / 1000); }
 
-uint32_t timer_read(void) { return counter; }
+HMK_RAMFUNC uint32_t timer_read(void) { return timer_ms_counter; }
 
 //--------------------------------------------------------------------+
 // Interrupt Handlers
 //--------------------------------------------------------------------+
 
-void SysTick_Handler(void) { counter++; }
+HMK_RAMFUNC void SysTick_Handler(void) {
+  timer_ms_counter++;
+  analog_deep_idle_kick();
+}

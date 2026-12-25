@@ -12,6 +12,7 @@ import {
   RGB_BASE_MODES,
   RGB_FX_TYPES,
   type LibhmkActuation,
+  type LibhmkActuationHd,
   type LibhmkAdvancedKey,
   type LibhmkGamepadOptions,
   type LibhmkMacroNode,
@@ -24,8 +25,12 @@ import {
   type RgbColor,
 } from './libhmk';
 import {
+  actuationHdFromLegacy,
+  actuationHdToLegacy,
   changedRanges,
   computeRgbIndicatorsFlags,
+  countPriorityMuxes,
+  fiveUmToMm,
   libhmkKeycodeName,
   sanitizePriorityKeys,
   validateKeymapSpBoot,
@@ -65,6 +70,7 @@ export type DraftWriteOp =
   | { readonly kind: 'set_options'; readonly options: LibhmkOptions }
   | { readonly kind: 'set_perf_config'; readonly perfConfig: LibhmkPerfConfig }
   | { readonly kind: 'set_actuation_range'; readonly profile: number; readonly offset: number; readonly slice: LibhmkActuation[] }
+  | { readonly kind: 'set_actuation_hd_range'; readonly profile: number; readonly offset: number; readonly slice: LibhmkActuationHd[] }
   | { readonly kind: 'set_keymap_range'; readonly profile: number; readonly layer: number; readonly offset: number; readonly slice: number[] }
   | { readonly kind: 'set_advanced_keys_range'; readonly profile: number; readonly startSlot: number; readonly slots: LibhmkAdvancedKey[] }
   | { readonly kind: 'set_macros_range'; readonly profile: number; readonly startNode: number; readonly nodes: LibhmkMacroNode[] }
@@ -182,6 +188,9 @@ export function cloneLibhmkStatus(st: LibhmkStatus): LibhmkStatus {
     options: { ...st.options },
     keymaps: st.keymaps.map((layer) => [...layer]),
     actuation: st.actuation.map((a) => ({ ...a })),
+    ...(st.actuationHd !== undefined
+      ? { actuationHd: st.actuationHd ? st.actuationHd.map((a) => ({ ...a })) : null }
+      : {}),
     advancedKeys: st.advancedKeys.map(cloneAdvancedKey),
     macros: st.macros.map((m) => ({ ...m })),
     gamepadButtons: [...st.gamepadButtons],
@@ -222,13 +231,21 @@ export function cloneLibhmkStatus(st: LibhmkStatus): LibhmkStatus {
       : null,
     keyCal: st.keyCal ? st.keyCal.map((c) => ({ ...c })) : null,
     switchTypes: st.switchTypes ? [...st.switchTypes] : null,
-    health: st.health ? { ...st.health } : null,
+    health: st.health
+      ? {
+          ...st.health,
+          ...(st.health.ext !== undefined
+            ? { ext: st.health.ext ? { ...st.health.ext } : null }
+            : {}),
+        }
+      : null,
     measuredScanHz: st.measuredScanHz ?? null,
     perfConfig: st.perfConfig
       ? {
           antiTouch: st.perfConfig.antiTouch,
           hyperTachyon: st.perfConfig.hyperTachyon,
-          priorityKeys: sanitizePriorityKeys(st.perfConfig.priorityKeys),
+          tournamentSafe: Boolean(st.perfConfig.tournamentSafe),
+          priorityKeys: sanitizePriorityKeys(st.perfConfig.priorityKeys, false),
         }
       : st.perfConfig === null
         ? null
@@ -253,6 +270,15 @@ function actuationEq(a: LibhmkActuation, b: LibhmkActuation): boolean {
     a.actuationPoint === b.actuationPoint &&
     a.rtDown === b.rtDown &&
     a.rtUp === b.rtUp &&
+    a.continuous === b.continuous
+  );
+}
+
+function actuationHdEq(a: LibhmkActuationHd, b: LibhmkActuationHd): boolean {
+  return (
+    a.act5um === b.act5um &&
+    a.rtDown5um === b.rtDown5um &&
+    a.rtUp5um === b.rtUp5um &&
     a.continuous === b.continuous
   );
 }
@@ -371,9 +397,15 @@ function rgbIndicatorsEq(a: LibhmkRgbIndicators | null, b: LibhmkRgbIndicators |
 function perfConfigEq(a: LibhmkPerfConfig | null | undefined, b: LibhmkPerfConfig | null | undefined): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
-  if (a.antiTouch !== b.antiTouch || a.hyperTachyon !== b.hyperTachyon) return false;
-  const ak = sanitizePriorityKeys(a.priorityKeys);
-  const bk = sanitizePriorityKeys(b.priorityKeys);
+  if (
+    a.antiTouch !== b.antiTouch ||
+    a.hyperTachyon !== b.hyperTachyon ||
+    Boolean(a.tournamentSafe) !== Boolean(b.tournamentSafe)
+  ) {
+    return false;
+  }
+  const ak = sanitizePriorityKeys(a.priorityKeys, false);
+  const bk = sanitizePriorityKeys(b.priorityKeys, false);
   if (ak.length !== bk.length) return false;
   return ak.every((v, i) => v === bk[i]);
 }
@@ -386,8 +418,17 @@ export function statusSettingsEq(a: LibhmkStatus, b: LibhmkStatus): boolean {
       if (a.keymaps[l][k] !== b.keymaps[l][k]) return false;
     }
   }
+  const bothHd =
+    Array.isArray(a.actuationHd) &&
+    a.actuationHd.length === LIBHMK_LIMITS.NUM_KEYS &&
+    Array.isArray(b.actuationHd) &&
+    b.actuationHd.length === LIBHMK_LIMITS.NUM_KEYS;
   for (let k = 0; k < LIBHMK_LIMITS.NUM_KEYS; k++) {
-    if (!actuationEq(a.actuation[k], b.actuation[k])) return false;
+    if (bothHd) {
+      if (!actuationHdEq(a.actuationHd![k], b.actuationHd![k])) return false;
+    } else if (!actuationEq(a.actuation[k], b.actuation[k])) {
+      return false;
+    }
     if (a.gamepadButtons[k] !== b.gamepadButtons[k]) return false;
   }
   for (let s = 0; s < LIBHMK_LIMITS.NUM_ADVANCED_KEYS; s++) {
@@ -436,6 +477,22 @@ export function updateDraft(
   // Keep indicators.flags synchronized with boolean helpers if UI mutated booleans directly
   if (nextDraft.indicators) {
     nextDraft.indicators.flags = computeRgbIndicatorsFlags(nextDraft.indicators);
+  }
+  // If a caller mutated legacy `actuation[k]` without touching `actuationHd[k]`, mirror it cleanly
+  if (
+    Array.isArray(nextDraft.actuationHd) &&
+    nextDraft.actuationHd.length === LIBHMK_LIMITS.NUM_KEYS &&
+    Array.isArray(state.draft.actuationHd) &&
+    state.draft.actuationHd.length === LIBHMK_LIMITS.NUM_KEYS
+  ) {
+    for (let k = 0; k < LIBHMK_LIMITS.NUM_KEYS; k++) {
+      if (
+        actuationHdEq(state.draft.actuationHd[k], nextDraft.actuationHd[k]) &&
+        !actuationEq(state.draft.actuation[k], nextDraft.actuation[k])
+      ) {
+        nextDraft.actuationHd[k] = actuationHdFromLegacy(nextDraft.actuation[k], 3.5);
+      }
+    }
   }
   if (statusSettingsEq(state.draft, nextDraft)) {
     return state;
@@ -591,12 +648,13 @@ export function computeDraftDiff(
     }
   }
 
-  // 1b. v2.14 Performance Config (Anti-Touch & Hyper-Tachyon Priority Keys)
+  // 1b. v2.14+ Performance Config (Anti-Touch, Hyper-Tachyon Priority Keys & v2.15 Tournament Safe)
   if (draft.perfConfig && !perfConfigEq(live.perfConfig, draft.perfConfig)) {
     const cleanPerf: LibhmkPerfConfig = {
       antiTouch: Boolean(draft.perfConfig.antiTouch),
       hyperTachyon: Boolean(draft.perfConfig.hyperTachyon),
-      priorityKeys: sanitizePriorityKeys(draft.perfConfig.priorityKeys),
+      tournamentSafe: Boolean(draft.perfConfig.tournamentSafe),
+      priorityKeys: sanitizePriorityKeys(draft.perfConfig.priorityKeys, true),
     };
     ops.push({ kind: 'set_perf_config', perfConfig: cleanPerf });
     const prevPerf = live.perfConfig ?? null;
@@ -607,71 +665,135 @@ export function computeDraftDiff(
         `False-touch prevention: ${cleanPerf.antiTouch ? 'ON (smooth rest shield)' : 'OFF (true 0.10 mm gaming)'}`,
       );
     }
+    if (!prevPerf || Boolean(prevPerf.tournamentSafe) !== Boolean(cleanPerf.tournamentSafe)) {
+      pushChange(
+        'perf',
+        'quick',
+        `Tournament Safe Mode: ${cleanPerf.tournamentSafe ? 'ON (CS2 / Vanguard 1:1 — SOCD, Macros & multi-action DKS locked off)' : 'OFF'}`,
+      );
+    }
     if (
       !prevPerf ||
       prevPerf.hyperTachyon !== cleanPerf.hyperTachyon ||
-      formatKeyList(sanitizePriorityKeys(prevPerf.priorityKeys)) !==
+      formatKeyList(sanitizePriorityKeys(prevPerf.priorityKeys, false)) !==
         formatKeyList(cleanPerf.priorityKeys)
     ) {
-      const rate = estimateHyperTachyonRates(cleanPerf.priorityKeys.length);
+      const rate = estimateHyperTachyonRates(cleanPerf.priorityKeys);
+      const muxCount = countPriorityMuxes(cleanPerf.priorityKeys);
       const keysText =
         cleanPerf.priorityKeys.length > 0
-          ? `${formatKeyList(cleanPerf.priorityKeys)} (~${rate.priorityKhz} kHz)`
+          ? `${formatKeyList(cleanPerf.priorityKeys)} (${muxCount}/4 mux · ~${rate.priorityKhz} kHz)`
           : 'no keys selected';
       pushChange(
         'perf',
         'actuation',
-        `Hyper-Tachyon priority scan: ${cleanPerf.hyperTachyon ? 'ON' : 'OFF'} · ${keysText}`,
+        `Tachyon 2.0: ${cleanPerf.hyperTachyon ? 'ON' : 'OFF'} · ${keysText}`,
         cleanPerf.priorityKeys,
       );
     }
   }
 
-  // 2. Actuation & Rapid Trigger (max 15 keys per packet)
-  const actRanges = changedRanges(live.actuation, draft.actuation, 15, actuationEq);
-  if (actRanges.length > 0) {
-    for (const r of actRanges) {
-      ops.push({
-        kind: 'set_actuation_range',
-        profile,
-        offset: r.start,
-        slice: draft.actuation.slice(r.start, r.start + r.length).map((a) => ({ ...a })),
-      });
-    }
-    // Group plain-English actuation summaries by before -> after signature
-    const actGroups = new Map<string, { keys: number[]; text: string }>();
-    for (let k = 0; k < LIBHMK_LIMITS.NUM_KEYS; k++) {
-      const a = live.actuation[k];
-      const b = draft.actuation[k];
-      if (actuationEq(a, b)) continue;
-      dirtyKeys.add(k);
-      const t = travelOf(k);
-      const aMm = displayMmFor(a.actuationPoint, t).toFixed(2);
-      const bMm = displayMmFor(b.actuationPoint, t).toFixed(2);
-      const parts: string[] = [];
-      if (a.actuationPoint !== b.actuationPoint) {
-        parts.push(`Actuation ${aMm} mm → ${bMm} mm`);
+  // 2. Actuation & Rapid Trigger (max 15 keys per packet; prefer v2.15 ACT2 0xF2 when supported)
+  const useActHd =
+    Array.isArray(live.actuationHd) &&
+    live.actuationHd.length === LIBHMK_LIMITS.NUM_KEYS &&
+    Array.isArray(draft.actuationHd) &&
+    draft.actuationHd.length === LIBHMK_LIMITS.NUM_KEYS;
+  if (useActHd) {
+    const hdRanges = changedRanges(live.actuationHd!, draft.actuationHd!, 15, actuationHdEq);
+    if (hdRanges.length > 0) {
+      for (const r of hdRanges) {
+        ops.push({
+          kind: 'set_actuation_hd_range',
+          profile,
+          offset: r.start,
+          slice: draft.actuationHd!.slice(r.start, r.start + r.length).map((a) => ({ ...a })),
+        });
       }
-      if (a.rtDown !== b.rtDown || a.rtUp !== b.rtUp || a.continuous !== b.continuous) {
-        if (b.rtDown === 0) {
-          parts.push('Rapid Trigger Off');
+      const actGroups = new Map<string, { keys: number[]; text: string }>();
+      for (let k = 0; k < LIBHMK_LIMITS.NUM_KEYS; k++) {
+        const a = live.actuationHd![k];
+        const b = draft.actuationHd![k];
+        if (actuationHdEq(a, b)) continue;
+        dirtyKeys.add(k);
+        const aMm = fiveUmToMm(a.act5um).toFixed(2);
+        const bMm = fiveUmToMm(b.act5um).toFixed(2);
+        const parts: string[] = [];
+        if (a.act5um !== b.act5um) {
+          parts.push(`Actuation ${aMm} mm → ${bMm} mm`);
+        }
+        if (
+          a.rtDown5um !== b.rtDown5um ||
+          a.rtUp5um !== b.rtUp5um ||
+          a.continuous !== b.continuous
+        ) {
+          if (b.rtDown5um === 0) {
+            parts.push('Rapid Trigger Off');
+          } else {
+            const dMm = fiveUmToMm(b.rtDown5um).toFixed(2);
+            const uMm = fiveUmToMm(b.rtUp5um > 0 ? b.rtUp5um : b.rtDown5um).toFixed(2);
+            parts.push(`RT ${dMm}/${uMm} mm${b.continuous ? ' (Continuous)' : ''}`);
+          }
+        }
+        const sig = parts.join(' · ');
+        const existing = actGroups.get(sig);
+        if (existing) {
+          existing.keys.push(k);
         } else {
-          const dMm = displayMmFor(b.rtDown, t).toFixed(2);
-          const uMm = displayMmFor(b.rtUp, t).toFixed(2);
-          parts.push(`RT ${dMm}/${uMm} mm${b.continuous ? ' (Continuous)' : ''}`);
+          actGroups.set(sig, { keys: [k], text: sig });
         }
       }
-      const sig = parts.join(' · ');
-      const existing = actGroups.get(sig);
-      if (existing) {
-        existing.keys.push(k);
-      } else {
-        actGroups.set(sig, { keys: [k], text: sig });
+      for (const { keys, text } of actGroups.values()) {
+        const prefix = keys.length === 1 ? `Key ${keyLabel(keys[0])}` : `Keys ${formatKeyList(keys)}`;
+        pushChange('actuation', 'actuation', `${prefix}: ${text}`, keys);
       }
     }
-    for (const { keys, text } of actGroups.values()) {
-      const prefix = keys.length === 1 ? `Key ${keyLabel(keys[0])}` : `Keys ${formatKeyList(keys)}`;
-      pushChange('actuation', 'actuation', `${prefix}: ${text}`, keys);
+  } else {
+    const actRanges = changedRanges(live.actuation, draft.actuation, 15, actuationEq);
+    if (actRanges.length > 0) {
+      for (const r of actRanges) {
+        ops.push({
+          kind: 'set_actuation_range',
+          profile,
+          offset: r.start,
+          slice: draft.actuation.slice(r.start, r.start + r.length).map((a) => ({ ...a })),
+        });
+      }
+      // Group plain-English actuation summaries by before -> after signature
+      const actGroups = new Map<string, { keys: number[]; text: string }>();
+      for (let k = 0; k < LIBHMK_LIMITS.NUM_KEYS; k++) {
+        const a = live.actuation[k];
+        const b = draft.actuation[k];
+        if (actuationEq(a, b)) continue;
+        dirtyKeys.add(k);
+        const t = travelOf(k);
+        const aMm = displayMmFor(a.actuationPoint, t).toFixed(2);
+        const bMm = displayMmFor(b.actuationPoint, t).toFixed(2);
+        const parts: string[] = [];
+        if (a.actuationPoint !== b.actuationPoint) {
+          parts.push(`Actuation ${aMm} mm → ${bMm} mm`);
+        }
+        if (a.rtDown !== b.rtDown || a.rtUp !== b.rtUp || a.continuous !== b.continuous) {
+          if (b.rtDown === 0) {
+            parts.push('Rapid Trigger Off');
+          } else {
+            const dMm = displayMmFor(b.rtDown, t).toFixed(2);
+            const uMm = displayMmFor(b.rtUp, t).toFixed(2);
+            parts.push(`RT ${dMm}/${uMm} mm${b.continuous ? ' (Continuous)' : ''}`);
+          }
+        }
+        const sig = parts.join(' · ');
+        const existing = actGroups.get(sig);
+        if (existing) {
+          existing.keys.push(k);
+        } else {
+          actGroups.set(sig, { keys: [k], text: sig });
+        }
+      }
+      for (const { keys, text } of actGroups.values()) {
+        const prefix = keys.length === 1 ? `Key ${keyLabel(keys[0])}` : `Keys ${formatKeyList(keys)}`;
+        pushChange('actuation', 'actuation', `${prefix}: ${text}`, keys);
+      }
     }
   }
 
@@ -931,9 +1053,11 @@ function describeOp(op: DraftWriteOp): string {
     case 'set_options':
       return 'Writing global USB options…';
     case 'set_perf_config':
-      return 'Writing v2.14 performance config (Anti-Touch / Hyper-Tachyon)…';
+      return 'Writing performance config (Anti-Touch / Tachyon 2.0 / Tournament Safe)…';
     case 'set_actuation_range':
       return `Writing actuation range (${op.offset}..${op.offset + op.slice.length - 1})…`;
+    case 'set_actuation_hd_range':
+      return `Writing 0.01 mm HD actuation range (${op.offset}..${op.offset + op.slice.length - 1})…`;
     case 'set_keymap_range':
       return `Writing keymap L${op.layer} (${op.offset}..${op.offset + op.slice.length - 1})…`;
     case 'set_advanced_keys_range':
@@ -998,6 +1122,17 @@ export async function applyDiff(
           break;
         case 'set_actuation_range':
           await target.setActuationRange(op.profile, op.offset, op.slice);
+          break;
+        case 'set_actuation_hd_range':
+          if (target.setActuationHdRange) {
+            await target.setActuationHdRange(op.profile, op.offset, op.slice);
+          } else {
+            await target.setActuationRange(
+              op.profile,
+              op.offset,
+              op.slice.map((hd) => actuationHdToLegacy(hd, 3.5)),
+            );
+          }
           break;
         case 'set_keymap_range':
           await target.setKeymapRange(op.profile, op.layer, op.offset, op.slice);

@@ -15,6 +15,7 @@
 
 #pragma once
 
+#include "actuation_hd.h"
 #include "common.h"
 #include "eeconfig.h"
 #include "hardware/analog_api.h"
@@ -77,6 +78,9 @@ typedef enum {
   COMMAND_GET_HEALTH = 0xEE,
   COMMAND_GET_PERF_CONFIG = 0xEF,
   COMMAND_SET_PERF_CONFIG = 0xF0,
+  COMMAND_GET_ACTUATION_HD = 0xF1,
+  COMMAND_SET_ACTUATION_HD = 0xF2,
+  COMMAND_ANALOG_INFO_HD = 0xF3,
 
   COMMAND_UNKNOWN = 255,
 } command_id_t;
@@ -172,6 +176,22 @@ typedef struct __attribute__((packed)) {
   uint8_t offset;
 } command_in_get_key_cal_t;
 
+typedef struct __attribute__((packed)) {
+  uint8_t profile;
+  uint8_t offset;
+} command_in_get_actuation_hd_t;
+
+typedef struct __attribute__((packed)) {
+  uint8_t profile;
+  uint8_t offset;
+  uint8_t len;
+  actuation_hd_packed_t actuation_map[15];
+} command_in_set_actuation_hd_t;
+
+typedef struct __attribute__((packed)) {
+  uint8_t offset;
+} command_in_analog_info_hd_t;
+
 // Command input buffer type
 typedef struct __attribute__((packed)) {
   uint8_t command_id;
@@ -200,6 +220,9 @@ typedef struct __attribute__((packed)) {
     rgb_indicators_t rgb_indicators;
     uint8_t switch_types[NUM_KEYS];
     perf_config_t perf_config;
+    command_in_get_actuation_hd_t get_actuation_hd;
+    command_in_set_actuation_hd_t set_actuation_hd;
+    command_in_analog_info_hd_t analog_info_hd;
   };
 } command_in_buffer_t;
 
@@ -233,6 +256,19 @@ typedef struct __attribute__((packed)) {
   uint16_t live_span;
   uint16_t saved_span;
 } command_out_key_cal_t;
+
+typedef struct __attribute__((packed)) {
+  uint16_t adc_value;
+  uint16_t distance_um;
+} command_out_analog_info_hd_t;
+
+typedef struct __attribute__((packed)) {
+  analog_health_t base;
+  analog_health_ext_t ext;
+} command_out_health_full_t;
+
+_Static_assert(sizeof(command_out_health_full_t) == 40U,
+               "command_out_health_full_t must be 40 bytes (16 base + 24 ext)");
 
 // Command output buffer type
 typedef struct __attribute__((packed)) {
@@ -275,10 +311,14 @@ typedef struct __attribute__((packed)) {
     command_out_key_cal_t key_cal[15];
     // For `COMMAND_GET_SWITCH_TYPES`
     uint8_t switch_types[NUM_KEYS];
-    // For `COMMAND_GET_HEALTH`
-    analog_health_t health;
+    // For `COMMAND_GET_HEALTH` (bytes 1..16 base + bytes 17..40 extended)
+    command_out_health_full_t health_full;
     // For `COMMAND_GET_PERF_CONFIG`
     perf_config_t perf_config;
+    // For `COMMAND_GET_ACTUATION_HD` (15 x u32 LE = 60 bytes)
+    actuation_hd_packed_t actuation_hd[15];
+    // For `COMMAND_ANALOG_INFO_HD` (15 x {u16 adc, u16 dist_um} = 60 bytes)
+    command_out_analog_info_hd_t analog_info_hd[15];
   };
 } command_out_buffer_t;
 

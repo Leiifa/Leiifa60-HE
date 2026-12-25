@@ -97,7 +97,9 @@ struct WorkerState {
     hmk: Option<LibhmkDevice>,
     hid: Option<HidApi>,
     usb_mode: UsbMode,
+    hmk_hd_analog: Option<bool>,
     last_hmk_dist: Option<[u8; NUM_KEYS]>,
+    last_hmk_dist_um: Option<[u16; NUM_KEYS]>,
     last_stock_raw: Option<[u16; proto::KEYS]>,
     last_check: Instant,
     hmk_retry_at: Instant,
@@ -112,7 +114,9 @@ impl WorkerState {
             hmk: None,
             hid: HidApi::new().ok(),
             usb_mode: UsbMode::Disconnected,
+            hmk_hd_analog: None,
             last_hmk_dist: None,
+            last_hmk_dist_um: None,
             last_stock_raw: None,
             last_check: now,
             hmk_retry_at: now,
@@ -150,12 +154,14 @@ impl WorkerState {
                 LibhmkDevice::open()?
             };
             self.hmk = Some(dev);
+            self.hmk_hd_analog = None;
         }
         Ok(self.hmk.as_mut().expect("opened"))
     }
 
     fn clear_live_cache(&mut self) {
         self.last_hmk_dist = None;
+        self.last_hmk_dist_um = None;
         self.last_stock_raw = None;
     }
 
@@ -168,6 +174,7 @@ impl WorkerState {
     /// When `only_on_mode_change` is true, only updates `sh.conn` and returns `true` if USB mode left `CustomLibhmk`.
     fn handle_hmk_err(&mut self, sh: &Shared, retry_ms: u64, only_on_mode_change: bool) -> bool {
         self.hmk = None;
+        self.hmk_hd_analog = None;
         let now = Instant::now();
         self.hmk_retry_at = now + Duration::from_millis(retry_ms);
         let mode = self.detect_mode();
@@ -261,6 +268,7 @@ fn connect(st: &mut WorkerState, sh: &Shared) -> Result<bool, String> {
     if mode != UsbMode::StockHe101 {
         if mode != UsbMode::CustomLibhmk {
             st.hmk = None;
+            st.hmk_hd_analog = None;
         }
         let mut c = sh.conn.lock().unwrap_or_else(|e| e.into_inner());
         let next_err = if mode == UsbMode::Disconnected {
@@ -285,6 +293,7 @@ fn connect(st: &mut WorkerState, sh: &Shared) -> Result<bool, String> {
         };
     }
     st.hmk = None;
+    st.hmk_hd_analog = None;
     let opened = st.open_stock_kb().and_then(|mut kb| {
         let he = proto::he_version(&mut kb)?;
         Ok((kb, he))
@@ -325,6 +334,37 @@ fn idle(st: &mut WorkerState, sh: &Shared) -> bool {
                 return st.handle_hmk_err(sh, 1000, true);
             }
             if let Some(dev) = st.hmk.as_ref() {
+                // Auto-probe v2.15+ 0xF3 1 µm live analog telemetry once per session; fall back transparently to 0x05.
+                if st.hmk_hd_analog != Some(false) {
+                    match dev.analog_info_hd_array() {
+                        Ok(Some(samples)) => {
+                            st.hmk_hd_analog = Some(true);
+                            st.last_check = Instant::now();
+                            let dists_um: [u16; NUM_KEYS] = std::array::from_fn(|i| samples[i].1);
+                            if st.last_hmk_dist_um == Some(dists_um) {
+                                return false;
+                            }
+                            st.last_hmk_dist_um = Some(dists_um);
+                            let mut out = vec![LiveKey { adc: 0, depth: 0.0, status: 0 }; proto::KEYS];
+                            for (led_idx, pk) in crate::features::keymap::LAYOUT.iter().enumerate() {
+                                if let Some(&(adc, dist_um)) = samples.get(led_idx) {
+                                    let m_idx = proto::key_index(pk.row as usize, pk.col as usize);
+                                    if m_idx < out.len() {
+                                        let depth_mm = dist_um as f32 / 1000.0;
+                                        let status_u8 = ((dist_um as u32 * 255 + 2000) / 4000).min(255) as u8;
+                                        out[m_idx] = LiveKey { adc, depth: depth_mm, status: status_u8 };
+                                    }
+                                }
+                            }
+                            *sh.live.lock().unwrap_or_else(|e| e.into_inner()) = Some((out, Instant::now()));
+                            return true;
+                        }
+                        Ok(None) => {
+                            st.hmk_hd_analog = Some(false);
+                        }
+                        Err(_) => return st.handle_hmk_err(sh, 500, true),
+                    }
+                }
                 match dev.analog_info_array() {
                     Ok(samples) => {
                         st.last_check = Instant::now();
@@ -358,6 +398,7 @@ fn idle(st: &mut WorkerState, sh: &Shared) -> bool {
                         return false;
                     }
                     st.hmk = None;
+                    st.hmk_hd_analog = None;
                 }
                 return try_connect_changed(st, sh);
             }

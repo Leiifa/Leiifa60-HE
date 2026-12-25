@@ -83,6 +83,13 @@ bool deferred_action_push(const deferred_action_t *action);
  */
 void deferred_action_process(void);
 
+extern uint32_t deferred_action_pending_count;
+
+__attribute__((always_inline)) static inline bool
+deferred_action_has_pending(void) {
+  return deferred_action_pending_count != 0U;
+}
+
 /**
  * @brief Cancel one pending deferred action matching (key, keycode, type)
  *

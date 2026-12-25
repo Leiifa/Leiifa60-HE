@@ -1066,12 +1066,12 @@ fn quick_telemetry_strip(app: &Leiifa) -> impl IntoElement {
     let (loaded, act_str, rt_n, cont_n, adv_n, adv_cap) = if is_libhmk {
         if let Some(st) = app.libhmk.as_ref() {
             let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
-            for (led_idx, act) in st.actuation.iter().enumerate() {
-                let mm = madctl::libhmk::display_mm_for(act.actuation_point, app.libhmk_key_travel(led_idx));
+            for led_idx in 0..madctl::libhmk::NUM_KEYS {
+                let mm = st.key_actuation_mm(led_idx, app.libhmk_key_travel(led_idx));
                 lo = lo.min(mm); hi = hi.max(mm);
             }
-            let rt_count = st.actuation.iter().filter(|a| a.rt_down > 0).count();
-            let cont_count = st.actuation.iter().filter(|a| a.rt_down > 0 && a.continuous).count();
+            let rt_count = (0..madctl::libhmk::NUM_KEYS).filter(|&k| st.key_rt_enabled(k)).count();
+            let cont_count = (0..madctl::libhmk::NUM_KEYS).filter(|&k| st.key_rt_continuous(k)).count();
             let adv_count = st.advanced_keys.iter().filter(|ak| ak.kind_id() != 0).count();
             (true, format_act_range(lo, hi), rt_count, cont_count, adv_count, madctl::libhmk::NUM_ADVANCED_KEYS)
         } else {
@@ -1095,7 +1095,8 @@ fn quick_telemetry_strip(app: &Leiifa) -> impl IntoElement {
             if is_libhmk && led_idx >= madctl::libhmk::NUM_KEYS { break; }
             let m_idx = proto::key_index(pk.row as usize, pk.col as usize);
             let depth = if is_libhmk {
-                live.get(m_idx).filter(|k| k.status > 5).map(|_| app.libhmk_live_mm(led_idx, m_idx))
+                let mm = app.libhmk_live_mm(led_idx, m_idx);
+                (mm > 0.05).then_some(mm)
             } else {
                 live.get(m_idx).map(|k| k.depth).filter(|&d| d > 0.05)
             };
@@ -1131,6 +1132,30 @@ fn quick_telemetry_strip(app: &Leiifa) -> impl IntoElement {
                 if adv_active { format!("Adv · {adv_n}") } else { format!("Adv · 0/{adv_cap}") },
                 if adv_active { TEXT } else { MUTED }, SURFACE_CHROME, if adv_active { LINE } else { LINE_SUBTLE }, adv_active, false,
             ))
+        })
+        .when(is_libhmk && loaded, |d| {
+            let t2_info = app.libhmk.as_ref().and_then(|st| {
+                let pc = st.perf_config?;
+                let n = pc.priority_key_count();
+                if pc.hyper_tachyon && n > 0 {
+                    let active = st.rgb.is_some_and(|r| r.tachyon_mode);
+                    Some((n, active))
+                } else {
+                    None
+                }
+            });
+            let tourn_on = app.libhmk.as_ref().and_then(|st| st.perf_config).is_some_and(|pc| pc.tournament_safe);
+            d.when_some(t2_info, |d, (t2_n, active)| {
+                let dot_c = if active { OK } else { WARN };
+                d.child(telem_pill(
+                    Some(dot_c),
+                    format!("T2 · {t2_n} {}", plural(t2_n, "key", "keys")),
+                    TEXT, SURFACE_CHROME, LINE, true, false,
+                ))
+            })
+            .when(tourn_on, |d| {
+                d.child(telem_pill(Some(OK), "Tournament Safe".into(), OK, OK_BG, OK_BORDER, true, false))
+            })
         });
 
     row().flex_none().flex_basis(Length::Auto).justify_between().gap_2().w_full().h(px(28.))
@@ -1153,14 +1178,13 @@ fn quick_selection_status(app: &Leiifa) -> (Option<u32>, String, u32, bool, bool
         let key_lbl = found.map_or("Key", |(_, pk)| keyboard::short_label(pk));
         if is_libhmk {
             if let (Some((led_idx, _)), Some(st)) = (found, app.libhmk.as_ref()) && led_idx < madctl::libhmk::NUM_KEYS {
-                let a = st.actuation[led_idx];
                 let travel = app.libhmk_key_travel(led_idx);
-                let act_mm = madctl::libhmk::display_mm_for(a.actuation_point, travel);
-                let rt_part = if a.rt_down > 0 {
-                    let down = madctl::libhmk::display_mm_for(a.rt_down, travel);
-                    let cont = if a.continuous { " · Cont." } else { "" };
-                    if a.rt_up > 0 && a.rt_up != a.rt_down {
-                        format!("RT {down:.2}/{:.2} mm{cont}", madctl::libhmk::display_mm_for(a.rt_up, travel))
+                let act_mm = st.key_actuation_mm(led_idx, travel);
+                let cont_on = st.key_rt_continuous(led_idx);
+                let rt_part = if let Some(down) = st.key_rt_down_mm(led_idx, travel) {
+                    let cont = if cont_on { " · Cont." } else { "" };
+                    if st.key_rt_is_split(led_idx) && let Some(up) = st.key_rt_up_mm(led_idx, travel) {
+                        format!("RT {down:.2}/{up:.2} mm{cont}")
                     } else {
                         format!("RT {down:.2} mm{cont}")
                     }
@@ -1168,8 +1192,11 @@ fn quick_selection_status(app: &Leiifa) -> (Option<u32>, String, u32, bool, bool
                     "RT Off".into()
                 };
                 let mut txt_s = format!("{key_lbl} · Act {act_mm:.2} mm · {rt_part}");
+                if st.perf_config.is_some_and(|pc| pc.hyper_tachyon && pc.has_priority_key(led_idx)) {
+                    txt_s.push_str(" · T2");
+                }
                 if let Some(adv) = libhmk_key_adv_tag(st, led_idx as u8) { txt_s.push_str(" · "); txt_s.push_str(adv); }
-                return (Some(if a.rt_down > 0 && a.continuous { CONT_RT_TEAL } else { accent() }), txt_s, TEXT, true, true);
+                return (Some(if cont_on { CONT_RT_TEAL } else { accent() }), txt_s, TEXT, true, true);
             }
         } else if let Some(d) = app.draft() {
             let act_mm = d.actuation.get(m_idx).copied().unwrap_or(0.0);
@@ -1191,10 +1218,9 @@ fn quick_selection_status(app: &Leiifa) -> (Option<u32>, String, u32, bool, bool
             for (led_idx, pk) in LAYOUT.iter().enumerate().take(madctl::libhmk::NUM_KEYS) {
                 if app.selected.contains(&proto::key_index(pk.row as usize, pk.col as usize)) {
                     total += 1;
-                    let a = st.actuation[led_idx];
-                    let mm = madctl::libhmk::display_mm_for(a.actuation_point, app.libhmk_key_travel(led_idx));
+                    let mm = st.key_actuation_mm(led_idx, app.libhmk_key_travel(led_idx));
                     lo = lo.min(mm); hi = hi.max(mm);
-                    if a.rt_down > 0 { rt_on += 1; }
+                    if st.key_rt_enabled(led_idx) { rt_on += 1; }
                 }
             }
         }
@@ -2152,6 +2178,48 @@ fn board_health_card(app: &Leiifa, cx: &mut Cx) -> Div {
         _ => "Click Refresh reading to measure".into(),
     };
 
+    let mut rows_col = col()
+        .w_full()
+        .pt_1()
+        .child(spec_row("Chip temperature", format!("{temp:.1} °C · {temp_lbl}")))
+        .child(spec_row("3.3 V sensor rail", power_val))
+        .child(spec_row("Live scan speed", scan_val));
+
+    if let Some(ext) = h.ext {
+        let sof_val = if ext.sof_locked_now() {
+            format!("Locked · {} µs scan→USB · {:.1} µs jitter", ext.scan_to_usb_us, ext.sof_jitter_us())
+        } else {
+            format!("Unlocked · {:.1} µs jitter", ext.sof_jitter_us())
+        };
+        let rail_floor_val = format!(
+            "{:.3} V min · {} PVM {} · {:.4}× gain",
+            ext.min_vdda_v(),
+            ext.pvm_brownout_count,
+            plural(ext.pvm_brownout_count as usize, "trip", "trips"),
+            ext.vdda_scale()
+        );
+        let wear_temp_val = format!(
+            "{} WL {} · {:+} ppm NdFeB · {}/{} T2 muxes",
+            ext.wl_erase_count,
+            plural(ext.wl_erase_count as usize, "erase", "erases"),
+            ext.thermal_span_ppm,
+            ext.active_prio_muxes,
+            madctl::libhmk::PERF_MAX_PRIORITY_MUXES
+        );
+        rows_col = rows_col
+            .child(spec_row("Processor speed", format!("{} MHz · Low-power sleep active", h.sysclk_mhz)))
+            .child(spec_row("USB 8K SOF sync", sof_val))
+            .child(spec_row("Session rail floor", rail_floor_val))
+            .child(spec_row("Flash wear & thermal", wear_temp_val).border_b_0());
+    } else {
+        rows_col = rows_col
+            .child(spec_row("Processor speed", format!("{} MHz · Low-power sleep active", h.sysclk_mhz)).border_b_0());
+    }
+
+    let low_floor = h.ext.is_some_and(|e| e.min_vdda_mv > 0 && e.min_vdda_mv < 3220);
+    let mag_warn = h.ext.is_some_and(|e| e.magnetic_anomaly());
+    let wl_ram_warn = h.ext.is_some_and(|e| e.wl_ram_fallback());
+
     panel_box()
         .child(
             row()
@@ -2173,19 +2241,26 @@ fn board_health_card(app: &Leiifa, cx: &mut Cx) -> Div {
                 .gap_2()
                 .child(status_pill(format!("● {temp_lbl} · {temp:.1} °C"), t_fg, t_bg, t_border))
                 .child(status_pill(format!("● Power: {p_lbl}"), p_fg, p_bg, p_border))
+                .when(h.ext.is_some_and(|e| e.sof_locked_now()), |d| {
+                    d.child(status_pill("● 8K SOF Locked", OK, OK_BG, OK_BORDER))
+                })
+                .when(h.ext.is_some_and(|e| e.tournament_active()), |d| {
+                    d.child(status_pill("● Tournament Safe", OK, OK_BG, OK_BORDER))
+                })
                 .child(small_text("Live readings from your keyboard. Normal temperatures stay below 55 °C, and steady USB power sits near 3.30 V.")),
         )
-        .child(
-            col()
-                .w_full()
-                .pt_1()
-                .child(spec_row("Chip temperature", format!("{temp:.1} °C · {temp_lbl}")))
-                .child(spec_row("3.3 V sensor rail", power_val))
-                .child(spec_row("Live scan speed", scan_val))
-                .child(spec_row("Processor speed", format!("{} MHz · Low-power sleep active", h.sysclk_mhz)).border_b_0()),
-        )
+        .child(rows_col)
         .when(h.brownout_active, |d| {
             d.child(info_box("USB voltage dipped slightly, so the keyboard dimmed its LEDs to keep key inputs steady. Plugging directly into a motherboard USB port usually fixes this."))
+        })
+        .when(!h.brownout_active && low_floor, |d| {
+            d.child(info_box("Session 3.3 V floor dipped below 3.22 V. Use a direct motherboard USB port or shorter cable for maximum 0.01 mm precision."))
+        })
+        .when(mag_warn, |d| {
+            d.child(info_box("Magnetic anomaly detected during boot calibration. Keep phones or desk magnets away from the board and recalibrate affected keys."))
+        })
+        .when(wl_ram_warn, |d| {
+            d.child(info_box("Flash wear-leveling entered RAM-only protection due to low voltage on boot. Check your USB port before saving settings."))
         })
 }
 

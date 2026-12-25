@@ -27,50 +27,39 @@
 #endif
 
 #if !defined(MATRIX_EMA_ALPHA_EXPONENT)
-// Exponent of the alpha parameter of the exponential moving average (EMA)
-// filter used to smooth the ADC values. Higher values will result in smoother
-// but slower changes in the filtered ADC values. The alpha parameter is used in
-// the formula: y_n = alpha * x_n + (1 - alpha) * y_{n-1}
 #define MATRIX_EMA_ALPHA_EXPONENT 4
 #endif
 
 #if !defined(MATRIX_CALIBRATION_EPSILON)
-// Minimum change in ADC values required to update the calibration values. This
-// is used to mitigate the inconsistency of the Hall effect sensors.
 #define MATRIX_CALIBRATION_EPSILON 5
 #endif
 
 #if !defined(MATRIX_REST_DEADBAND)
-// Rest noise floor in ADC counts (~0.02 mm at 6 counts) to guarantee 0.00 mm
-// stability at rest without affecting light actuations.
 #define MATRIX_REST_DEADBAND 6U
 #endif
 
 #if !defined(MATRIX_BOTTOM_DEADBAND)
-// Bottom-out deadband in ADC counts (~0.09 mm near magnet) so held full presses
-// lock cleanly at 255 (4.00 mm) without finger-pressure wobble.
-#define MATRIX_BOTTOM_DEADBAND 40U
+#define MATRIX_BOTTOM_DEADBAND 12U
 #endif
 
 #if !defined(MATRIX_MED_DELTA_COUNTS)
-// ADC delta threshold (counts) above which adaptive EMA switches to alpha=1/4
 #define MATRIX_MED_DELTA_COUNTS 6U
 #endif
 
 #if !defined(MATRIX_FAST_DELTA_COUNTS)
-// ADC delta threshold (counts) above which adaptive EMA switches to alpha=1/2
 #define MATRIX_FAST_DELTA_COUNTS 16U
 #endif
 
 #if !defined(MATRIX_DRIFT_INTERVAL_MS)
-// Interval (ms) between gentle rest-baseline drift updates when keys are idle
 #define MATRIX_DRIFT_INTERVAL_MS 200U
 #endif
 
 #if !defined(MATRIX_DRIFT_UP_LIMIT)
-// Maximum upward rest-drift window (counts) so intentional light hovers are
-// never absorbed into the rest baseline (~0.05 mm at 14 counts).
-#define MATRIX_DRIFT_UP_LIMIT 14U
+#define MATRIX_DRIFT_UP_LIMIT 10U
+#endif
+
+#if !defined(MATRIX_DRIFT_DOWN_LIMIT)
+#define MATRIX_DRIFT_DOWN_LIMIT 10U
 #endif
 
 //--------------------------------------------------------------------+
@@ -83,115 +72,73 @@ typedef enum {
   KEY_DIR_UP,
 } key_dir_t;
 
-// Key state
+// 16-byte power-of-two aligned key state (lsl #4 indexing instead of mul #10)
 typedef struct {
-  // Filtered ADC value
+  // Rounded filtered ADC value (Q4 >> 4) for telemetry & drift
   uint16_t adc_filtered;
   // ADC value when the key is fully released
   uint16_t adc_rest_value;
   // ADC value when the key is fully pressed
   uint16_t adc_bottom_out_value;
-
-  // Key travel distance (0-255)
+  // True physical travel distance in microns (0..4000 um)
+  uint16_t distance_um;
+  // Rapid Trigger extremum in microns (0..4000 um)
+  uint16_t extremum_um;
+  // Legacy 0..255 projected travel distance (for 0x05, rgb_engine)
   uint8_t distance;
-  // Last extremum point of the key travel distance (0-255)
+  // Legacy 0..255 projected extremum
   uint8_t extremum;
   // Current key travel direction
   uint8_t key_dir;
   // Whether the key is pressed
   bool is_pressed;
+  uint8_t _pad[2];
 } key_state_t;
+
+_Static_assert(sizeof(key_state_t) == 16U,
+               "key_state_t must be 16 bytes for power-of-2 indexing");
 
 // Key matrix
 extern key_state_t key_matrix[NUM_KEYS];
+
+// O(1) pressed-key bitmask (word 0 = keys 0..31, word 1 = keys 32..60)
+extern uint32_t matrix_pressed_mask[2];
+extern bool matrix_active_travel_fast;
+
+__attribute__((always_inline)) static inline bool
+matrix_has_active_travel_fast(void) {
+  return matrix_active_travel_fast;
+}
 
 //--------------------------------------------------------------------+
 // Key Matrix API
 //--------------------------------------------------------------------+
 
-/**
- * @brief Initialize the key matrix module
- *
- * @return None
- */
 void matrix_init(void);
-
-/**
- * @brief Restart the calibration process
- *
- * This function will block until the calibration process is complete.
- *
- * @param reset_bottom_out_threshold Whether to reset the saved bottom-out
- * threshold as well
- *
- * @return None
- */
 void matrix_recalibrate(bool reset_bottom_out_threshold);
-
-/**
- * @brief Reset learned bottom-out thresholds for a subset of keys without
- * affecting other keys or blocking for full-board rest calibration.
- *
- * @param keys Array of 0-indexed key indices
- * @param count Number of entries in `keys`
- * @return true if persistent config write succeeded
- */
 bool matrix_reset_keys_bottom_out(const uint8_t *keys, uint8_t count);
-
-/**
- * @brief Reset RAM bottom-out baselines for all keys to rest + initial
- * bottom-out threshold (used during factory reset without full blocking cal).
- *
- * @return None
- */
 void matrix_reset_bottom_out_ram(void);
-
-/**
- * @brief Refresh RAM bottom-out baselines for all keys after calibration
- * parameters change, raising each key's floor to at least rest + configured
- * threshold without discarding deeper learned bottom-out values.
- *
- * @return None
- */
 void matrix_refresh_bottom_out_ram(void);
-
-/**
- * @brief Update the key matrix to reflect the current state of the keys
- *
- * @return true if a fresh ADC frame was processed, false otherwise
- */
 bool matrix_scan(void);
-
-/**
- * @brief Check whether any key currently has active travel (distance >= 10)
- *
- * @return true if any key has non-trivial travel
- */
 bool matrix_has_active_travel(void);
-
-/**
- * @brief Notify matrix scanner that PRF1 performance config changed
- *        (recomputes cached effective bottom-out and reciprocal span tables).
- */
 void matrix_on_perf_config_changed(void);
-
-/**
- * @brief Check whether a new completed ADC frame or mux group is ready for
- *        `matrix_scan()`
- *
- * @return true if fresh ADC data is ready to process
- */
 bool matrix_has_new_frame(void);
+void matrix_disable_rapid_trigger(uint8_t key, bool disable);
 
 /**
- * @brief Disable Rapid Trigger of a key
- *
- * This function is used by the advanced keys that override the Rapid Trigger
- * settings e.g. Dynamic Keystroke.
- *
- * @param key Key index
- * @param disable Whether to disable Rapid Trigger
- *
- * @return None
+ * @brief Request a fast 20 ms post-sleep common-mode thermal baseline resync
+ *        (suppresses false wake presses after long SUSPEND_OFF periods).
  */
-void matrix_disable_rapid_trigger(uint8_t key, bool disable);
+void matrix_request_wake_resync(void);
+
+/**
+ * @brief Update slow PCB-temperature delta (0.1 degC, clamped [-250, +350])
+ *        for NdFeB -0.12%/degC span feedforward (never mutates base bottom-out).
+ */
+void matrix_apply_thermal_dt_deci_c(int16_t dt_deci_c);
+
+/**
+ * @brief Return true if boot calibration detected a strong magnetic anomaly
+ *        (e.g. MagSafe/desk magnet > +/-120 cnt from board median rest).
+ */
+bool matrix_has_magnetic_anomaly(void);

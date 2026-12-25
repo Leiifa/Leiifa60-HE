@@ -5,7 +5,7 @@ pub enum Topic {
     Actuation, RapidTrigger, RtSensitivity, RtSplit, Deadzone, Competitive, FalseTouch, VisualFeedback,
     SwitchSelector, PickSwitch, Calibration, CheckSwitches, Lighting, LightingEffect, LightingControls,
     CustomColors, Layers, Remap, Macros, Advanced, KeyboardSwitches, Nkro, WinLock, MacMode, WasdSwap,
-    Backups, TachyonMode, AntiTouch, HyperTachyon, ContinuousRt, CustomProfiles, CustomLayers, LayeredRgb, LightingIndicators,
+    Backups, TachyonMode, AntiTouch, HyperTachyon, TournamentSafe, ContinuousRt, CustomProfiles, CustomLayers, LayeredRgb, LightingIndicators,
     BrightnessCap, GamepadAnalog, PollingRate, CustomCalibration, FirmwareUpdater,
 }
 
@@ -30,8 +30,8 @@ impl Topic {
                 "Use it on movement keys like WASD. Keep it off on keys you rest your fingers on or hold steady.",
             ]),
             Self::RtSensitivity => ("Rapid Trigger sensitivity", &[
-                "Sets how far a key must move up to release and down to press again once it passes the actuation point.",
-                "Start around 0.2 to 0.4 mm, then lower it if you want shorter travel.",
+                "Sets how far a key must move up to release and down to press again once it passes the actuation point, in native 0.01 mm steps on LeiifaMLv2 v2.15+.",
+                "0.05–0.10 mm is the esports recommended sweet spot for zero-chatter counter-strafing and osu! streams. Ultra-fine 0.01–0.04 mm steps work best in the lower half of key travel.",
             ]),
             Self::RtSplit => ("Split press and release", &[
                 "Sets separate travel distances for pressing down and releasing up.",
@@ -126,15 +126,19 @@ impl Topic {
             ]),
             Self::TachyonMode => ("Tachyon Mode", &[
                 "Pauses RGB animations to remove LED update overhead during play.",
-                "Static key lighting stays lit for dark rooms. When enabled, Hyper-Tachyon Priority Keys activate automatically.",
+                "Static key lighting stays lit for dark rooms. When enabled, Tachyon 2.0 activates automatically.",
             ]),
             Self::AntiTouch => ("Anti-accidental touch", &[
-                "Controls how the keyboard filters tiny movement at the top of key travel.",
-                "Leave off for a smooth 0.10 mm gaming gate with zero deadband cliff. Turn on for a raised smooth rest shield if you rest fingers on keys or type casually.",
+                "Controls top-of-travel filtering with a smooth ramp (zero deadband cliff).",
+                "Leave off for a true 0.10 mm gaming gate. Turn on for a light ~0.16 mm rest shield if resting fingers cause misfires.",
             ]),
-            Self::HyperTachyon => ("Hyper-Tachyon Priority Keys", &[
-                "Scans up to 8 chosen keys at roughly 12 to 21 kHz while all other keys stay on the ~4.55 kHz background sweep.",
-                "Activates automatically whenever Tachyon Mode is turned on. Static RGB stays lit in dark rooms while animations stay paused.",
+            Self::HyperTachyon => ("Tachyon 2.0", &[
+                "Overclocks up to 8 priority keys across at most 4 hardware mux groups whenever Tachyon Mode is on (~27.1 kHz for 1 key, ~19.2 kHz for 2-key osu!, ~14.7 kHz for WASD).",
+                "Capping at 4 distinct mux groups guarantees >11 kHz priority scan and keeps remaining keys scanning cleanly (5.25 kHz normal, ~1.8–3.4 kHz during Tachyon 2.0).",
+            ]),
+            Self::TournamentSafe => ("Tournament Safe Mode", &[
+                "Enforces strict 1:1 physical-key compliance for Valve CS2, ESL/FACEIT, Riot Vanguard, and osu! rulesets directly in firmware.",
+                "Disables SOCD Null-Bind, hardware Macros, and multi-action Dynamic Keystrokes while keeping Rapid Trigger (0.01 mm), 8,000 Hz USB, and Tachyon 2.0 at full speed.",
             ]),
             Self::ContinuousRt => ("Continuous Rapid Trigger", &[
                 "Keeps Rapid Trigger active until a key returns all the way to rest, rather than stopping above the actuation point.",

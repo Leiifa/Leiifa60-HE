@@ -22,6 +22,7 @@ export type HelpTopicId =
   | 'deadzone'
   | 'continuousRt'
   | 'antiTouch'
+  | 'tournamentSafe'
   | 'hyperTachyon'
   | 'visualFeedback'
   | 'switchSelector'
@@ -67,8 +68,8 @@ export const HELP_POPOVERS: Readonly<Record<HelpTopicId, HelpPopover>> = {
     id: 'rtSensitivity',
     title: 'Rapid Trigger sensitivity',
     paragraphs: [
-      'Sets the distance a key must lift to release and press down to trigger again after crossing its actuation point.',
-      'Start at 0.20 to 0.40 mm, then lower it if you want faster resets.',
+      'Sets the distance a key must lift to release and press down to trigger again after crossing its actuation point, in native 0.01 mm steps (0.005 mm wire resolution on v2.15+).',
+      '0.05 to 0.10 mm is the esports sweet spot for instant counter-strafes and osu! streams with zero chatter.',
     ],
   },
   rtSplit: {
@@ -97,18 +98,26 @@ export const HELP_POPOVERS: Readonly<Record<HelpTopicId, HelpPopover>> = {
   },
   antiTouch: {
     id: 'antiTouch',
-    title: 'False-touch prevention',
+    title: 'Anti-accidental touch',
     paragraphs: [
-      'OFF gives a smooth, true 0.10 mm gaming response with zero cliff.',
-      'ON adds a smooth top rest shield (~0.15–0.18 mm) so heavy fingers resting on keys or casual typing will not trigger accidental presses.',
+      'OFF keeps a true smooth 0.10 mm gaming response with zero deadzone cliff.',
+      'ON adds a light ~0.16 mm rest shield so resting fingers or casual typing will not misfire.',
+    ],
+  },
+  tournamentSafe: {
+    id: 'tournamentSafe',
+    title: 'Tournament Safe Mode',
+    paragraphs: [
+      'Enforces strict 1-key-to-1-action compliance for CS2, Valorant (Vanguard), and FACEIT without deleting your saved bindings.',
+      'Hardware-bypasses SOCD Null-Bind, Macros, and multi-action DKS while keeping Rapid Trigger, 8,000 Hz USB polling, and Tachyon 2.0 active.',
     ],
   },
   hyperTachyon: {
     id: 'hyperTachyon',
-    title: 'Hyper-Tachyon priority keys',
+    title: 'Tachyon 2.0',
     paragraphs: [
-      'Activates automatically when Tachyon Mode is ON — while keeping Static RGB lit for dark rooms.',
-      'Boosts up to 8 selected keys to ~12–21 kHz (~21 kHz for 2 keys in 1 mux like A+D, ~16 kHz for 2-mux pairs like osu!, ~12 kHz for 4-key WASD) while other keys stay on the ~4.55 kHz full-board background sweep.',
+      'Activates automatically when Tachyon Mode is ON (Static RGB stays lit for dark rooms).',
+      'Overclocks up to 8 chosen keys across at most 4 hardware muxes (~27.1 kHz for 1 key, ~19.2 kHz for osu! 2K, ~14.7 kHz for WASD; normal full-board scan is ~5.25 kHz).',
     ],
   },
   visualFeedback: {
@@ -156,7 +165,7 @@ export const HELP_POPOVERS: Readonly<Record<HelpTopicId, HelpPopover>> = {
     title: 'Tachyon Mode',
     paragraphs: [
       'Pauses animated LED updates on the keyboard for minimum timing jitter while keeping static RGB lit for dark rooms.',
-      'Automatically activates Hyper-Tachyon priority key scanning (12–21 kHz) when enabled in Actuation. Turn on Show in Tachyon Mode to keep Caps Lock and Fn indicators active.',
+      'Automatically activates Tachyon 2.0 priority key scanning (~14.7–27.1 kHz) when enabled in Actuation. Turn on Show in Tachyon Mode to keep Caps Lock and Fn indicators active.',
     ],
   },
   brightnessCap: {

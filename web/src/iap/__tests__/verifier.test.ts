@@ -32,7 +32,7 @@ const REAL_CUSTOM_BIN_PATH = path.resolve(
   __dirname,
   '../../../../firmware/builds/mad60he-v2-stage4-rgb-iap.bin',
 );
-const EXPECTED_REAL_SHA256 = '5220D116C90D10D6B4B568DD53B6AE57248B55A9E6355B21E57A5C0FBB2624A8';
+const EXPECTED_REAL_SHA256 = 'B8ADA195503D3B8142F7E2B72B6375C5476F0750B462A1EF2607AAE7A72C4089';
 
 // ---------------------------------------------------------------------------
 // Synthetic IAP container builder (matches `src/iap.rs::tests::pack_iap_container`)
@@ -293,13 +293,13 @@ describe('IAP Firmware Verifier', () => {
     expect(res.ok).toBe(true);
     expect(res.kind).toBe('custom');
     expect(res.errors).toEqual([]);
-    expect(res.info.size).toBe(59626);
-    expect(res.info.payloadSize).toBe(59608);
-    expect(res.info.pageCount).toBe(30);
+    expect(res.info.size).toBe(78878);
+    expect(res.info.payloadSize).toBe(78860);
+    expect(res.info.pageCount).toBe(39);
     expect(res.info.loadAddress).toBe(APP_BASE);
     expect(res.info.normalVidPid).toBe('373B:1122');
     expect(res.info.bootVidPid).toBe('373B:210D');
-    expect(res.info.versionTag).toBe('2.14');
+    expect(res.info.versionTag).toBe('2.15');
     expect(res.info.page0Crc32).not.toBeNull();
     expect(res.info.crc32).toBe(res.info.page0Crc32);
     expect(res.info.sha256).toBe(EXPECTED_REAL_SHA256);

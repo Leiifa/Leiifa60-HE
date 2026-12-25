@@ -313,8 +313,12 @@ typedef enum {
   PF_NEXT = SP_PROFILE_NEXT,
 } keycode_t;
 
-// Map keycodes to their corresponding HID codes
+// Map keycodes to their corresponding HID codes (0-WS SRAM on ARM)
+#if defined(__arm__)
+extern uint16_t keycode_to_hid[];
+#else
 extern const uint16_t keycode_to_hid[];
+#endif
 
 //--------------------------------------------------------------------+
 // Keycode Macros

@@ -65,13 +65,38 @@ pub const CMD_SET_SWITCH_TYPES: u8 = 0xED;
 pub const CMD_GET_HEALTH: u8 = 0xEE;
 pub const CMD_GET_PERF_CONFIG: u8 = 0xEF;
 pub const CMD_SET_PERF_CONFIG: u8 = 0xF0;
+pub const CMD_GET_ACTUATION_HD: u8 = 0xF1;
+pub const CMD_SET_ACTUATION_HD: u8 = 0xF2;
+pub const CMD_ANALOG_INFO_HD: u8 = 0xF3;
+
+pub const ACT2_UNIT_UM: u16 = 5;
+pub const ACT2_UNIT_MM: f32 = 0.005;
+pub const ACT2_MAX_UNITS: u16 = 800; // 4.000 mm
+pub const ACT2_MIN_ACT_UNITS: u16 = 2; // 0.010 mm
+pub const ACT2_KEYS_PER_PACKET: usize = 15;
+pub const ANALOG_HD_KEYS_PER_PACKET: usize = 15;
 
 pub const PERF_FLAG_ANTI_TOUCH: u8 = 1 << 0;
 pub const PERF_FLAG_HYPER_TACHYON: u8 = 1 << 1;
-pub const PERF_FLAGS_MASK: u8 = PERF_FLAG_ANTI_TOUCH | PERF_FLAG_HYPER_TACHYON;
+pub const PERF_FLAG_TOURNAMENT_SAFE: u8 = 1 << 2;
+pub const PERF_FLAGS_MASK: u8 =
+    PERF_FLAG_ANTI_TOUCH | PERF_FLAG_HYPER_TACHYON | PERF_FLAG_TOURNAMENT_SAFE;
 pub const PERF_MAX_PRIORITY_KEYS: usize = 8;
+pub const PERF_MAX_PRIORITY_MUXES: usize = 4;
 pub const PERF_CONFIG_WIRE_LEN: usize = 16;
 pub const PERF_KEY_MASK_VALID: u64 = (1u64 << NUM_KEYS) - 1;
+
+pub const HEALTH_EXT_WIRE_LEN: usize = 24;
+pub const HEALTH_FEAT_ACT2_HD: u32 = 1 << 0;
+pub const HEALTH_FEAT_SOF_PHASE_LOCK: u32 = 1 << 1;
+pub const HEALTH_FEAT_PVM_2V9_GUARD: u32 = 1 << 2;
+pub const HEALTH_FEAT_TOURNAMENT_SAFE_AVAIL: u32 = 1 << 3;
+pub const HEALTH_FEAT_MUX_BLEED_SHIELD: u32 = 1 << 4;
+pub const HEALTH_FEAT_WL_DEBOUNCE: u32 = 1 << 5;
+pub const HEALTH_FEAT_WL_RAM_FALLBACK: u32 = 1 << 6;
+pub const HEALTH_FEAT_MAGNETIC_ANOMALY: u32 = 1 << 7;
+pub const HEALTH_FEAT_SOF_LOCKED_NOW: u32 = 1 << 8;
+pub const HEALTH_FEAT_TOURNAMENT_ACTIVE: u32 = 1 << 9;
 
 /// Quick 1-click presets for Hyper-Tachyon priority keys (0-indexed `libhmk` key positions).
 pub const PERF_PRIORITY_PRESETS: &[(&str, &[usize])] = &[
@@ -130,9 +155,13 @@ where
 pub struct PerfConfig {
     /// `false` = true smooth 0.10 mm gaming gate, `true` = raised smooth rest shield.
     pub anti_touch: bool,
-    /// Enable Hyper-Tachyon interleaved priority-key scanning (12–21 kHz) when Tachyon Mode is ON.
+    /// Enable Tachyon 2.0 interleaved priority-key scanning (up to 4 muxes) when Tachyon Mode is ON.
     pub hyper_tachyon: bool,
-    /// Little-endian 64-bit bitmask of priority keys `0..60` (at most `PERF_MAX_PRIORITY_KEYS` bits set).
+    /// v2.15+: Tournament Safe Mode (bit 2): disables SOCD Null-Bind, Macros & multi-action DKS
+    /// for CS2 / Vanguard / FACEIT 1:1 compliance while keeping RT, 8K & Tachyon 2.0 active.
+    #[serde(default)]
+    pub tournament_safe: bool,
+    /// Little-endian 64-bit bitmask of priority keys `0..60` (at most 8 keys across `<= 4` distinct muxes).
     #[serde(deserialize_with = "deserialize_u64_or_string")]
     pub priority_key_mask: u64,
 }
@@ -145,6 +174,9 @@ impl PerfConfig {
         }
         if self.hyper_tachyon {
             f |= PERF_FLAG_HYPER_TACHYON;
+        }
+        if self.tournament_safe {
+            f |= PERF_FLAG_TOURNAMENT_SAFE;
         }
         f
     }
@@ -160,8 +192,43 @@ impl PerfConfig {
         ((self.priority_key_mask >> key_idx) & 1) != 0
     }
 
+    /// 8-bit bitmask of hardware mux states (`0..7`) occupied by the current priority keys.
+    pub const fn distinct_priority_muxes(self) -> u8 {
+        let valid = self.priority_key_mask & PERF_KEY_MASK_VALID;
+        let mut mux_bits = 0u8;
+        let mut k = 0;
+        while k < NUM_KEYS {
+            if ((valid >> k) & 1) != 0 {
+                mux_bits |= 1u8 << Self::KEY_TO_MUX[k];
+            }
+            k += 1;
+        }
+        mux_bits
+    }
+
+    /// Count of distinct hardware mux groups spanned by the current priority keys (`0..=8`).
+    pub const fn priority_mux_count(self) -> usize {
+        self.distinct_priority_muxes().count_ones() as usize
+    }
+
+    /// True if `key_idx` is already selected OR can be added within both the `<= 8` key
+    /// and `<= 4` distinct hardware mux caps.
+    pub const fn can_add_priority_key(self, key_idx: usize) -> bool {
+        if key_idx >= NUM_KEYS {
+            return false;
+        }
+        if self.has_priority_key(key_idx) {
+            return true;
+        }
+        if self.priority_key_count() >= PERF_MAX_PRIORITY_KEYS {
+            return false;
+        }
+        let next_muxes = self.distinct_priority_muxes() | (1u8 << Self::KEY_TO_MUX[key_idx]);
+        (next_muxes.count_ones() as usize) <= PERF_MAX_PRIORITY_MUXES
+    }
+
     /// Toggle a single priority key (`0..61`). Returns `false` if the index is out of range
-    /// or adding it would exceed `PERF_MAX_PRIORITY_KEYS` (8).
+    /// or adding it would exceed `PERF_MAX_PRIORITY_KEYS` (8) or `PERF_MAX_PRIORITY_MUXES` (4).
     pub fn toggle_priority_key(&mut self, key_idx: usize) -> bool {
         if key_idx >= NUM_KEYS {
             return false;
@@ -170,7 +237,7 @@ impl PerfConfig {
         if (self.priority_key_mask & bit) != 0 {
             self.priority_key_mask &= !bit;
             true
-        } else if self.priority_key_count() < PERF_MAX_PRIORITY_KEYS {
+        } else if self.can_add_priority_key(key_idx) {
             self.priority_key_mask |= bit;
             true
         } else {
@@ -178,15 +245,20 @@ impl PerfConfig {
         }
     }
 
-    /// Replace the priority key selection with valid indices (`0..61`), capped at 8 keys.
+    /// Replace the priority key selection with valid indices (`0..61`), capped at 8 keys and `<= 4` muxes.
     pub fn set_priority_keys(&mut self, keys: &[usize]) {
-        let mut mask = 0u64;
+        self.priority_key_mask = 0;
         for &k in keys {
-            if k < NUM_KEYS && mask.count_ones() < PERF_MAX_PRIORITY_KEYS as u32 {
-                mask |= 1u64 << k;
+            if k < NUM_KEYS && !self.has_priority_key(k) && self.can_add_priority_key(k) {
+                self.priority_key_mask |= 1u64 << k;
             }
         }
-        self.priority_key_mask = mask;
+    }
+
+    /// Trim excess mux groups down to `PERF_MAX_PRIORITY_MUXES` (preserving lowest key indices first).
+    pub fn trim_to_max_muxes(&mut self) {
+        let keys = self.priority_keys();
+        self.set_priority_keys(&keys);
     }
 
     /// Sorted list of selected priority key indices (`0..61`).
@@ -195,15 +267,79 @@ impl PerfConfig {
         (0..NUM_KEYS).filter(|&k| ((valid >> k) & 1) != 0).collect()
     }
 
-    /// Estimated Hyper-Tachyon scan rate in Hz for the selected priority keys.
-    /// Actual hardware rate depends on how many mux groups the selected keys span (12–21 kHz).
-    pub const fn estimated_priority_scan_hz(self) -> Option<u32> {
-        match self.priority_key_count() {
-            0 => None,
-            1..=2 => Some(21_000),
-            3..=4 => Some(16_000),
-            5..=6 => Some(12_000),
-            _ => Some(12_000),
+    /// Exact hardware mux-group mapping (0..7) for each of the 61 keys on MAD60 HE V2.
+    pub const KEY_TO_MUX: [u8; NUM_KEYS] = [
+        1, 2, 6, 2, 6, 2, 6, 1, 2, 6, 2, 6, 6, 7, 2, 1, 4, 1, 4, 1, 4, 2, 1, 4, 1, 4, 4, 6, 3, 0,
+        5, 0, 5, 0, 5, 7, 0, 5, 0, 7, 5, 4, 7, 3, 7, 3, 7, 5, 3, 7, 3, 0, 3, 6, 7, 3, 3, 5, 3, 0,
+        1,
+    ];
+
+    /// 0-indexed keys wired to `PA7` (`ADC_CHANNEL_7`, `28.5 + 12.5 = 41` ADC cycles).
+    /// All other 55 keys use `13.5 + 12.5 = 26` ADC cycles at 28 MHz.
+    pub const PA7_KEYS: [usize; 6] = [13, 27, 40, 52, 59, 60];
+
+    const fn is_pa7_key(key_idx: usize) -> bool {
+        matches!(key_idx, 13 | 27 | 40 | 52 | 59 | 60)
+    }
+
+    /// Exact Loop 1/2 full-board sweep duration in microseconds for the current priority mask:
+    /// hybrid 13.5/28.5 ADC sampling (26 cyc on 55 keys, 41 cyc on 6 PA7 keys @ 28 MHz),
+    /// 16.0 us TMR3 settle + 0.35 us DMA ISR, and exact same-mux 12 ns `TMR3->swevt` fast-path.
+    fn full_sweep_us(self) -> Option<f64> {
+        const BASE_SWEEP_US: f64 =
+            8.0 * 16.0 + 55.0 * (26.0 / 28.0) + 6.0 * (41.0 / 28.0) + 8.0 * 0.35;
+        let valid = self.priority_key_mask & PERF_KEY_MASK_VALID;
+        if valid == 0 {
+            return None;
+        }
+        let mut fast_ch = [0u8; 8];
+        let mut pa7_ch = [0u8; 8];
+        let mut active_mux = [false; 8];
+        for k in 0..NUM_KEYS {
+            if ((valid >> k) & 1) != 0 {
+                let m = Self::KEY_TO_MUX[k] as usize;
+                active_mux[m] = true;
+                if Self::is_pa7_key(k) {
+                    pa7_ch[m] += 1;
+                } else {
+                    fast_ch[m] += 1;
+                }
+            }
+        }
+        let mut t_prio_sum = 0.0f64;
+        for m in 0..8 {
+            if active_mux[m] {
+                t_prio_sum += 16.0
+                    + 0.35
+                    + (fast_ch[m] as f64) * (26.0 / 28.0)
+                    + (pa7_ch[m] as f64) * (41.0 / 28.0);
+            }
+        }
+        let mut same_mux_hits = 0u32;
+        for bg in 0..8 {
+            let mut last_mux = bg;
+            for (p, &is_on) in active_mux.iter().enumerate() {
+                if is_on && p != bg {
+                    last_mux = p;
+                }
+            }
+            if last_mux == (bg + 1) % 8 {
+                same_mux_hits += 1;
+            }
+        }
+        Some(BASE_SWEEP_US - (same_mux_hits as f64) * 16.0 + 7.0 * t_prio_sum)
+    }
+
+    /// Estimated Tachyon 2.0 priority scan rate in Hz based on actual hardware mux groups.
+    pub fn estimated_priority_scan_hz(self) -> Option<u32> {
+        self.full_sweep_us().map(|t| (8_000_000.0 / t).round() as u32)
+    }
+
+    /// Estimated background scan rate in Hz for non-priority keys (`5,245 Hz` with 0 priority keys).
+    pub fn estimated_other_scan_hz(self) -> u32 {
+        match self.full_sweep_us() {
+            Some(t) => (1_000_000.0 / t).round() as u32,
+            None => 5_245,
         }
     }
 
@@ -217,7 +353,12 @@ impl PerfConfig {
         let count = self.priority_key_count();
         ensure!(
             count <= PERF_MAX_PRIORITY_KEYS,
-            "too many Hyper-Tachyon priority keys ({count} > {PERF_MAX_PRIORITY_KEYS})"
+            "too many Tachyon 2.0 priority keys ({count} > {PERF_MAX_PRIORITY_KEYS})"
+        );
+        let muxes = self.priority_mux_count();
+        ensure!(
+            muxes <= PERF_MAX_PRIORITY_MUXES,
+            "too many Tachyon 2.0 priority mux groups ({muxes} > {PERF_MAX_PRIORITY_MUXES})"
         );
         let mut out = [0u8; PERF_CONFIG_WIRE_LEN];
         out[0] = self.flags();
@@ -226,6 +367,7 @@ impl PerfConfig {
     }
 
     /// Decode the 16-byte wire payload (`flags`, 7 reserved bytes, LE `u64` `priority_key_mask`).
+    /// Tolerates `> 4` muxes on decode so boards upgraded from v2.14 still load cleanly for trimming.
     pub fn from_wire(buf: &[u8]) -> Result<Self> {
         ensure!(
             buf.len() >= PERF_CONFIG_WIRE_LEN,
@@ -243,6 +385,7 @@ impl PerfConfig {
         Ok(Self {
             anti_touch: (flags & PERF_FLAG_ANTI_TOUCH) != 0,
             hyper_tachyon: (flags & PERF_FLAG_HYPER_TACHYON) != 0,
+            tournament_safe: (flags & PERF_FLAG_TOURNAMENT_SAFE) != 0,
             priority_key_mask: mask,
         })
     }
@@ -272,6 +415,68 @@ pub fn decode_perf_config_reply(rep: &[u8]) -> Result<PerfConfig> {
     PerfConfig::from_wire(&rep[1..1 + PERF_CONFIG_WIRE_LEN])
 }
 
+/// Extended v2.15+ hardware telemetry packed in `0xEE` reply bytes `17..=40` (`analog_health_ext_t`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct BoardHealthExt {
+    /// Measured scan/commit-to-USB IN latency in µs (`0` if SOF unlocked).
+    pub scan_to_usb_us: u16,
+    /// EP1 IN `t_IN` phase jitter EMA in `0.1 µs` units.
+    pub sof_jitter_us_x10: u16,
+    /// Session low-water mark `VDDA` in mV.
+    pub min_vdda_mv: u16,
+    /// Session wear-leveling consolidation/erase count.
+    pub wl_erase_count: u32,
+    /// 2.9 V PVM / brownout Flash-fence trip count.
+    pub pvm_brownout_count: u16,
+    /// Firmware capability & live anomaly bitflags (`HEALTH_FEAT_*`).
+    pub fw_feature_flags: u32,
+    /// Active Tachyon 2.0 priority muxes (`0..=4`).
+    pub active_prio_muxes: u16,
+    /// Live ratiometric VDDA gain (`32768 = 1.000×`).
+    pub vdda_scale_q15: u16,
+    /// Live NdFeB slow temperature span compensation in ppm.
+    pub thermal_span_ppm: i16,
+    pub reserved_ext: u16,
+}
+
+impl BoardHealthExt {
+    pub fn sof_jitter_us(&self) -> f32 {
+        self.sof_jitter_us_x10 as f32 / 10.0
+    }
+
+    pub fn min_vdda_v(&self) -> f32 {
+        self.min_vdda_mv as f32 / 1000.0
+    }
+
+    pub fn vdda_scale(&self) -> f32 {
+        if self.vdda_scale_q15 == 0 {
+            1.0
+        } else {
+            self.vdda_scale_q15 as f32 / 32768.0
+        }
+    }
+
+    pub const fn has_feature(&self, bit: u32) -> bool {
+        (self.fw_feature_flags & bit) != 0
+    }
+
+    pub const fn sof_locked_now(&self) -> bool {
+        self.has_feature(HEALTH_FEAT_SOF_LOCKED_NOW)
+    }
+
+    pub const fn tournament_active(&self) -> bool {
+        self.has_feature(HEALTH_FEAT_TOURNAMENT_ACTIVE)
+    }
+
+    pub const fn magnetic_anomaly(&self) -> bool {
+        self.has_feature(HEALTH_FEAT_MAGNETIC_ANOMALY)
+    }
+
+    pub const fn wl_ram_fallback(&self) -> bool {
+        self.has_feature(HEALTH_FEAT_WL_RAM_FALLBACK)
+    }
+}
+
 /// Live MCU & PCB analog health snapshot from firmware `0xEE` (`CMD_GET_HEALTH`, v2.11+).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BoardHealth {
@@ -281,9 +486,11 @@ pub struct BoardHealth {
     pub temp_deci_c: i16,
     pub sysclk_mhz: u16,
     pub brownout_active: bool,
-    /// Firmware minor revision encoded in `analog_health_t.reserved` (`0` = v2.11, `12` = v2.12, `14` = v2.14, ...).
+    /// Firmware minor revision encoded in `analog_health_t.reserved` (`0` = v2.11, `12` = v2.12, `14` = v2.14, `15` = v2.15, ...).
     pub fw_minor: u8,
     pub frame_seq: u32,
+    /// v2.15+ extended diagnostics decoded from bytes `17..=40` (`None` on `<= v2.14`).
+    pub ext: Option<BoardHealthExt>,
 }
 
 impl BoardHealth {
@@ -296,7 +503,7 @@ impl BoardHealth {
     }
 }
 
-/// Decode a `0xEE` (`CMD_GET_HEALTH`) Raw HID reply (`[0xEE, analog_health_t (16 B LE)]`).
+/// Decode a `0xEE` (`CMD_GET_HEALTH`) Raw HID reply (`[0xEE, analog_health_t (16 B LE), optional analog_health_ext_t (24 B LE)]`).
 pub fn decode_health_reply(rep: &[u8]) -> Result<BoardHealth> {
     ensure!(
         rep.len() >= 17,
@@ -308,6 +515,23 @@ pub fn decode_health_reply(rep: &[u8]) -> Result<BoardHealth> {
         "unexpected CMD_GET_HEALTH opcode 0x{:02X}",
         rep[0]
     );
+    let fw_minor = rep[12];
+    let ext = if fw_minor >= 15 && rep.len() >= 17 + HEALTH_EXT_WIRE_LEN {
+        Some(BoardHealthExt {
+            scan_to_usb_us: u16::from_le_bytes([rep[17], rep[18]]),
+            sof_jitter_us_x10: u16::from_le_bytes([rep[19], rep[20]]),
+            min_vdda_mv: u16::from_le_bytes([rep[21], rep[22]]),
+            wl_erase_count: u32::from_le_bytes([rep[23], rep[24], rep[25], rep[26]]),
+            pvm_brownout_count: u16::from_le_bytes([rep[27], rep[28]]),
+            fw_feature_flags: u32::from_le_bytes([rep[29], rep[30], rep[31], rep[32]]),
+            active_prio_muxes: u16::from_le_bytes([rep[33], rep[34]]),
+            vdda_scale_q15: u16::from_le_bytes([rep[35], rep[36]]),
+            thermal_span_ppm: i16::from_le_bytes([rep[37], rep[38]]),
+            reserved_ext: u16::from_le_bytes([rep[39], rep[40]]),
+        })
+    } else {
+        None
+    };
     Ok(BoardHealth {
         vdda_mv: u16::from_le_bytes([rep[1], rep[2]]),
         pb0_adc: u16::from_le_bytes([rep[3], rep[4]]),
@@ -315,8 +539,9 @@ pub fn decode_health_reply(rep: &[u8]) -> Result<BoardHealth> {
         temp_deci_c: i16::from_le_bytes([rep[7], rep[8]]),
         sysclk_mhz: u16::from_le_bytes([rep[9], rep[10]]),
         brownout_active: rep[11] != 0,
-        fw_minor: rep[12],
+        fw_minor,
         frame_seq: u32::from_le_bytes([rep[13], rep[14], rep[15], rep[16]]),
+        ext,
     })
 }
 
@@ -788,6 +1013,200 @@ impl Actuation {
     }
 }
 
+/// High-resolution physical actuation & Rapid Trigger configuration (`ACT2`, v2.15+, `0xF1`/`0xF2`).
+/// Stores exact `0.005 mm` (5 µm) physical units (`0..=800` = `0.000..=4.000 mm`) in 4 packed bytes,
+/// giving lossless `0.01 mm` increments (`2 × 5 µm`) across every switch travel curve.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct ActuationHd {
+    /// Physical actuation point in `0.005 mm` units (`2..=800` => `0.010..=4.000 mm`).
+    pub act_5um: u16,
+    /// Rapid Trigger press sensitivity in `0.005 mm` units (`0` = disabled, `1..=800`).
+    pub rt_down_5um: u16,
+    /// Rapid Trigger release sensitivity in `0.005 mm` units (`0` = mirror `rt_down_5um`, `1..=800`).
+    pub rt_up_5um: u16,
+    pub continuous: bool,
+}
+
+impl Default for ActuationHd {
+    fn default() -> Self {
+        Self {
+            act_5um: 400, // 2.00 mm
+            rt_down_5um: 0,
+            rt_up_5um: 0,
+            continuous: false,
+        }
+    }
+}
+
+impl ActuationHd {
+    pub const fn is_packed_valid(raw: u32) -> bool {
+        ((raw >> 31) & 1) != 0
+    }
+
+    pub const fn from_packed(raw: u32) -> Self {
+        Self {
+            act_5um: (raw & 0x3FF) as u16,
+            rt_down_5um: ((raw >> 10) & 0x3FF) as u16,
+            rt_up_5um: ((raw >> 20) & 0x3FF) as u16,
+            continuous: ((raw >> 30) & 1) != 0,
+        }
+    }
+
+    pub fn to_packed(self) -> Result<u32> {
+        ensure!(
+            (ACT2_MIN_ACT_UNITS..=ACT2_MAX_UNITS).contains(&self.act_5um),
+            "act_5um {} out of range ({ACT2_MIN_ACT_UNITS}..={ACT2_MAX_UNITS})",
+            self.act_5um
+        );
+        ensure!(
+            self.rt_down_5um <= ACT2_MAX_UNITS && self.rt_up_5um <= ACT2_MAX_UNITS,
+            "rt sensitivity out of range (down={}, up={}, max={ACT2_MAX_UNITS})",
+            self.rt_down_5um,
+            self.rt_up_5um
+        );
+        Ok((self.act_5um as u32)
+            | ((self.rt_down_5um as u32) << 10)
+            | ((self.rt_up_5um as u32) << 20)
+            | (if self.continuous { 1u32 << 30 } else { 0 })
+            | (1u32 << 31))
+    }
+
+    /// Convert physical millimeters (`0.000..=4.000 mm`) to `0.005 mm` (5 µm) units (`0..=800`).
+    pub fn mm_to_5um(mm: f32) -> u16 {
+        (((mm.clamp(0.0, 4.0) as f64) * 200.0).round() as u16).min(ACT2_MAX_UNITS)
+    }
+
+    /// Convert `0.005 mm` (5 µm) units (`0..=800`) to physical millimeters (`0.000..=4.000 mm`).
+    pub fn five_um_to_mm(u: u16) -> f32 {
+        (u as f32) * ACT2_UNIT_MM
+    }
+
+    /// Convert legacy 8-bit `Actuation` to `ActuationHd` using the exact firmware rounding rule
+    /// `u5 = (d_u8 * max_um + 637) / 1275`.
+    pub fn from_legacy(a: Actuation, travel_mm: f32) -> Self {
+        let max_um = ((travel_mm.max(0.1) as f64) * 1000.0).round() as u32;
+        let conv = |d: u8| -> u16 {
+            if d == 0 {
+                0
+            } else {
+                (((d as u32 * max_um + 637) / 1275) as u16).clamp(1, ACT2_MAX_UNITS)
+            }
+        };
+        Self {
+            act_5um: conv(a.actuation_point).max(ACT2_MIN_ACT_UNITS),
+            rt_down_5um: conv(a.rt_down),
+            rt_up_5um: conv(a.rt_up),
+            continuous: a.continuous,
+        }
+    }
+
+    /// Project `ActuationHd` onto the closest legacy 8-bit `Actuation` for a given switch travel.
+    pub fn to_legacy(self, travel_mm: f32) -> Actuation {
+        let act_d = mm_to_dist_for(Self::five_um_to_mm(self.act_5um), travel_mm).max(1);
+        let rt_down = if self.rt_down_5um == 0 {
+            0
+        } else {
+            mm_to_dist_for(Self::five_um_to_mm(self.rt_down_5um), travel_mm).max(1)
+        };
+        let rt_up = if self.rt_up_5um == 0 {
+            0
+        } else {
+            mm_to_dist_for(Self::five_um_to_mm(self.rt_up_5um), travel_mm).max(1)
+        };
+        Actuation {
+            actuation_point: act_d,
+            rt_down,
+            rt_up,
+            continuous: self.continuous,
+        }
+    }
+}
+
+/// Encode a `0xF2` (`CMD_SET_ACTUATION_HD`) packet (`[0xF2, profile, offset, len, len × u32 LE]`).
+pub fn encode_actuation_hd_range(profile: u8, offset: usize, slice: &[ActuationHd]) -> Result<Vec<u8>> {
+    ensure!(
+        (profile as usize) < NUM_PROFILES,
+        "profile {profile} out of range (0..{NUM_PROFILES})"
+    );
+    ensure!(
+        !slice.is_empty()
+            && slice.len() <= ACT2_KEYS_PER_PACKET
+            && offset.checked_add(slice.len()).is_some_and(|end| end <= NUM_KEYS),
+        "encode_actuation_hd_range(off={offset}, len={}) out of range",
+        slice.len()
+    );
+    let mut req = Vec::with_capacity(4 + slice.len() * 4);
+    req.extend_from_slice(&[CMD_SET_ACTUATION_HD, profile, offset as u8, slice.len() as u8]);
+    for &item in slice {
+        req.extend_from_slice(&item.to_packed()?.to_le_bytes());
+    }
+    Ok(req)
+}
+
+/// Decode a `0xF1` (`CMD_GET_ACTUATION_HD`) reply chunk (`[0xF1, 15 × u32 LE]`).
+/// Returns `(ActuationHd, valid_bit)` pairs for `count` keys.
+pub fn decode_actuation_hd_chunk(rep: &[u8], count: usize) -> Result<Vec<(ActuationHd, bool)>> {
+    ensure!(
+        count <= ACT2_KEYS_PER_PACKET,
+        "actuation_hd chunk count {count} > {ACT2_KEYS_PER_PACKET}"
+    );
+    ensure!(
+        rep.len() >= 1 + count * 4,
+        "short CMD_GET_ACTUATION_HD reply ({} < {})",
+        rep.len(),
+        1 + count * 4
+    );
+    ensure!(
+        rep[0] == CMD_GET_ACTUATION_HD,
+        "unexpected CMD_GET_ACTUATION_HD opcode 0x{:02X}",
+        rep[0]
+    );
+    let mut out = Vec::with_capacity(count);
+    for i in 0..count {
+        let b = 1 + i * 4;
+        let raw = u32::from_le_bytes([rep[b], rep[b + 1], rep[b + 2], rep[b + 3]]);
+        let hd = ActuationHd::from_packed(raw);
+        let valid = ActuationHd::is_packed_valid(raw);
+        if valid {
+            ensure!(
+                hd.act_5um <= ACT2_MAX_UNITS
+                    && hd.rt_down_5um <= ACT2_MAX_UNITS
+                    && hd.rt_up_5um <= ACT2_MAX_UNITS,
+                "invalid ACT2 entry at index {i}: {hd:?}"
+            );
+        }
+        out.push((hd, valid));
+    }
+    Ok(out)
+}
+
+/// Decode a `0xF3` (`CMD_ANALOG_INFO_HD`) reply chunk (`[0xF3, 15 × { u16 LE adc_filtered, u16 LE distance_um }]`).
+pub fn decode_analog_hd_chunk(rep: &[u8], count: usize) -> Result<Vec<(u16, u16)>> {
+    ensure!(
+        count <= ANALOG_HD_KEYS_PER_PACKET,
+        "analog_hd chunk count {count} > {ANALOG_HD_KEYS_PER_PACKET}"
+    );
+    ensure!(
+        rep.len() >= 1 + count * 4,
+        "short CMD_ANALOG_INFO_HD reply ({} < {})",
+        rep.len(),
+        1 + count * 4
+    );
+    ensure!(
+        rep[0] == CMD_ANALOG_INFO_HD,
+        "unexpected CMD_ANALOG_INFO_HD opcode 0x{:02X}",
+        rep[0]
+    );
+    let mut out = Vec::with_capacity(count);
+    for i in 0..count {
+        let b = 1 + i * 4;
+        let adc = u16::from_le_bytes([rep[b], rep[b + 1]]);
+        let dist_um = u16::from_le_bytes([rep[b + 2], rep[b + 3]]);
+        out.push((adc, dist_um));
+    }
+    Ok(out)
+}
+
 pub const AK_TYPE_NONE: u8 = 0;
 pub const AK_TYPE_NULL_BIND: u8 = 1;
 pub const AK_TYPE_DKS: u8 = 2;
@@ -1158,6 +1577,8 @@ pub struct LibhmkStatus {
     pub options: LibhmkOptions,
     pub keymaps: [[u8; NUM_KEYS]; NUM_LAYERS],
     pub actuation: [Actuation; NUM_KEYS],
+    /// v2.15+ high-resolution physical `0.005 mm` actuation/RT map (`0xF1`/`0xF2`). `None` on `<= v2.14`.
+    pub actuation_hd: Option<[ActuationHd; NUM_KEYS]>,
     pub advanced_keys: [AdvancedKey; NUM_ADVANCED_KEYS],
     pub macros: [MacroNode; NUM_MACRO_NODES],
     pub gamepad_buttons: [u8; NUM_KEYS],
@@ -1174,14 +1595,91 @@ pub struct LibhmkStatus {
 }
 
 impl LibhmkStatus {
+    /// True when the connected keyboard supports native `0.005 mm` / `0.01 mm` `ACT2` opcodes (`0xF1`/`0xF2`).
+    pub const fn supports_actuation_hd(&self) -> bool {
+        self.actuation_hd.is_some()
+    }
+
+    /// True when the connected keyboard supports `PERF_FLAG_TOURNAMENT_SAFE` (v2.15+).
+    pub fn supports_tournament_safe(&self) -> bool {
+        self.health.is_some_and(|h| {
+            h.fw_minor >= 15
+                || h.ext.is_some_and(|e| e.has_feature(HEALTH_FEAT_TOURNAMENT_SAFE_AVAIL))
+        }) || self.actuation_hd.is_some()
+    }
+
+    pub fn key_actuation_mm(&self, key_idx: usize, travel_mm: f32) -> f32 {
+        if let Some(hd) = self.actuation_hd.as_ref() {
+            ActuationHd::five_um_to_mm(hd[key_idx].act_5um)
+        } else {
+            display_mm_for(self.actuation[key_idx].actuation_point, travel_mm)
+        }
+    }
+
+    pub fn key_rt_enabled(&self, key_idx: usize) -> bool {
+        if let Some(hd) = self.actuation_hd.as_ref() {
+            hd[key_idx].rt_down_5um > 0
+        } else {
+            self.actuation[key_idx].rt_down > 0
+        }
+    }
+
+    pub fn key_rt_continuous(&self, key_idx: usize) -> bool {
+        if let Some(hd) = self.actuation_hd.as_ref() {
+            hd[key_idx].rt_down_5um > 0 && hd[key_idx].continuous
+        } else {
+            self.actuation[key_idx].rt_down > 0 && self.actuation[key_idx].continuous
+        }
+    }
+
+    pub fn key_rt_down_mm(&self, key_idx: usize, travel_mm: f32) -> Option<f32> {
+        if let Some(hd) = self.actuation_hd.as_ref() {
+            let d = hd[key_idx].rt_down_5um;
+            (d > 0).then(|| ActuationHd::five_um_to_mm(d))
+        } else {
+            let d = self.actuation[key_idx].rt_down;
+            (d > 0).then(|| display_mm_for(d, travel_mm))
+        }
+    }
+
+    pub fn key_rt_up_mm(&self, key_idx: usize, travel_mm: f32) -> Option<f32> {
+        if let Some(hd) = self.actuation_hd.as_ref() {
+            let h = hd[key_idx];
+            (h.rt_down_5um > 0).then(|| {
+                let u = if h.rt_up_5um > 0 { h.rt_up_5um } else { h.rt_down_5um };
+                ActuationHd::five_um_to_mm(u)
+            })
+        } else {
+            let a = self.actuation[key_idx];
+            (a.rt_down > 0).then(|| {
+                let u = if a.rt_up > 0 { a.rt_up } else { a.rt_down };
+                display_mm_for(u, travel_mm)
+            })
+        }
+    }
+
+    pub fn key_rt_is_split(&self, key_idx: usize) -> bool {
+        if let Some(hd) = self.actuation_hd.as_ref() {
+            let h = hd[key_idx];
+            h.rt_down_5um > 0 && h.rt_up_5um > 0 && h.rt_up_5um != h.rt_down_5um
+        } else {
+            let a = self.actuation[key_idx];
+            a.rt_down > 0 && a.rt_up > 0 && a.rt_up != a.rt_down
+        }
+    }
+
     /// Detect the Custom Firmware release string from probed HID capabilities.
     pub fn detected_release_version(&self) -> Option<String> {
         if let Some(h) = self.health {
             if h.fw_minor >= 12 {
                 Some(format!("v2.{}", h.fw_minor))
+            } else if self.actuation_hd.is_some() {
+                Some("v2.15".to_string())
             } else {
                 Some("v2.11".to_string())
             }
+        } else if self.actuation_hd.is_some() {
+            Some("v2.15".to_string())
         } else if self.perf_config.is_some() {
             Some("v2.14".to_string())
         } else if self.switch_types.is_some() {
@@ -1199,9 +1697,13 @@ impl LibhmkStatus {
 
     /// True when all user-editable settings match `other` (ignoring read-only `version`/`key_cal`/`health`/`measured_scan_hz` and active `profile`).
     pub fn settings_eq(&self, other: &Self) -> bool {
+        let act_eq = match (&self.actuation_hd, &other.actuation_hd) {
+            (Some(a), Some(b)) => a == b,
+            _ => self.actuation == other.actuation,
+        };
         self.options == other.options
             && self.keymaps == other.keymaps
-            && self.actuation == other.actuation
+            && act_eq
             && self.advanced_keys == other.advanced_keys
             && self.macros == other.macros
             && self.gamepad_buttons == other.gamepad_buttons
@@ -1218,8 +1720,12 @@ impl LibhmkStatus {
         fn diff<T: PartialEq>(a: &[T], b: &[T]) -> usize {
             a.iter().zip(b).filter(|(x, y)| x != y).count()
         }
+        let act_diff = match (&self.actuation_hd, &draft.actuation_hd) {
+            (Some(a), Some(b)) => diff(a, b),
+            _ => diff(&self.actuation, &draft.actuation),
+        };
         usize::from(self.options != draft.options)
-            + diff(&self.actuation, &draft.actuation)
+            + act_diff
             + diff(&self.gamepad_buttons, &draft.gamepad_buttons)
             + diff(&self.per_key, &draft.per_key)
             + (0..NUM_LAYERS).map(|l| diff(&self.keymaps[l], &draft.keymaps[l])).sum::<usize>()
@@ -1240,6 +1746,9 @@ pub const LIBHMK_BACKUP_KIND: &str = "custom-libhmk";
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct LibhmkProfileBackup {
     pub actuation: Vec<Actuation>,      // 61 keys
+    /// v2.15+ high-resolution physical `0.005 mm` actuation/RT map (61 keys). Optional for backwards-compat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actuation_hd: Option<Vec<ActuationHd>>,
     pub keymaps: Vec<Vec<u8>>,          // 4 x 61
     pub advanced_keys: Vec<AdvancedKey>,// 32 slots
     pub gamepad_buttons: Vec<u8>,       // 61 keys
@@ -1295,6 +1804,12 @@ impl LibhmkBackup {
         for (p, prof) in self.profiles.iter().enumerate() {
             let pn = p + 1;
             check_len(prof.actuation.len(), NUM_KEYS, &format!("profile {pn} actuation"))?;
+            if let Some(hd) = &prof.actuation_hd {
+                check_len(hd.len(), NUM_KEYS, &format!("profile {pn} actuation_hd"))?;
+                for (k, entry) in hd.iter().enumerate() {
+                    entry.to_packed().with_context(|| format!("profile {pn} actuation_hd key {k}"))?;
+                }
+            }
             check_len(prof.keymaps.len(), NUM_LAYERS, &format!("profile {pn} keymaps layer count"))?;
             for (l, layer) in prof.keymaps.iter().enumerate() {
                 check_len(layer.len(), NUM_KEYS, &format!("profile {pn} keymap layer {l}"))?;
@@ -1333,6 +1848,11 @@ impl LibhmkBackup {
                 pc.priority_key_count() <= PERF_MAX_PRIORITY_KEYS,
                 "perf_config has {} priority keys (max {PERF_MAX_PRIORITY_KEYS})",
                 pc.priority_key_count()
+            );
+            ensure!(
+                pc.priority_mux_count() <= PERF_MAX_PRIORITY_MUXES,
+                "perf_config spans {} priority muxes (max {PERF_MAX_PRIORITY_MUXES})",
+                pc.priority_mux_count()
             );
         }
         Ok(())
@@ -1416,10 +1936,24 @@ impl LibhmkBackup {
             }
         };
         let perf_desc = match self.perf_config {
-            Some(pc) if pc.anti_touch && pc.hyper_tachyon => format!(" · Anti-Touch, Hyper-Tachyon ({} keys)", pc.priority_key_count()),
-            Some(pc) if pc.anti_touch => " · Anti-Touch".to_string(),
-            Some(pc) if pc.hyper_tachyon => format!(" · Hyper-Tachyon ({} keys)", pc.priority_key_count()),
-            _ => String::new(),
+            Some(pc) => {
+                let mut parts = Vec::new();
+                if pc.anti_touch {
+                    parts.push("Anti-Touch".to_string());
+                }
+                if pc.hyper_tachyon {
+                    parts.push(format!("Tachyon 2.0 ({} keys)", pc.priority_key_count()));
+                }
+                if pc.tournament_safe {
+                    parts.push("Tournament Safe".to_string());
+                }
+                if parts.is_empty() {
+                    String::new()
+                } else {
+                    format!(" · {}", parts.join(", "))
+                }
+            }
+            None => String::new(),
         };
         format!(
             "Profile P{} active ({} profiles) · {rt_str} · {adv_str} · {macro_str} · RGB: {rgb_desc}{perf_desc}",
@@ -1629,6 +2163,29 @@ impl LibhmkDevice {
 
     pub fn analog_info(&self) -> Result<Vec<(u16, u8)>> {
         Ok(self.analog_info_array()?.to_vec())
+    }
+
+    /// Read v2.15+ live `1 µm` analog travel & filtered ADC via `0xF3` (`CMD_ANALOG_INFO_HD`).
+    /// Returns `Ok(None)` cleanly on `<= v2.14` firmware (`CMD_UNKNOWN` = `0xFF`).
+    pub fn analog_info_hd_array(&self) -> Result<Option<[(u16, u16); NUM_KEYS]>> {
+        let mut out = [(0u16, 0u16); NUM_KEYS];
+        for (chunk_idx, &(offset, count)) in
+            [(0usize, 15usize), (15, 15), (30, 15), (45, 15), (60, 1)].iter().enumerate()
+        {
+            let rep = if chunk_idx == 0 {
+                let Some(r) = self.xfer_opt(&[CMD_ANALOG_INFO_HD, offset as u8], 1500, "analog_info_hd(0)")? else {
+                    return Ok(None);
+                };
+                r
+            } else {
+                self.xfer_expect(&[CMD_ANALOG_INFO_HD, offset as u8], &format!("analog_info_hd({offset})"))?
+            };
+            let decoded = decode_analog_hd_chunk(&rep, count)?;
+            for (i, sample) in decoded.into_iter().enumerate() {
+                out[offset + i] = sample;
+            }
+        }
+        Ok(Some(out))
     }
 
     pub fn rgb_get_state_opt(&self) -> Result<Option<RgbGlobalState>> {
@@ -1872,6 +2429,75 @@ impl LibhmkDevice {
         Ok(())
     }
 
+    /// Read v2.15+ high-resolution `ACT2` actuation/RT map (`0xF1`).
+    /// Returns `Ok(None)` cleanly on `<= v2.14` firmware (`CMD_UNKNOWN` = `0xFF`).
+    pub fn get_actuation_hd_map(&self, profile: u8) -> Result<Option<[ActuationHd; NUM_KEYS]>> {
+        self.get_actuation_hd_map_resolved(profile, None, None)
+    }
+
+    /// Read v2.15+ `ACT2` map (`0xF1`), resolving any uninitialized (`valid == 0`) slots from legacy `actuation`.
+    pub fn get_actuation_hd_map_resolved(
+        &self,
+        profile: u8,
+        legacy: Option<&[Actuation; NUM_KEYS]>,
+        switch_types: Option<&[u8; NUM_KEYS]>,
+    ) -> Result<Option<[ActuationHd; NUM_KEYS]>> {
+        ensure!(
+            (profile as usize) < NUM_PROFILES,
+            "profile {profile} out of range (0..{NUM_PROFILES})"
+        );
+        let mut out = [ActuationHd::default(); NUM_KEYS];
+        for (chunk_idx, &(offset, count)) in
+            [(0usize, 15usize), (15, 15), (30, 15), (45, 15), (60, 1)].iter().enumerate()
+        {
+            let rep = if chunk_idx == 0 {
+                let Some(r) = self.xfer_opt(
+                    &[CMD_GET_ACTUATION_HD, profile, offset as u8],
+                    1500,
+                    &format!("get_actuation_hd(p={profile}, off={offset})"),
+                )? else {
+                    return Ok(None);
+                };
+                r
+            } else {
+                self.xfer_expect(
+                    &[CMD_GET_ACTUATION_HD, profile, offset as u8],
+                    &format!("get_actuation_hd(p={profile}, off={offset})"),
+                )?
+            };
+            let decoded = decode_actuation_hd_chunk(&rep, count)?;
+            for (i, (hd, valid)) in decoded.into_iter().enumerate() {
+                let k = offset + i;
+                out[k] = if valid {
+                    hd
+                } else if let Some(leg) = legacy {
+                    let travel = switch_types
+                        .and_then(|sw| crate::switches::get(sw[k]))
+                        .map_or(3.5, |s| s.travel_max);
+                    ActuationHd::from_legacy(leg[k], travel)
+                } else {
+                    ActuationHd::default()
+                };
+            }
+        }
+        Ok(Some(out))
+    }
+
+    /// Write a contiguous range (1..=15 keys) of v2.15+ `ACT2` high-resolution settings (`0xF2`).
+    pub fn set_actuation_hd_range(&self, profile: u8, offset: usize, slice: &[ActuationHd]) -> Result<()> {
+        let req = encode_actuation_hd_range(profile, offset, slice)?;
+        self.xfer_expect(&req, &format!("set_actuation_hd(p={profile}, off={offset})"))?;
+        Ok(())
+    }
+
+    /// Write all 61 keys of v2.15+ `ACT2` high-resolution settings (`0xF2`).
+    pub fn set_actuation_hd_map(&self, profile: u8, map: &[ActuationHd; NUM_KEYS]) -> Result<()> {
+        for &(offset, count) in &[(0usize, 15usize), (15, 15), (30, 15), (45, 15), (60, 1)] {
+            self.set_actuation_hd_range(profile, offset, &map[offset..offset + count])?;
+        }
+        Ok(())
+    }
+
     pub fn get_advanced_keys(&self, profile: u8) -> Result<[AdvancedKey; NUM_ADVANCED_KEYS]> {
         let raw = self.read_chunked_bytes::<{ NUM_ADVANCED_KEYS * ADV_KEY_WIRE_LEN }>(CMD_GET_ADVANCED_KEYS, profile, "get_advanced_keys")?;
         let mut out = [AdvancedKey::default(); NUM_ADVANCED_KEYS];
@@ -2042,14 +2668,24 @@ impl LibhmkDevice {
         Ok(wrote)
     }
 
-    fn read_profile_arrays(&self, profile: u8, ctx: &str) -> Result<ProfileArrays> {
+    fn read_profile_arrays(
+        &self,
+        profile: u8,
+        switch_types: Option<&[u8; NUM_KEYS]>,
+        ctx: &str,
+    ) -> Result<ProfileArrays> {
         let mut keymaps = [[0u8; NUM_KEYS]; NUM_LAYERS];
         for (l, slot) in keymaps.iter_mut().enumerate() {
             *slot = self.get_keymap(profile, l as u8).with_context(|| format!("{ctx}keymap layer {l}"))?;
         }
+        let actuation = self.get_actuation_map(profile).with_context(|| format!("{ctx}actuation"))?;
+        let actuation_hd = self
+            .get_actuation_hd_map_resolved(profile, Some(&actuation), switch_types)
+            .with_context(|| format!("{ctx}HD actuation"))?;
         Ok(ProfileArrays {
             keymaps,
-            actuation: self.get_actuation_map(profile).with_context(|| format!("{ctx}actuation"))?,
+            actuation,
+            actuation_hd,
             advanced_keys: self.get_advanced_keys(profile).with_context(|| format!("{ctx}advanced keys"))?,
             macros: self.get_macros(profile).with_context(|| format!("{ctx}macros"))?,
             gamepad_buttons: self.get_gamepad_buttons(profile).with_context(|| format!("{ctx}gamepad buttons"))?,
@@ -2063,6 +2699,7 @@ impl LibhmkDevice {
         profile: u8,
         cur: &ProfileArrays,
         dst_act: &[Actuation],
+        dst_act_hd: Option<&[ActuationHd]>,
         dst_km: &[&[u8]],
         dst_adv: &[AdvancedKey],
         dst_mac: &[MacroNode],
@@ -2071,12 +2708,24 @@ impl LibhmkDevice {
         ctx: &str,
     ) -> Result<Vec<&'static str>> {
         let mut written = Vec::new();
-        let act_ranges = changed_ranges(&cur.actuation, dst_act, 15);
-        if !act_ranges.is_empty() {
-            for (s, len) in act_ranges {
-                self.set_actuation_range(profile, s, &dst_act[s..s + len]).with_context(|| format!("{ctx}actuation"))?;
+        if let (Some(cur_hd), Some(target_hd)) = (&cur.actuation_hd, dst_act_hd) {
+            let hd_ranges = changed_ranges(cur_hd, target_hd, ACT2_KEYS_PER_PACKET);
+            if !hd_ranges.is_empty() {
+                for (s, len) in hd_ranges {
+                    self.set_actuation_hd_range(profile, s, &target_hd[s..s + len])
+                        .with_context(|| format!("{ctx}HD actuation"))?;
+                }
+                written.push("Actuation");
             }
-            written.push("Actuation");
+        } else {
+            let act_ranges = changed_ranges(&cur.actuation, dst_act, 15);
+            if !act_ranges.is_empty() {
+                for (s, len) in act_ranges {
+                    self.set_actuation_range(profile, s, &dst_act[s..s + len])
+                        .with_context(|| format!("{ctx}actuation"))?;
+                }
+                written.push("Actuation");
+            }
         }
         let mut wrote_km = false;
         for (l, target_layer) in dst_km.iter().enumerate() {
@@ -2122,18 +2771,19 @@ impl LibhmkDevice {
         let version = self.firmware_version()?;
         let profile = self.get_profile()?;
         let options = self.get_options()?;
-        let p = self.read_profile_arrays(profile, "reading ")?;
+        let switch_types = self.get_switch_types().context("reading onboard switch types")?;
+        let p = self.read_profile_arrays(profile, switch_types.as_ref(), "reading ")?;
         // RGB extension (0xE0..0xE6) is optional for older Stage 2 builds without RGB support,
         // but once CMD_RGB_GET_STATE succeeds, layer/per-key read errors must propagate so a
         // transient HID glitch never overwrites real RGB settings with all-black defaults.
         let (rgb, layers, per_key, indicators) = self.read_rgb_bundle()?;
         let key_cal = self.get_key_calibration().context("reading per-key calibration")?;
-        let switch_types = self.get_switch_types().context("reading onboard switch types")?;
         let health = self.get_health().context("reading board health")?;
         let perf_config = self.get_perf_config().context("reading performance config")?;
         Ok(LibhmkStatus {
             version, profile, options,
-            keymaps: p.keymaps, actuation: p.actuation, advanced_keys: p.advanced_keys,
+            keymaps: p.keymaps, actuation: p.actuation, actuation_hd: p.actuation_hd,
+            advanced_keys: p.advanced_keys,
             macros: p.macros, gamepad_buttons: p.gamepad_buttons, gamepad_options: p.gamepad_options,
             rgb, layers, per_key, indicators, key_cal, switch_types,
             health, perf_config, measured_scan_hz: None,
@@ -2148,12 +2798,18 @@ impl LibhmkDevice {
             written.push("USB options");
         }
         let cur = ProfileArrays {
-            keymaps: stored.keymaps, actuation: stored.actuation, advanced_keys: stored.advanced_keys,
-            macros: stored.macros, gamepad_buttons: stored.gamepad_buttons, gamepad_options: stored.gamepad_options,
+            keymaps: stored.keymaps,
+            actuation: stored.actuation,
+            actuation_hd: stored.actuation_hd,
+            advanced_keys: stored.advanced_keys,
+            macros: stored.macros,
+            gamepad_buttons: stored.gamepad_buttons,
+            gamepad_options: stored.gamepad_options,
         };
         let km_refs: [&[u8]; NUM_LAYERS] = std::array::from_fn(|l| draft.keymaps[l].as_slice());
         written.extend(self.write_profile_diff(
-            draft.profile, &cur, &draft.actuation, &km_refs, &draft.advanced_keys,
+            draft.profile, &cur, &draft.actuation, draft.actuation_hd.as_ref().map(|a| a.as_slice()),
+            &km_refs, &draft.advanced_keys,
             &draft.macros, &draft.gamepad_buttons, &draft.gamepad_options, "writing ",
         )?);
         if self.write_rgb_diff(
@@ -2181,13 +2837,15 @@ impl LibhmkDevice {
         let (rgb, layers_arr, per_key_arr, rgb_indicators) = self.read_rgb_bundle()?;
         let (rgb_layers, rgb_per_key) = if rgb.is_some() { (layers_arr.to_vec(), per_key_arr.to_vec()) } else { (Vec::new(), Vec::new()) };
         let hw_switch_types = self.get_switch_types().ok().flatten();
+        let eff_switch_types = hw_switch_types.or(switch_types);
         let perf_config = self.get_perf_config().ok().flatten();
 
         let mut profiles = Vec::with_capacity(NUM_PROFILES);
         for p in 0..NUM_PROFILES {
-            let pa = self.read_profile_arrays(p as u8, &format!("reading profile {} ", p + 1))?;
+            let pa = self.read_profile_arrays(p as u8, eff_switch_types.as_ref(), &format!("reading profile {} ", p + 1))?;
             profiles.push(LibhmkProfileBackup {
                 actuation: pa.actuation.to_vec(),
+                actuation_hd: pa.actuation_hd.map(|a| a.to_vec()),
                 keymaps: pa.keymaps.iter().map(|k| k.to_vec()).collect(),
                 advanced_keys: pa.advanced_keys.to_vec(),
                 gamepad_buttons: pa.gamepad_buttons.to_vec(),
@@ -2201,7 +2859,7 @@ impl LibhmkDevice {
             kind: LIBHMK_BACKUP_KIND.to_string(),
             created_at, firmware_version, active_profile, options, macros, profiles,
             rgb, rgb_layers, rgb_per_key, rgb_indicators,
-            switch_types: hw_switch_types.or(switch_types).map(|s| s.to_vec()),
+            switch_types: eff_switch_types.map(|s| s.to_vec()),
             perf_config,
         })
     }
@@ -2213,11 +2871,12 @@ impl LibhmkDevice {
         backup.validate().context("validating backup file")?;
         let cur_profile = self.get_profile().context("reading current active profile")?;
         let cur_options = self.get_options().context("reading current USB options")?;
+        let cur_sw = self.get_switch_types().context("reading current onboard switch types")?;
 
         let mut cur_profiles = Vec::with_capacity(NUM_PROFILES);
         let mut cur_keymaps = [[[0u8; NUM_KEYS]; NUM_LAYERS]; NUM_PROFILES];
         for (p, km_slot) in cur_keymaps.iter_mut().enumerate() {
-            let pa = self.read_profile_arrays(p as u8, &format!("reading current profile {} ", p + 1))?;
+            let pa = self.read_profile_arrays(p as u8, cur_sw.as_ref(), &format!("reading current profile {} ", p + 1))?;
             *km_slot = pa.keymaps;
             cur_profiles.push(pa);
         }
@@ -2244,7 +2903,8 @@ impl LibhmkDevice {
             let km_refs: Vec<&[u8]> = prof.keymaps.iter().map(Vec::as_slice).collect();
             let target_macros = prof.macros.as_deref().unwrap_or(&backup.macros);
             self.write_profile_diff(
-                p as u8, &cur_profiles[p], &prof.actuation, &km_refs, &prof.advanced_keys,
+                p as u8, &cur_profiles[p], &prof.actuation, prof.actuation_hd.as_deref(),
+                &km_refs, &prof.advanced_keys,
                 target_macros, &prof.gamepad_buttons, &prof.gamepad_options, &format!("restoring profile {} ", p + 1),
             )?;
         }
@@ -2255,18 +2915,23 @@ impl LibhmkDevice {
         )?;
         if let Some(sw) = &backup.switch_types
             && sw.len() == NUM_KEYS
-            && let Some(cur_sw) = self.get_switch_types().context("reading current onboard switch types")?
+            && let Some(cur_sw_arr) = cur_sw
         {
             let target_sw: [u8; NUM_KEYS] = std::array::from_fn(|i| sanitize_switch_type(sw[i]));
-            if target_sw != cur_sw {
+            if target_sw != cur_sw_arr {
                 self.set_switch_types(&target_sw).context("restoring onboard switch types")?;
             }
         }
-        if let Some(target_pc) = backup.perf_config
+        if let Some(mut target_pc) = backup.perf_config
             && let Some(cur_pc) = self.get_perf_config().context("reading current performance config")?
-            && target_pc != cur_pc
         {
-            self.set_perf_config(&target_pc).context("restoring performance config")?;
+            // Keep pre-v2.15 boards happy if restoring a v2.15 backup with tournament_safe enabled.
+            if target_pc.tournament_safe && cur_profiles[0].actuation_hd.is_none() {
+                target_pc.tournament_safe = false;
+            }
+            if target_pc != cur_pc {
+                self.set_perf_config(&target_pc).context("restoring performance config")?;
+            }
         }
         if cur_profile != backup.active_profile {
             self.set_profile(backup.active_profile).context("restoring active profile")?;
@@ -2278,6 +2943,7 @@ impl LibhmkDevice {
 struct ProfileArrays {
     keymaps: [[u8; NUM_KEYS]; NUM_LAYERS],
     actuation: [Actuation; NUM_KEYS],
+    actuation_hd: Option<[ActuationHd; NUM_KEYS]>,
     advanced_keys: [AdvancedKey; NUM_ADVANCED_KEYS],
     macros: [MacroNode; NUM_MACRO_NODES],
     gamepad_buttons: [u8; NUM_KEYS],
@@ -2564,6 +3230,7 @@ mod tests {
             options: LibhmkOptions::default(),
             keymaps: [[0; NUM_KEYS]; NUM_LAYERS],
             actuation: [Actuation::default(); NUM_KEYS],
+            actuation_hd: None,
             advanced_keys: [AdvancedKey::default(); NUM_ADVANCED_KEYS],
             macros: [MacroNode::default(); NUM_MACRO_NODES],
             gamepad_buttons: [0; NUM_KEYS],
@@ -2593,6 +3260,7 @@ mod tests {
             brownout_active: false,
             fw_minor: 14,
             frame_seq: 42_000,
+            ext: None,
         });
         draft.measured_scan_hz = Some(3015.5);
         assert!(base.settings_eq(&draft));
@@ -2604,6 +3272,7 @@ mod tests {
         draft.perf_config = Some(PerfConfig {
             anti_touch: true,
             hyper_tachyon: true,
+            tournament_safe: false,
             priority_key_mask: (1u64 << 37) | (1u64 << 39),
         });
         assert!(!base.settings_eq(&draft));
@@ -2732,6 +3401,7 @@ mod tests {
 
             profiles.push(LibhmkProfileBackup {
                 actuation,
+                actuation_hd: None,
                 keymaps,
                 advanced_keys,
                 gamepad_buttons,
@@ -2772,6 +3442,7 @@ mod tests {
             perf_config: Some(PerfConfig {
                 anti_touch: true,
                 hyper_tachyon: true,
+                tournament_safe: false,
                 priority_key_mask: (1u64 << 37) | (1u64 << 39),
             }),
         }
@@ -2793,7 +3464,7 @@ mod tests {
         assert!(summary.contains("2 Advanced Keys"), "summary={summary}");
         assert!(summary.contains("2 Macro steps"), "summary={summary}");
         assert!(summary.contains("Solid + 1 FX, Tachyon"), "summary={summary}");
-        assert!(summary.contains("Anti-Touch, Hyper-Tachyon (2 keys)"), "summary={summary}");
+        assert!(summary.contains("Anti-Touch, Tachyon 2.0 (2 keys)"), "summary={summary}");
 
         // Backward-compatibility: backup without per-profile macros or switch_types still parses & validates
         let mut legacy = backup.clone();
@@ -2981,6 +3652,7 @@ mod tests {
             options: LibhmkOptions::default(),
             keymaps: [[0; NUM_KEYS]; NUM_LAYERS],
             actuation: [Actuation::default(); NUM_KEYS],
+            actuation_hd: None,
             advanced_keys: [AdvancedKey::default(); NUM_ADVANCED_KEYS],
             macros: [MacroNode::default(); NUM_MACRO_NODES],
             gamepad_buttons: [0; NUM_KEYS],
@@ -3051,6 +3723,7 @@ mod tests {
             options: LibhmkOptions::default(),
             keymaps: [[0; NUM_KEYS]; NUM_LAYERS],
             actuation: [Actuation::default(); NUM_KEYS],
+            actuation_hd: None,
             advanced_keys: [AdvancedKey::default(); NUM_ADVANCED_KEYS],
             macros: [MacroNode::default(); NUM_MACRO_NODES],
             gamepad_buttons: [0; NUM_KEYS],
@@ -3090,28 +3763,55 @@ mod tests {
         assert_eq!(CMD_SET_PERF_CONFIG, 0xF0);
         assert_eq!(PERF_FLAG_ANTI_TOUCH, 0x01);
         assert_eq!(PERF_FLAG_HYPER_TACHYON, 0x02);
+        assert_eq!(PERF_FLAG_TOURNAMENT_SAFE, 0x04);
+        assert_eq!(PERF_FLAGS_MASK, 0x07);
         assert_eq!(PERF_MAX_PRIORITY_KEYS, 8);
+        assert_eq!(PERF_MAX_PRIORITY_MUXES, 4);
         assert_eq!(PERF_CONFIG_WIRE_LEN, 16);
 
         let mut cfg = PerfConfig::default();
-        assert!(!cfg.anti_touch && !cfg.hyper_tachyon && cfg.priority_key_mask == 0);
+        assert!(!cfg.anti_touch && !cfg.hyper_tachyon && !cfg.tournament_safe && cfg.priority_key_mask == 0);
         assert_eq!(cfg.priority_key_count(), 0);
+        assert_eq!(cfg.priority_mux_count(), 0);
         assert_eq!(cfg.estimated_priority_scan_hz(), None);
+        assert_eq!(cfg.estimated_other_scan_hz(), 5_245);
 
-        // Toggle osu! L (37) + ' (39) and enable both flags
+        // Toggle osu! L (37) + ' (39) and enable all 3 flags (including Tournament Safe bit 2)
         cfg.anti_touch = true;
         cfg.hyper_tachyon = true;
+        cfg.tournament_safe = true;
         assert!(cfg.toggle_priority_key(37));
         assert!(cfg.toggle_priority_key(39));
         assert_eq!(cfg.priority_keys(), vec![37, 39]);
         assert_eq!(cfg.priority_key_count(), 2);
-        assert_eq!(cfg.estimated_priority_scan_hz(), Some(21_000));
+        assert_eq!(cfg.priority_mux_count(), 2);
+        // Loop 1/2 math: 2-mux L+' -> ~19.2 kHz priority, ~2.40 kHz other
+        let hz = cfg.estimated_priority_scan_hz().unwrap();
+        assert!((19_000..=19_400).contains(&hz), "unexpected 2-mux rate: {hz}");
+        assert!((2_350..=2_450).contains(&cfg.estimated_other_scan_hz()));
+
+        // Verify WASD (3 muxes: 0,4,5) -> ~14.7 kHz prio / ~1.84 kHz BG
+        let mut wasd = PerfConfig::default();
+        wasd.set_priority_keys(&[16, 29, 30, 31]);
+        assert_eq!(wasd.priority_mux_count(), 3);
+        let wasd_hz = wasd.estimated_priority_scan_hz().unwrap();
+        assert!((14_500..=14_900).contains(&wasd_hz), "unexpected WASD rate: {wasd_hz}");
+        assert!((1_800..=1_880).contains(&wasd.estimated_other_scan_hz()));
+
+        // Verify 1-key Z (mux 7) -> ~27.1 kHz prio
+        let mut one_key = PerfConfig::default();
+        one_key.set_priority_keys(&[42]);
+        let one_hz = one_key.estimated_priority_scan_hz().unwrap();
+        assert!((26_900..=27_300).contains(&one_hz), "unexpected 1-key rate: {one_hz}");
 
         // Encode 17-byte 0xF0 request and verify exact byte layout
         let req = encode_perf_config_request(&cfg).unwrap();
         assert_eq!(req.len(), 17);
         assert_eq!(req[0], CMD_SET_PERF_CONFIG);
-        assert_eq!(req[1], PERF_FLAG_ANTI_TOUCH | PERF_FLAG_HYPER_TACHYON);
+        assert_eq!(
+            req[1],
+            PERF_FLAG_ANTI_TOUCH | PERF_FLAG_HYPER_TACHYON | PERF_FLAG_TOURNAMENT_SAFE
+        );
         assert_eq!(&req[2..9], &[0u8; 7]);
         let expected_mask = (1u64 << 37) | (1u64 << 39);
         assert_eq!(u64::from_le_bytes(req[9..17].try_into().unwrap()), expected_mask);
@@ -3129,28 +3829,70 @@ mod tests {
         bad_op[0] = CMD_UNKNOWN;
         assert!(decode_perf_config_reply(&bad_op).is_err());
 
-        // High reserved flag bits and key bits >= 61 are masked safely on decode
+        // High reserved flag bits (3..7) and key bits >= 61 are masked safely on decode
         let mut masked_rep = rep;
-        masked_rep[1] = 0xFE; // bit 1 set, bit 0 clear, upper bits garbage
+        masked_rep[1] = 0xFA; // bit 1 set, bit 0 clear, bit 2 clear, upper bits garbage
         masked_rep[9..17].copy_from_slice(&((1u64 << 63) | (1u64 << 16)).to_le_bytes());
         let masked_dec = decode_perf_config_reply(&masked_rep).unwrap();
         assert!(!masked_dec.anti_touch);
         assert!(masked_dec.hyper_tachyon);
+        assert!(!masked_dec.tournament_safe);
         assert_eq!(masked_dec.priority_keys(), vec![16]);
 
-        // Enforce max 8 priority keys in toggle, set, encode, decode, and backup validation
+        // Enforce <= 8 keys AND <= 4 distinct muxes
         let mut full = PerfConfig::default();
         for k in 0..8 {
-            assert!(full.toggle_priority_key(k));
+            assert!(full.toggle_priority_key(k)); // keys 0..8 span 3 muxes (1, 2, 6)
         }
         assert_eq!(full.priority_key_count(), 8);
-        assert_eq!(full.estimated_priority_scan_hz(), Some(12_000));
-        assert!(!full.toggle_priority_key(9)); // 9th blocked
+        assert_eq!(full.priority_mux_count(), 3);
+        let full_hz = full.estimated_priority_scan_hz().unwrap();
+        assert!((13_500..=14_500).contains(&full_hz), "unexpected 8-key 3-mux rate: {full_hz}");
+        assert!(!full.toggle_priority_key(9)); // 9th key blocked
         assert!(!full.toggle_priority_key(61)); // out of range blocked
         assert!(full.toggle_priority_key(3)); // removing existing key succeeds
         assert_eq!(full.priority_key_count(), 7);
 
-        let over_mask = PerfConfig { anti_touch: false, hyper_tachyon: true, priority_key_mask: 0x1FF };
+        // Enforce <= 4 distinct muxes cap cleanly even with < 8 keys:
+        // Pick 4 keys on 4 distinct muxes: key 29 (M0), key 0 (M1), key 1 (M2), key 28 (M3)
+        let mut four_mux = PerfConfig::default();
+        for k in [29, 0, 1, 28] {
+            assert!(four_mux.toggle_priority_key(k));
+        }
+        assert_eq!(four_mux.priority_mux_count(), 4);
+        // Adding another key on an existing mux (key 31 is M0) succeeds!
+        assert!(four_mux.toggle_priority_key(31));
+        assert_eq!(four_mux.priority_key_count(), 5);
+        assert_eq!(four_mux.priority_mux_count(), 4);
+        // Adding a 5th distinct mux (key 16 is M4) is blocked!
+        assert!(!four_mux.toggle_priority_key(16));
+        assert!(!four_mux.can_add_priority_key(16));
+
+        // 5-mux mask rejects on encode (0xF0) and backup validate, but decodes tolerantly for v2.14 upgrade!
+        let five_mux = PerfConfig {
+            anti_touch: false,
+            hyper_tachyon: true,
+            tournament_safe: false,
+            priority_key_mask: (1u64 << 29) | (1u64 << 0) | (1u64 << 1) | (1u64 << 28) | (1u64 << 16),
+        };
+        assert_eq!(five_mux.priority_mux_count(), 5);
+        assert!(encode_perf_config_request(&five_mux).is_err());
+        let mut legacy_five_rep = [0u8; 64];
+        legacy_five_rep[0] = CMD_GET_PERF_CONFIG;
+        legacy_five_rep[1] = PERF_FLAG_HYPER_TACHYON;
+        legacy_five_rep[9..17].copy_from_slice(&five_mux.priority_key_mask.to_le_bytes());
+        let mut decoded_five = decode_perf_config_reply(&legacy_five_rep).unwrap();
+        assert_eq!(decoded_five.priority_mux_count(), 5);
+        decoded_five.trim_to_max_muxes();
+        assert_eq!(decoded_five.priority_mux_count(), 4);
+        assert!(encode_perf_config_request(&decoded_five).is_ok());
+
+        let over_mask = PerfConfig {
+            anti_touch: false,
+            hyper_tachyon: true,
+            tournament_safe: false,
+            priority_key_mask: 0x1FF,
+        };
         assert!(encode_perf_config_request(&over_mask).is_err());
         let mut over_rep = [0u8; 64];
         over_rep[0] = CMD_GET_PERF_CONFIG;
@@ -3166,17 +3908,28 @@ mod tests {
         assert_eq!(parsed.perf_config, None);
         parsed.validate().unwrap();
 
-        // Backup validation rejects > 8 keys or reserved key bits >= 61
+        // Backup validation rejects > 8 keys, > 4 muxes, or reserved key bits >= 61
         let mut bad_backup = sample_valid_backup();
         bad_backup.perf_config = Some(over_mask);
         assert!(bad_backup.validate().is_err());
-        bad_backup.perf_config = Some(PerfConfig { anti_touch: false, hyper_tachyon: true, priority_key_mask: 1u64 << 62 });
+        bad_backup.perf_config = Some(five_mux);
+        assert!(bad_backup.validate().is_err());
+        bad_backup.perf_config = Some(PerfConfig {
+            anti_touch: false,
+            hyper_tachyon: true,
+            tournament_safe: false,
+            priority_key_mask: 1u64 << 62,
+        });
         assert!(bad_backup.validate().is_err());
 
-        // Verify all preset keys are valid indices within 0..61 and <= 8 keys
+        // Verify all preset keys are valid indices within 0..61, <= 8 keys, and <= 4 muxes
         for &(name, keys) in PERF_PRIORITY_PRESETS {
             assert!(!name.is_empty());
             assert!(keys.len() <= PERF_MAX_PRIORITY_KEYS);
+            let mut pc = PerfConfig::default();
+            pc.set_priority_keys(keys);
+            assert_eq!(pc.priority_key_count(), keys.len(), "preset {name} exceeded mux cap");
+            assert!(pc.priority_mux_count() <= PERF_MAX_PRIORITY_MUXES);
             for &k in keys {
                 assert!(k < NUM_KEYS, "preset {name} has out-of-range key {k}");
             }
@@ -3189,14 +3942,15 @@ mod tests {
         ))
         .expect("decimal string mask must deserialize cleanly");
         assert_eq!(from_dec_str.priority_key_mask, space_mask);
+        assert!(!from_dec_str.tournament_safe);
         assert_eq!(from_dec_str.priority_keys(), vec![56]);
 
         let from_hex_str: PerfConfig = serde_json::from_str(
-            r#"{"anti_touch":true,"hyper_tachyon":true,"priority_key_mask":"0x100000000000000"}"#,
+            r#"{"anti_touch":true,"hyper_tachyon":true,"tournament_safe":true,"priority_key_mask":"0x100000000000000"}"#,
         )
         .expect("0x-hex string mask must deserialize cleanly");
         assert_eq!(from_hex_str.priority_key_mask, space_mask);
-        assert!(from_hex_str.anti_touch);
+        assert!(from_hex_str.anti_touch && from_hex_str.tournament_safe);
 
         let from_int: PerfConfig = serde_json::from_str(&format!(
             r#"{{"anti_touch":false,"hyper_tachyon":true,"priority_key_mask":{space_mask}}}"#
@@ -3210,5 +3964,148 @@ mod tests {
         assert!(serde_json::from_str::<PerfConfig>(
             r#"{"anti_touch":false,"hyper_tachyon":true,"priority_key_mask":-1}"#
         ).is_err());
+    }
+
+    #[test]
+    fn act2_0xf1_0xf2_0xf3_wire_roundtrip_and_001mm_monotonicity() {
+        assert_eq!(CMD_GET_ACTUATION_HD, 0xF1);
+        assert_eq!(CMD_SET_ACTUATION_HD, 0xF2);
+        assert_eq!(CMD_ANALOG_INFO_HD, 0xF3);
+
+        // Packed bit layout verification against loop2_dsp_spec.md §4
+        let sample = ActuationHd {
+            act_5um: 70,     // 0.35 mm
+            rt_down_5um: 14, // 0.07 mm
+            rt_up_5um: 22,   // 0.11 mm
+            continuous: true,
+        };
+        let packed = sample.to_packed().unwrap();
+        assert_eq!(packed & 0x3FF, 70);
+        assert_eq!((packed >> 10) & 0x3FF, 14);
+        assert_eq!((packed >> 20) & 0x3FF, 22);
+        assert_eq!((packed >> 30) & 1, 1);
+        assert_eq!((packed >> 31) & 1, 1);
+        assert!(ActuationHd::is_packed_valid(packed));
+        assert_eq!(ActuationHd::from_packed(packed), sample);
+
+        // Bounds checks: act_5um < 2 or > 800 rejected
+        assert!(ActuationHd { act_5um: 0, ..sample }.to_packed().is_err());
+        assert!(ActuationHd { act_5um: 1, ..sample }.to_packed().is_err());
+        assert!(ActuationHd { act_5um: 801, ..sample }.to_packed().is_err());
+        assert!(ActuationHd { rt_down_5um: 801, ..sample }.to_packed().is_err());
+        assert!(ActuationHd { rt_up_5um: 801, ..sample }.to_packed().is_err());
+
+        // 0xF2 encode + 0xF1 decode chunk roundtrip (15 keys max = 64 B)
+        let chunk: Vec<ActuationHd> = (0..15u16)
+            .map(|i| ActuationHd {
+                act_5um: 20 + i * 2,
+                rt_down_5um: 10 + i * 2,
+                rt_up_5um: 12 + i * 2,
+                continuous: i % 2 == 0,
+            })
+            .collect();
+        let req = encode_actuation_hd_range(2, 15, &chunk).unwrap();
+        assert_eq!(req.len(), 64);
+        assert_eq!(&req[..4], &[CMD_SET_ACTUATION_HD, 2, 15, 15]);
+        let mut rep = [0u8; 64];
+        rep[0] = CMD_GET_ACTUATION_HD;
+        rep[1..61].copy_from_slice(&req[4..64]);
+        let dec = decode_actuation_hd_chunk(&rep, 15).unwrap();
+        assert_eq!(dec.len(), 15);
+        for (i, (hd, valid)) in dec.into_iter().enumerate() {
+            assert!(valid);
+            assert_eq!(hd, chunk[i]);
+        }
+
+        // 0xF3 live micron telemetry decode roundtrip
+        let mut analog_rep = [0u8; 64];
+        analog_rep[0] = CMD_ANALOG_INFO_HD;
+        for i in 0..15u16 {
+            let b = 1 + (i as usize) * 4;
+            let adc = 1024 + i * 50;
+            let um = i * 250;
+            analog_rep[b..b + 2].copy_from_slice(&adc.to_le_bytes());
+            analog_rep[b + 2..b + 4].copy_from_slice(&um.to_le_bytes());
+        }
+        let analog_dec = decode_analog_hd_chunk(&analog_rep, 15).unwrap();
+        assert_eq!(analog_dec[0], (1024, 0));
+        assert_eq!(analog_dec[14], (1024 + 14 * 50, 14 * 250));
+        let mut bad_analog = analog_rep;
+        bad_analog[0] = CMD_UNKNOWN;
+        assert!(decode_analog_hd_chunk(&bad_analog, 15).is_err());
+
+        // 100.0% strict 0.01 mm quantization monotonicity & lossless roundtrip across ALL 6 switch curves (Types 3..=8)
+        for sw_id in 3..=8u8 {
+            let travel = crate::switches::get(sw_id).unwrap().travel_max;
+            let max_step = (travel * 100.0).round() as u16;
+            let mut prev_u5 = 0u16;
+            for step in 1..=max_step {
+                let mm = step as f32 / 100.0;
+                let u5 = ActuationHd::mm_to_5um(mm);
+                assert!(
+                    u5 > prev_u5,
+                    "0.01 mm step must be strictly monotonic on switch type {sw_id}: step={step} u5={u5} prev={prev_u5}"
+                );
+                assert_eq!(u5, step * 2, "0.01 mm = exact 2 × 5 um");
+                let back = ActuationHd::five_um_to_mm(u5);
+                assert!(
+                    (back - mm).abs() < 1e-5,
+                    "0.01 mm roundtrip mismatch on switch type {sw_id}: {mm} -> {u5} -> {back}"
+                );
+                prev_u5 = u5;
+            }
+        }
+    }
+
+    #[test]
+    fn health_0xee_extended_v215_decode_and_v214_backwards_compat() {
+        let mut rep = [0u8; 64];
+        rep[0] = CMD_GET_HEALTH;
+        rep[1..3].copy_from_slice(&3298u16.to_le_bytes());
+        rep[3..5].copy_from_slice(&2048u16.to_le_bytes());
+        rep[5..7].copy_from_slice(&1990u16.to_le_bytes());
+        rep[7..9].copy_from_slice(&362i16.to_le_bytes());
+        rep[9..11].copy_from_slice(&168u16.to_le_bytes());
+        rep[11] = 0;
+        rep[12] = 15; // v2.15
+        rep[13..17].copy_from_slice(&99_000u32.to_le_bytes());
+        // Extended 24-byte tail (bytes 17..=40) per #31
+        rep[17..19].copy_from_slice(&24u16.to_le_bytes());      // scan_to_usb_us
+        rep[19..21].copy_from_slice(&94u16.to_le_bytes());      // sof_jitter_us_x10 = 9.4 us
+        rep[21..23].copy_from_slice(&3260u16.to_le_bytes());    // min_vdda_mv
+        rep[23..27].copy_from_slice(&12u32.to_le_bytes());      // wl_erase_count
+        rep[27..29].copy_from_slice(&1u16.to_le_bytes());       // pvm_brownout_count
+        let feats = HEALTH_FEAT_ACT2_HD
+            | HEALTH_FEAT_SOF_PHASE_LOCK
+            | HEALTH_FEAT_PVM_2V9_GUARD
+            | HEALTH_FEAT_TOURNAMENT_SAFE_AVAIL
+            | HEALTH_FEAT_SOF_LOCKED_NOW
+            | HEALTH_FEAT_TOURNAMENT_ACTIVE;
+        rep[29..33].copy_from_slice(&feats.to_le_bytes());
+        rep[33..35].copy_from_slice(&3u16.to_le_bytes());       // active_prio_muxes
+        rep[35..37].copy_from_slice(&32800u16.to_le_bytes());   // vdda_scale_q15
+        rep[37..39].copy_from_slice(&(-420i16).to_le_bytes());  // thermal_span_ppm
+        rep[39..41].copy_from_slice(&0u16.to_le_bytes());       // reserved_ext
+
+        let h = decode_health_reply(&rep).unwrap();
+        assert_eq!(h.fw_minor, 15);
+        let ext = h.ext.expect("v2.15 must decode extended health tail");
+        assert_eq!(ext.scan_to_usb_us, 24);
+        assert!((ext.sof_jitter_us() - 9.4).abs() < 1e-4);
+        assert_eq!(ext.min_vdda_mv, 3260);
+        assert_eq!(ext.wl_erase_count, 12);
+        assert_eq!(ext.pvm_brownout_count, 1);
+        assert!(ext.sof_locked_now());
+        assert!(ext.tournament_active());
+        assert!(!ext.magnetic_anomaly());
+        assert_eq!(ext.active_prio_muxes, 3);
+        assert_eq!(ext.vdda_scale_q15, 32800);
+        assert_eq!(ext.thermal_span_ppm, -420);
+
+        // v2.14 reply (fw_minor = 14) must yield ext == None even on 64-byte buffer
+        let mut rep_v14 = rep;
+        rep_v14[12] = 14;
+        let h14 = decode_health_reply(&rep_v14).unwrap();
+        assert_eq!(h14.ext, None);
     }
 }

@@ -3,10 +3,22 @@ import { KEYS_61 } from '@/layout/keys61';
 import {
   HYPER_TACHYON_PRESETS,
   PERF_MAX_PRIORITY_KEYS,
-  displayMmFor,
+  PERF_MAX_PRIORITY_MUXES,
+  actuationHdToLegacy,
+  canAddPriorityKey,
+  countPriorityMuxes,
   estimateHyperTachyonRates,
+  getKeyActuationMm,
+  getKeyRtDownMm,
+  getKeyRtUpMm,
+  isKeyRtContinuous,
+  isKeyRtEnabled,
   mmToDistFor,
+  mmToFiveUm,
   sanitizePriorityKeys,
+  supportsActuationHd,
+  supportsTournamentSafe,
+  trimPriorityKeysToMaxMuxes,
 } from '@/hid';
 import { HELP_POPOVERS } from '@/data/helpContent';
 import { useStudio, useTelemetry } from '@/state/studioStore';
@@ -34,6 +46,10 @@ const MODIFIER_INDICES: readonly number[] = [
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v));
+}
+
+function round01(v: number): number {
+  return Math.round(v * 100) / 100;
 }
 
 function round05(v: number): number {
@@ -67,7 +83,6 @@ export function ActuationView() {
 
   const isDemo = source === 'demo';
   const [splitRt, setSplitRt] = useState(false);
-  const [pickingPriorityKeys, setPickingPriorityKeys] = useState(false);
 
   const targets = useMemo(
     () => Array.from(selectedKeys).sort((a, b) => a - b),
@@ -86,32 +101,30 @@ export function ActuationView() {
   const keyMeta = useMemo<readonly (KeyVisualMeta | undefined)[]>(() => {
     if (!draft) return [];
     return KEYS_61.map((k) => {
-      const a = draft.actuation[k.index];
       const travel = getTravelMm(k.index);
-      const actMm = displayMmFor(a.actuationPoint, travel);
-      const rtDown = a.rtDown > 0 ? displayMmFor(a.rtDown, travel) : 0;
-      const rtUp = a.rtUp > 0 ? displayMmFor(a.rtUp, travel) : 0;
+      const actMm = getKeyActuationMm(draft, k.index, travel);
+      const rtOn = isKeyRtEnabled(draft, k.index);
+      const rtDown = rtOn ? getKeyRtDownMm(draft, k.index, travel) : 0;
+      const rtUp = rtOn ? getKeyRtUpMm(draft, k.index, travel) : 0;
+      const crt = isKeyRtContinuous(draft, k.index);
       const isPriority = priorityKeySet.has(k.index);
-      const showPriorityHighlight =
-        isPriority && (pickingPriorityKeys || Boolean(perfConfig?.hyperTachyon));
       return {
         actuationMm: actMm,
         rtDownMm: rtDown,
         rtUpMm: rtUp,
-        continuousRt: a.continuous,
-        highlighted: showPriorityHighlight,
-        tintColor: showPriorityHighlight ? '#14B8A6' : undefined,
-        advBadge:
-          showPriorityHighlight && (pickingPriorityKeys || rtDown === 0)
-            ? 'HT'
-            : rtDown > 0
-              ? a.continuous
-                ? 'CRT'
-                : 'RT'
-              : undefined,
+        continuousRt: crt,
+        highlighted: isPriority,
+        tintColor: isPriority ? (perfConfig?.hyperTachyon ? '#22C55E' : undefined) : undefined,
+        advBadge: isPriority
+          ? 'T2'
+          : rtOn
+            ? crt
+              ? 'CRT'
+              : 'RT'
+            : undefined,
       };
     });
-  }, [draft, getTravelMm, perfConfig?.hyperTachyon, pickingPriorityKeys, priorityKeySet]);
+  }, [draft, getTravelMm, perfConfig?.hyperTachyon, priorityKeySet]);
 
   // Focus key for the vertical live depth meter: deepest actively pressed key,
   // falling back to the selected key only when user has an explicit selection.
@@ -138,46 +151,52 @@ export function ActuationView() {
     );
   }
 
+  const isHd = supportsActuationHd(draft);
+  const stepMm = isHd ? 0.01 : 0.05;
+  const minRtMm = isHd ? 0.01 : 0.05;
+  const snapStep = isHd ? round01 : round05;
+
   const minTravel = hasSelection
     ? Math.min(...targets.map((k) => getTravelMm(k)))
     : sampleTravel;
-  const actValues = targets.map((k) =>
-    displayMmFor(draft.actuation[k].actuationPoint, getTravelMm(k)),
-  );
+  const actValues = targets.map((k) => getKeyActuationMm(draft, k, getTravelMm(k)));
   const actMixed =
     actValues.length > 1 &&
-    actValues.some((v) => Math.abs(v - actValues[0]) > 0.015);
-  const actMm =
-    actValues[0] ??
-    displayMmFor(draft.actuation[sampleIdx].actuationPoint, sampleTravel);
+    actValues.some((v) => Math.abs(v - actValues[0]) > 0.005);
+  const actMm = actValues[0] ?? getKeyActuationMm(draft, sampleIdx, sampleTravel);
 
-  const rtEnabledCount = targets.filter((k) => draft.actuation[k].rtDown > 0).length;
+  const rtEnabledCount = targets.filter((k) => isKeyRtEnabled(draft, k)).length;
   const rtAllOn = hasSelection && rtEnabledCount === targets.length;
   const rtAnyOn = hasSelection && rtEnabledCount > 0;
   const crtAnyOn =
     rtAnyOn &&
-    targets.some((k) => draft.actuation[k].rtDown > 0 && draft.actuation[k].continuous);
+    targets.some((k) => isKeyRtEnabled(draft, k) && isKeyRtContinuous(draft, k));
 
-  const rtDownSample =
-    targets.find((k) => draft.actuation[k].rtDown > 0) ?? sampleIdx;
-  const rtDownMm =
-    draft.actuation[rtDownSample].rtDown > 0
-      ? displayMmFor(draft.actuation[rtDownSample].rtDown, getTravelMm(rtDownSample))
-      : 0.15;
-  const rtUpMm =
-    draft.actuation[rtDownSample].rtUp > 0
-      ? displayMmFor(draft.actuation[rtDownSample].rtUp, getTravelMm(rtDownSample))
-      : rtDownMm;
-  const isEffectiveSplit = splitRt || Math.abs(rtUpMm - rtDownMm) > 0.015;
+  const rtDownSample = targets.find((k) => isKeyRtEnabled(draft, k)) ?? sampleIdx;
+  const rtDownMm = isKeyRtEnabled(draft, rtDownSample)
+    ? getKeyRtDownMm(draft, rtDownSample, getTravelMm(rtDownSample))
+    : 0.1;
+  const rtUpMm = isKeyRtEnabled(draft, rtDownSample)
+    ? getKeyRtUpMm(draft, rtDownSample, getTravelMm(rtDownSample))
+    : rtDownMm;
+  const isEffectiveSplit = splitRt || Math.abs(rtUpMm - rtDownMm) > 0.005;
+  const isUltraFineRt =
+    rtAnyOn && (rtDownMm < 0.05 || (isEffectiveSplit && rtUpMm < 0.05));
 
   const setActuationForTargets = (nextMm: number, merge = false) => {
-    if (!hasSelection) return;
-    const clamped = round05(clamp(nextMm, 0.1, minTravel));
+    if (!hasSelection || !Number.isFinite(nextMm)) return;
+    const clamped = snapStep(clamp(nextMm, 0.1, minTravel));
     mutateDraft(
       (d) => {
         for (const k of targets) {
           const t = getTravelMm(k);
-          d.actuation[k].actuationPoint = mmToDistFor(clamp(clamped, 0.1, t), t);
+          const mm = clamp(clamped, 0.1, t);
+          if (d.actuationHd) {
+            d.actuationHd[k].act5um = Math.max(2, mmToFiveUm(mm, t));
+            d.actuation[k] = actuationHdToLegacy(d.actuationHd[k], t);
+          } else {
+            d.actuation[k].actuationPoint = mmToDistFor(mm, t);
+          }
         }
       },
       `Set actuation ${clamped.toFixed(2)} mm (${targets.length} key${targets.length === 1 ? '' : 's'})`,
@@ -192,7 +211,20 @@ export function ActuationView() {
       (d) => {
         for (const k of targets) {
           const t = getTravelMm(k);
-          if (enable) {
+          if (d.actuationHd) {
+            if (enable) {
+              const def5 = Math.max(1, mmToFiveUm(0.1, t));
+              const cur = d.actuationHd[k].rtDown5um > 0 ? d.actuationHd[k].rtDown5um : def5;
+              d.actuationHd[k].rtDown5um = cur;
+              d.actuationHd[k].rtUp5um =
+                d.actuationHd[k].rtUp5um > 0 ? d.actuationHd[k].rtUp5um : cur;
+            } else {
+              d.actuationHd[k].rtDown5um = 0;
+              d.actuationHd[k].rtUp5um = 0;
+              d.actuationHd[k].continuous = false;
+            }
+            d.actuation[k] = actuationHdToLegacy(d.actuationHd[k], t);
+          } else if (enable) {
             const def = mmToDistFor(0.15, t);
             const cur = d.actuation[k].rtDown > 0 ? d.actuation[k].rtDown : def;
             d.actuation[k].rtDown = cur;
@@ -211,18 +243,27 @@ export function ActuationView() {
   };
 
   const setRtDownForTargets = (nextMm: number, merge = false) => {
-    if (!hasSelection) return;
-    const clamped = round05(clamp(nextMm, 0.05, 2.0));
+    if (!hasSelection || !Number.isFinite(nextMm)) return;
+    const clamped = snapStep(clamp(nextMm, minRtMm, 2.0));
     mutateDraft(
       (d) => {
         for (const k of targets) {
           const t = getTravelMm(k);
-          const dist = Math.max(1, mmToDistFor(clamped, t));
-          d.actuation[k].rtDown = dist;
-          if (!isEffectiveSplit) {
-            d.actuation[k].rtUp = dist;
-          } else if (d.actuation[k].rtUp === 0) {
-            d.actuation[k].rtUp = dist;
+          if (d.actuationHd) {
+            const u5 = Math.max(1, mmToFiveUm(clamped, t));
+            d.actuationHd[k].rtDown5um = u5;
+            if (!isEffectiveSplit || d.actuationHd[k].rtUp5um === 0) {
+              d.actuationHd[k].rtUp5um = u5;
+            }
+            d.actuation[k] = actuationHdToLegacy(d.actuationHd[k], t);
+          } else {
+            const dist = Math.max(1, mmToDistFor(clamped, t));
+            d.actuation[k].rtDown = dist;
+            if (!isEffectiveSplit) {
+              d.actuation[k].rtUp = dist;
+            } else if (d.actuation[k].rtUp === 0) {
+              d.actuation[k].rtUp = dist;
+            }
           }
         }
       },
@@ -232,17 +273,26 @@ export function ActuationView() {
   };
 
   const setRtUpForTargets = (nextMm: number, merge = false) => {
-    if (!hasSelection) return;
-    const clamped = round05(clamp(nextMm, 0.05, 2.0));
+    if (!hasSelection || !Number.isFinite(nextMm)) return;
+    const clamped = snapStep(clamp(nextMm, minRtMm, 2.0));
     mutateDraft(
       (d) => {
         for (const k of targets) {
           const t = getTravelMm(k);
-          const dist = Math.max(1, mmToDistFor(clamped, t));
-          if (d.actuation[k].rtDown === 0) {
-            d.actuation[k].rtDown = dist;
+          if (d.actuationHd) {
+            const u5 = Math.max(1, mmToFiveUm(clamped, t));
+            if (d.actuationHd[k].rtDown5um === 0) {
+              d.actuationHd[k].rtDown5um = u5;
+            }
+            d.actuationHd[k].rtUp5um = u5;
+            d.actuation[k] = actuationHdToLegacy(d.actuationHd[k], t);
+          } else {
+            const dist = Math.max(1, mmToDistFor(clamped, t));
+            if (d.actuation[k].rtDown === 0) {
+              d.actuation[k].rtDown = dist;
+            }
+            d.actuation[k].rtUp = dist;
           }
-          d.actuation[k].rtUp = dist;
         }
       },
       `Set RT release ${clamped.toFixed(2)} mm`,
@@ -256,7 +306,13 @@ export function ActuationView() {
     if (!next && hasSelection && rtAnyOn) {
       mutateDraft((d) => {
         for (const k of targets) {
-          if (d.actuation[k].rtDown > 0) {
+          const t = getTravelMm(k);
+          if (d.actuationHd) {
+            if (d.actuationHd[k].rtDown5um > 0) {
+              d.actuationHd[k].rtUp5um = d.actuationHd[k].rtDown5um;
+              d.actuation[k] = actuationHdToLegacy(d.actuationHd[k], t);
+            }
+          } else if (d.actuation[k].rtDown > 0) {
             d.actuation[k].rtUp = d.actuation[k].rtDown;
           }
         }
@@ -271,12 +327,22 @@ export function ActuationView() {
       (d) => {
         for (const k of targets) {
           const t = getTravelMm(k);
-          if (enable && d.actuation[k].rtDown === 0) {
-            const def = mmToDistFor(0.15, t);
-            d.actuation[k].rtDown = def;
-            d.actuation[k].rtUp = def;
+          if (d.actuationHd) {
+            if (enable && d.actuationHd[k].rtDown5um === 0) {
+              const def5 = Math.max(1, mmToFiveUm(0.1, t));
+              d.actuationHd[k].rtDown5um = def5;
+              d.actuationHd[k].rtUp5um = def5;
+            }
+            d.actuationHd[k].continuous = enable;
+            d.actuation[k] = actuationHdToLegacy(d.actuationHd[k], t);
+          } else {
+            if (enable && d.actuation[k].rtDown === 0) {
+              const def = mmToDistFor(0.15, t);
+              d.actuation[k].rtDown = def;
+              d.actuation[k].rtUp = def;
+            }
+            d.actuation[k].continuous = enable;
           }
-          d.actuation[k].continuous = enable;
         }
       },
       enable ? 'Enable Continuous Rapid Trigger' : 'Disable Continuous Rapid Trigger',
@@ -287,15 +353,19 @@ export function ActuationView() {
   const meterTravel = meterKey ? getTravelMm(meterKey.index) : 3.5;
   const meterDepth = meterKey ? (depthsMm[meterKey.index] ?? 0) : 0;
   const meterAct = meterKey
-    ? displayMmFor(draft.actuation[meterKey.index].actuationPoint, meterTravel)
+    ? getKeyActuationMm(draft, meterKey.index, meterTravel)
     : null;
   const meterActuated = meterAct !== null && meterDepth >= meterAct && meterDepth > 0.04;
 
   const tachyonOn = Boolean(draft.rgb?.tachyonMode);
   const antiTouchOn = Boolean(perfConfig?.antiTouch);
+  const tournamentSafeAvail = supportsTournamentSafe(draft);
+  const tournamentSafeOn = Boolean(perfConfig?.tournamentSafe);
   const hyperTachyonOn = Boolean(perfConfig?.hyperTachyon);
   const priorityKeys = perfConfig?.priorityKeys ?? [];
-  const hyperRates = estimateHyperTachyonRates(priorityKeys.length);
+  const muxCount = countPriorityMuxes(priorityKeys);
+  const overMuxCap = muxCount > PERF_MAX_PRIORITY_MUXES;
+  const hyperRates = estimateHyperTachyonRates(priorityKeys);
 
   const toggleAntiTouch = () => {
     if (!perfConfig) return;
@@ -304,6 +374,15 @@ export function ActuationView() {
       if (!d.perfConfig) return;
       d.perfConfig.antiTouch = next;
     }, `False-touch prevention ${next ? 'ON' : 'OFF'}`);
+  };
+
+  const toggleTournamentSafe = () => {
+    if (!perfConfig || !tournamentSafeAvail) return;
+    const next = !perfConfig.tournamentSafe;
+    mutateDraft((d) => {
+      if (!d.perfConfig) return;
+      d.perfConfig.tournamentSafe = next;
+    }, `Tournament Safe Mode ${next ? 'ON' : 'OFF'}`);
   };
 
   const toggleHyperTachyon = () => {
@@ -317,7 +396,7 @@ export function ActuationView() {
 
   const setPriorityKeys = (nextKeys: readonly number[], label: string) => {
     if (!perfConfig) return;
-    const sanitized = sanitizePriorityKeys(nextKeys);
+    const sanitized = sanitizePriorityKeys(nextKeys, true);
     mutateDraft((d) => {
       if (!d.perfConfig) return;
       d.perfConfig.priorityKeys = sanitized;
@@ -326,7 +405,7 @@ export function ActuationView() {
 
   const togglePriorityKey = (keyIdx: number) => {
     if (!perfConfig) return;
-    const cur = sanitizePriorityKeys(perfConfig.priorityKeys);
+    const cur = sanitizePriorityKeys(perfConfig.priorityKeys, false);
     if (cur.includes(keyIdx)) {
       setPriorityKeys(
         cur.filter((k) => k !== keyIdx),
@@ -338,7 +417,15 @@ export function ActuationView() {
       addToast(
         'warn',
         `Maximum ${PERF_MAX_PRIORITY_KEYS} priority keys`,
-        'Remove a key first to add another to Hyper-Tachyon.',
+        'Remove a key first to add another to Tachyon 2.0.',
+      );
+      return;
+    }
+    if (!canAddPriorityKey(cur, keyIdx)) {
+      addToast(
+        'warn',
+        `Maximum ${PERF_MAX_PRIORITY_MUXES} distinct hardware muxes`,
+        'Tachyon 2.0 caps priority keys at 4 mux channels to keep scan rates ultra-fast.',
       );
       return;
     }
@@ -354,6 +441,54 @@ export function ActuationView() {
       d.rgb.tachyonMode = true;
       d.rgb.presetId = 0xff;
     }, 'Enable Tachyon Mode');
+  };
+
+  const selInT2Count = targets.filter((k) => priorityKeySet.has(k)).length;
+  const selAllInT2 = hasSelection && selInT2Count === targets.length;
+
+  const togglePriorityForSelected = () => {
+    if (!perfConfig || !hasSelection) return;
+    const cur = sanitizePriorityKeys(perfConfig.priorityKeys, false);
+    if (selAllInT2) {
+      const next = cur.filter((k) => !selectedKeys.has(k));
+      setPriorityKeys(next, `Remove ${targets.length} key${targets.length === 1 ? '' : 's'} from Tachyon 2.0`);
+      return;
+    }
+    const merged = [...cur];
+    let blockedKeys = false;
+    let blockedMuxes = false;
+    for (const k of targets) {
+      if (!merged.includes(k)) {
+        if (merged.length >= PERF_MAX_PRIORITY_KEYS) {
+          blockedKeys = true;
+        } else if (!canAddPriorityKey(merged, k)) {
+          blockedMuxes = true;
+        } else {
+          merged.push(k);
+        }
+      }
+    }
+    const sanitized = sanitizePriorityKeys(merged, true);
+    mutateDraft((d) => {
+      if (!d.perfConfig) return;
+      d.perfConfig.priorityKeys = sanitized;
+      if (sanitized.length > 0 && !d.perfConfig.hyperTachyon) {
+        d.perfConfig.hyperTachyon = true;
+      }
+    }, `Add ${targets.length} key${targets.length === 1 ? '' : 's'} to Tachyon 2.0`);
+    if (blockedMuxes) {
+      addToast(
+        'warn',
+        `Maximum ${PERF_MAX_PRIORITY_MUXES} distinct hardware muxes`,
+        'Some selected keys were skipped — Tachyon 2.0 allows up to 4 mux channels.',
+      );
+    } else if (blockedKeys) {
+      addToast(
+        'warn',
+        `Maximum ${PERF_MAX_PRIORITY_KEYS} Tachyon 2.0 keys`,
+        'Some selected keys were not added — remove keys first.',
+      );
+    }
   };
 
   const presetMatches = (presetKeys: readonly number[]) => {
@@ -376,14 +511,10 @@ export function ActuationView() {
           perKeyTravelMm={localPrefs.switchTravelMm}
           keyMeta={keyMeta}
           layer0Keymap={draft.keymaps[0]}
-          selectedKeys={pickingPriorityKeys ? priorityKeySet : selectedKeys}
+          selectedKeys={selectedKeys}
           dirtyKeys={dirtyKeys}
-          onKeyClick={
-            pickingPriorityKeys && perfConfig
-              ? (idx) => togglePriorityKey(idx)
-              : handleKeyClick
-          }
-          onKeyDragSelect={pickingPriorityKeys ? undefined : setKeySelected}
+          onKeyClick={handleKeyClick}
+          onKeyDragSelect={setKeySelected}
           onKeyPressStart={isDemo ? demoKeyPressStart : undefined}
           onKeyPressEnd={isDemo ? demoKeyPressEnd : undefined}
         />
@@ -397,61 +528,47 @@ export function ActuationView() {
           </span>
           <span className="h-4 w-px bg-[#232938]" aria-hidden="true" />
           <span className="text-[12.5px] text-muted truncate">
-            {pickingPriorityKeys
-              ? `Picking Hyper-Tachyon keys (${priorityKeys.length}/${PERF_MAX_PRIORITY_KEYS}) — click any key above to toggle.`
-              : 'Click or drag keys above to toggle. Shift+Click selects a range.'}
+            Click or drag keys above to toggle. Shift+Click selects a range.
           </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
-          {pickingPriorityKeys ? (
-            <Button
-              size="sm"
-              variant="primary"
-              onClick={() => setPickingPriorityKeys(false)}
-            >
-              Done picking
-            </Button>
-          ) : (
-            <>
-              <button
-                type="button"
-                onClick={selectWasdKeys}
-                className="rounded-md px-2.5 py-1 font-medium text-body hover:bg-[#1C222E] hover:text-ink cursor-pointer"
-              >
-                WASD
-              </button>
-              <button
-                type="button"
-                onClick={() => setSelectedKeys(ALPHA_INDICES)}
-                className="rounded-md px-2.5 py-1 font-medium text-body hover:bg-[#1C222E] hover:text-ink cursor-pointer"
-              >
-                Alphas
-              </button>
-              <button
-                type="button"
-                onClick={() => setSelectedKeys(MODIFIER_INDICES)}
-                className="rounded-md px-2.5 py-1 font-medium text-body hover:bg-[#1C222E] hover:text-ink cursor-pointer"
-              >
-                Modifiers
-              </button>
-              <span className="mx-1 h-4 w-px bg-[#232938]" aria-hidden="true" />
-              <button
-                type="button"
-                onClick={selectAllKeys}
-                className="rounded-md px-2.5 py-1 font-medium text-body hover:bg-[#1C222E] hover:text-ink cursor-pointer"
-              >
-                All
-              </button>
-              <button
-                type="button"
-                onClick={clearKeySelection}
-                className="rounded-md px-2.5 py-1 font-medium text-muted hover:bg-[#1C222E] hover:text-ink cursor-pointer"
-              >
-                Clear
-              </button>
-            </>
-          )}
+          <button
+            type="button"
+            onClick={selectWasdKeys}
+            className="rounded-md px-2.5 py-1 font-medium text-body hover:bg-[#1C222E] hover:text-ink cursor-pointer"
+          >
+            WASD
+          </button>
+          <button
+            type="button"
+            onClick={() => setSelectedKeys(ALPHA_INDICES)}
+            className="rounded-md px-2.5 py-1 font-medium text-body hover:bg-[#1C222E] hover:text-ink cursor-pointer"
+          >
+            Alphas
+          </button>
+          <button
+            type="button"
+            onClick={() => setSelectedKeys(MODIFIER_INDICES)}
+            className="rounded-md px-2.5 py-1 font-medium text-body hover:bg-[#1C222E] hover:text-ink cursor-pointer"
+          >
+            Modifiers
+          </button>
+          <span className="mx-1 h-4 w-px bg-[#232938]" aria-hidden="true" />
+          <button
+            type="button"
+            onClick={selectAllKeys}
+            className="rounded-md px-2.5 py-1 font-medium text-body hover:bg-[#1C222E] hover:text-ink cursor-pointer"
+          >
+            All
+          </button>
+          <button
+            type="button"
+            onClick={clearKeySelection}
+            className="rounded-md px-2.5 py-1 font-medium text-muted hover:bg-[#1C222E] hover:text-ink cursor-pointer"
+          >
+            Clear
+          </button>
         </div>
       </div>
 
@@ -460,9 +577,16 @@ export function ActuationView() {
         {/* Set Actuation Point */}
         <Card className="flex flex-col gap-4">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="font-display text-[14.5px] font-semibold text-ink">
-              Actuation point
-            </h2>
+            <div className="flex items-center gap-2 min-w-0">
+              <h2 className="font-display text-[14.5px] font-semibold text-ink">
+                Actuation point
+              </h2>
+              {isHd && (
+                <StatusPill tone="accent" dot={false} className="font-mono">
+                  0.01 mm HD
+                </StatusPill>
+              )}
+            </div>
             <span className="rounded-full border border-line bg-field px-2.5 py-0.5 font-mono text-[11px] text-muted">
               {!hasSelection ? 'No keys selected' : `${targets.length} selected`}
             </span>
@@ -477,17 +601,17 @@ export function ActuationView() {
               <Button
                 size="sm"
                 variant="secondary"
-                aria-label="Decrease actuation point by 0.05 mm"
+                aria-label={`Decrease actuation point by ${stepMm.toFixed(2)} mm`}
                 disabled={!hasSelection || actMm <= 0.1}
-                onClick={() => setActuationForTargets(actMm - 0.05)}
+                onClick={() => setActuationForTargets(actMm - stepMm)}
               >
-                −0.05
+                −{stepMm.toFixed(2)}
               </Button>
               <input
                 type="range"
                 min={0.1}
                 max={minTravel}
-                step={0.05}
+                step={stepMm}
                 value={clamp(actMm, 0.1, minTravel)}
                 disabled={!hasSelection}
                 onChange={(e) => setActuationForTargets(Number(e.target.value), true)}
@@ -497,18 +621,37 @@ export function ActuationView() {
               <Button
                 size="sm"
                 variant="secondary"
-                aria-label="Increase actuation point by 0.05 mm"
+                aria-label={`Increase actuation point by ${stepMm.toFixed(2)} mm`}
                 disabled={!hasSelection || actMm >= minTravel}
-                onClick={() => setActuationForTargets(actMm + 0.05)}
+                onClick={() => setActuationForTargets(actMm + stepMm)}
               >
-                +0.05
+                +{stepMm.toFixed(2)}
               </Button>
             </div>
-            <div className="flex items-center justify-between font-mono text-[11px] text-muted">
+            <div className="flex items-center justify-between gap-2 font-mono text-[11px] text-muted">
               <span>0.10 mm</span>
-              <span className="text-[14px] font-bold text-accent tabular-nums">
-                {!hasSelection ? '-' : actMixed ? 'Mixed' : `${actMm.toFixed(2)} mm`}
-              </span>
+              <div className="flex items-center gap-1.5">
+                {hasSelection && !actMixed ? (
+                  <input
+                    type="number"
+                    min={0.1}
+                    max={minTravel}
+                    step={stepMm}
+                    value={Number(actMm.toFixed(2))}
+                    onChange={(e) => {
+                      const v = parseFloat(e.target.value);
+                      if (Number.isFinite(v)) setActuationForTargets(v, true);
+                    }}
+                    aria-label="Exact actuation point in millimeters"
+                    className="w-[68px] rounded-md border border-line bg-field px-1.5 py-0.5 text-center font-mono text-[13px] font-bold text-accent tabular-nums focus:border-accent focus:outline-none"
+                  />
+                ) : (
+                  <span className="text-[14px] font-bold text-accent tabular-nums">
+                    {!hasSelection ? '-' : 'Mixed'}
+                  </span>
+                )}
+                <span className="text-[11px] text-muted">mm</span>
+              </div>
               <span>{minTravel.toFixed(2)} mm</span>
             </div>
           </div>
@@ -518,7 +661,7 @@ export function ActuationView() {
             <div className="flex flex-wrap gap-1.5">
               {[0.1, 0.3, 0.4, 0.8, 1.2, 1.6, 2.2].map((v) => {
                 if (v > minTravel) return null;
-                const active = hasSelection && !actMixed && Math.abs(actMm - v) < 0.02;
+                const active = hasSelection && !actMixed && Math.abs(actMm - v) < 0.008;
                 return (
                   <button
                     key={v}
@@ -539,16 +682,19 @@ export function ActuationView() {
           </div>
 
           <p className="mt-auto border-t border-line-subtle pt-3 text-[11.5px] text-muted">
-            LeiifaMLv2 scans all 61 key sensors at 8,028 Hz across full switch travel.
+            ~5.25 kHz full-board scan · 8,000 Hz USB polling.
           </p>
         </Card>
 
         {/* Rapid Trigger + Continuous RT */}
         <Card className="flex flex-col gap-4">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="font-display text-[14.5px] font-semibold text-ink">
-              Rapid Trigger
-            </h2>
+            <div className="flex items-center gap-2 min-w-0">
+              <h2 className="font-display text-[14.5px] font-semibold text-ink">
+                Rapid Trigger
+              </h2>
+              <HelpDot title={HELP_POPOVERS.rtSensitivity.paragraphs.join(' ')} />
+            </div>
             <Switch
               label="Enable Rapid Trigger for selected keys"
               checked={rtAllOn}
@@ -557,16 +703,24 @@ export function ActuationView() {
             />
           </div>
 
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-[12.5px] font-medium text-body">
               Split press / release
             </span>
-            <Switch
-              label="Split Rapid Trigger press and release sensitivity"
-              checked={isEffectiveSplit && rtAnyOn}
-              disabled={!rtAnyOn}
-              onChange={() => toggleSplitRt()}
-            />
+            <div className="flex items-center gap-2">
+              <span
+                title="0.05–0.10 mm is the esports sweet spot: instant counter-strafe & osu! resets well above Hall sensor noise."
+                className="rounded-full border border-[#1E3A2F] bg-[#0F241C] px-2 py-0.5 font-mono text-[10px] font-semibold text-[#4ADE80]"
+              >
+                0.05–0.10 mm esports
+              </span>
+              <Switch
+                label="Split Rapid Trigger press and release sensitivity"
+                checked={isEffectiveSplit && rtAnyOn}
+                disabled={!rtAnyOn}
+                onChange={() => toggleSplitRt()}
+              />
+            </div>
           </div>
 
           <div className={`flex flex-col gap-2 ${!rtAnyOn ? 'opacity-45' : ''}`}>
@@ -583,17 +737,17 @@ export function ActuationView() {
                 size="sm"
                 variant="secondary"
                 aria-label="Decrease Rapid Trigger press sensitivity"
-                disabled={!rtAnyOn || rtDownMm <= 0.05}
-                onClick={() => setRtDownForTargets(rtDownMm - 0.05)}
+                disabled={!rtAnyOn || rtDownMm <= minRtMm}
+                onClick={() => setRtDownForTargets(rtDownMm - stepMm)}
               >
                 −
               </Button>
               <input
                 type="range"
-                min={0.05}
+                min={minRtMm}
                 max={2.0}
-                step={0.05}
-                value={clamp(rtDownMm, 0.05, 2.0)}
+                step={stepMm}
+                value={clamp(rtDownMm, minRtMm, 2.0)}
                 disabled={!rtAnyOn}
                 onChange={(e) => setRtDownForTargets(Number(e.target.value), true)}
                 aria-label="Rapid trigger press sensitivity"
@@ -604,7 +758,7 @@ export function ActuationView() {
                 variant="secondary"
                 aria-label="Increase Rapid Trigger press sensitivity"
                 disabled={!rtAnyOn || rtDownMm >= 2.0}
-                onClick={() => setRtDownForTargets(rtDownMm + 0.05)}
+                onClick={() => setRtDownForTargets(rtDownMm + stepMm)}
               >
                 +
               </Button>
@@ -624,17 +778,17 @@ export function ActuationView() {
                   size="sm"
                   variant="secondary"
                   aria-label="Decrease Rapid Trigger release sensitivity"
-                  disabled={!rtAnyOn || rtUpMm <= 0.05}
-                  onClick={() => setRtUpForTargets(rtUpMm - 0.05)}
+                  disabled={!rtAnyOn || rtUpMm <= minRtMm}
+                  onClick={() => setRtUpForTargets(rtUpMm - stepMm)}
                 >
                   −
                 </Button>
                 <input
                   type="range"
-                  min={0.05}
+                  min={minRtMm}
                   max={2.0}
-                  step={0.05}
-                  value={clamp(rtUpMm, 0.05, 2.0)}
+                  step={stepMm}
+                  value={clamp(rtUpMm, minRtMm, 2.0)}
                   disabled={!rtAnyOn}
                   onChange={(e) => setRtUpForTargets(Number(e.target.value), true)}
                   aria-label="Rapid trigger release sensitivity"
@@ -645,11 +799,17 @@ export function ActuationView() {
                   variant="secondary"
                   aria-label="Increase Rapid Trigger release sensitivity"
                   disabled={!rtAnyOn || rtUpMm >= 2.0}
-                  onClick={() => setRtUpForTargets(rtUpMm + 0.05)}
+                  onClick={() => setRtUpForTargets(rtUpMm + stepMm)}
                 >
                   +
                 </Button>
               </div>
+            </div>
+          )}
+
+          {isUltraFineRt && (
+            <div className="rounded-lg border border-line-subtle bg-field px-2.5 py-1.5 text-[11px] leading-snug text-muted">
+              Ultra-fine &lt;0.05 mm RT enabled — works best mid-stroke; 0.05–0.10 mm is recommended for zero-chatter esports consistency.
             </div>
           )}
 
@@ -736,20 +896,20 @@ export function ActuationView() {
         </Card>
       </div>
 
-      {/* 4. LeiifaMLv2 v2.14 Performance Tuning: False-Touch Prevention & Hyper-Tachyon Priority Keys */}
+      {/* 4. LeiifaMLv2 v2.14 Performance Tuning: False-Touch Prevention & Tachyon 2.0 */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {/* Anti-Accidental-Touch (False-Touch Prevention) */}
-        <Card className="flex flex-col gap-3.5">
+        <Card className="flex flex-col gap-3">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <h2 className="font-display text-[14.5px] font-semibold text-ink truncate">
-                False-touch prevention
+                Anti-accidental touch
               </h2>
               <HelpDot title={HELP_POPOVERS.antiTouch.paragraphs.join(' ')} />
             </div>
             <div className="flex items-center gap-2.5 shrink-0">
               {perfConfig ? (
-                <StatusPill tone={antiTouchOn ? 'ok' : 'neutral'} dot={false}>
+                <StatusPill tone={antiTouchOn ? 'warn' : 'ok'} dot={false}>
                   {antiTouchOn ? 'Rest shield' : '0.10 mm'}
                 </StatusPill>
               ) : (
@@ -758,7 +918,7 @@ export function ActuationView() {
                 </StatusPill>
               )}
               <Switch
-                label="Enable false-touch prevention rest shield"
+                label="Enable anti-accidental touch rest shield"
                 checked={antiTouchOn}
                 disabled={!perfConfig}
                 onChange={() => toggleAntiTouch()}
@@ -767,18 +927,44 @@ export function ActuationView() {
           </div>
 
           <p className="text-[12.5px] leading-relaxed text-muted">
-            {antiTouchOn
-              ? 'Smooth top rest shield (~0.15–0.18 mm) is active so resting heavy fingers or casual typing will not misfire.'
-              : 'OFF keeps a smooth, true 0.10 mm gaming response with zero deadzone cliff.'}
+            Prevents accidental presses while resting fingers.
           </p>
 
-          {!perfConfig ? (
+          {perfConfig && (
+            <div className="mt-auto flex items-center justify-between gap-3 border-t border-line-subtle pt-3">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="text-[13px] font-semibold text-ink">
+                    Tournament Safe Mode
+                  </span>
+                  <HelpDot title={HELP_POPOVERS.tournamentSafe.paragraphs.join(' ')} />
+                  {tournamentSafeAvail ? (
+                    <StatusPill tone={tournamentSafeOn ? 'ok' : 'neutral'} dot={tournamentSafeOn}>
+                      {tournamentSafeOn ? '1:1 Safe' : 'Off'}
+                    </StatusPill>
+                  ) : (
+                    <StatusPill tone="warn" dot={false}>
+                      v2.15+
+                    </StatusPill>
+                  )}
+                </div>
+                <p className="mt-0.5 text-[11.5px] leading-snug text-muted">
+                  CS2 / Vanguard / FACEIT 1:1 — disables SOCD Null-Bind, Macros &amp; multi-action DKS while keeping RT, 8K &amp; Tachyon 2.0 active.
+                </p>
+              </div>
+              <Switch
+                label="Enable Tournament Safe Mode"
+                checked={tournamentSafeOn}
+                disabled={!tournamentSafeAvail}
+                onChange={() => toggleTournamentSafe()}
+              />
+            </div>
+          )}
+
+          {!perfConfig && (
             <InfoBox tone="warn" icon="warning" title="Requires LeiifaMLv2 v2.14+">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span>
-                  Update your keyboard in Firmware Hub to enable False-Touch Prevention and
-                  Hyper-Tachyon priority scanning.
-                </span>
+                <span>Update in Firmware Hub to unlock Anti-accidental touch and Tachyon 2.0.</span>
                 <Button
                   size="sm"
                   variant="primary"
@@ -788,57 +974,51 @@ export function ActuationView() {
                 </Button>
               </div>
             </InfoBox>
-          ) : (
-            <div className="mt-auto border-t border-line-subtle pt-1">
-              <SpecRow
-                label="Top response"
-                value={antiTouchOn ? 'Smooth shield (~0.15–0.18 mm)' : 'True 0.10 mm (zero cliff)'}
-              />
-              <SpecRow
-                label="Best for"
-                value={antiTouchOn ? 'Heavy fingers & casual typing' : 'Competitive FPS & osu!'}
-                last
-              />
-            </div>
           )}
         </Card>
 
-        {/* Hyper-Tachyon Priority Keys (12-21 kHz) */}
-        <Card className="flex flex-col gap-3.5" highlight={Boolean(perfConfig && hyperTachyonOn && tachyonOn)}>
+        {/* Tachyon 2.0 (Priority Keys) */}
+        <Card className="flex flex-col gap-3" highlight={Boolean(perfConfig && hyperTachyonOn && tachyonOn)}>
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
               <h2 className="font-display text-[14.5px] font-semibold text-ink truncate">
-                Hyper-Tachyon priority keys
+                Tachyon 2.0
               </h2>
               <HelpDot title={HELP_POPOVERS.hyperTachyon.paragraphs.join(' ')} />
-            </div>
-            <div className="flex items-center gap-2.5 shrink-0">
-              {perfConfig ? (
+              {perfConfig && (
+                <>
+                  <span className="rounded-full border border-line bg-field px-2 py-0.5 font-mono text-[11px] text-muted tabular-nums">
+                    {priorityKeys.length} / {PERF_MAX_PRIORITY_KEYS} keys
+                  </span>
+                  <span
+                    className={`rounded-full border px-2 py-0.5 font-mono text-[11px] tabular-nums ${
+                      overMuxCap
+                        ? 'border-warn-border bg-warn-bg text-warn font-semibold'
+                        : 'border-line bg-field text-muted'
+                    }`}
+                  >
+                    {muxCount} / {PERF_MAX_PRIORITY_MUXES} muxes
+                  </span>
+                </>
+              )}
+              {perfConfig && hyperTachyonOn && priorityKeys.length > 0 && (
                 <StatusPill
-                  tone={
-                    hyperTachyonOn && tachyonOn && priorityKeys.length > 0
-                      ? 'ok'
-                      : hyperTachyonOn
-                        ? 'accent'
-                        : 'neutral'
-                  }
-                  dot={hyperTachyonOn && tachyonOn && priorityKeys.length > 0}
+                  tone={tachyonOn ? 'ok' : 'warn'}
+                  dot={tachyonOn}
                   className="font-mono"
                 >
-                  {hyperTachyonOn && priorityKeys.length > 0
-                    ? tachyonOn
-                      ? `~${hyperRates.priorityKhz} kHz`
-                      : 'Standby'
-                    : 'Off'}
+                  {tachyonOn ? 'Active' : 'Standby'}
                 </StatusPill>
-              ) : (
+              )}
+            </div>
+            <div className="flex items-center gap-2.5 shrink-0">
+              {!perfConfig && (
                 <StatusPill tone="warn" dot={false}>
                   v2.14+
                 </StatusPill>
               )}
               <Switch
-                tone="teal"
-                label="Enable Hyper-Tachyon priority key scanning"
+                label="Enable Tachyon 2.0 priority key scanning"
                 checked={hyperTachyonOn}
                 disabled={!perfConfig}
                 onChange={() => toggleHyperTachyon()}
@@ -847,22 +1027,40 @@ export function ActuationView() {
           </div>
 
           <p className="text-[12.5px] leading-relaxed text-muted">
-            Activates automatically when Tachyon Mode is ON — keeping Static RGB lit for dark rooms
-            — and scans chosen keys at ~12–21 kHz while other keys stay on the background sweep (~4.55 kHz full-board).
+            Max scan rate on your main keys. Fewer keys = faster scan.
           </p>
 
           {!perfConfig ? (
             <InfoBox tone="warn" icon="warning" title="Requires LeiifaMLv2 v2.14+">
-              Update in Firmware Hub to boost up to 8 priority keys to 12–21 kHz while in Tachyon
-              Mode.
+              Update in Firmware Hub to unlock Tachyon 2.0 priority scanning.
             </InfoBox>
           ) : (
             <>
+              {overMuxCap && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warn-border bg-warn-bg px-3 py-2 text-[12px]">
+                  <span className="text-ink">
+                    Priority keys span <strong>{muxCount}</strong> muxes (v2.15 limit is{' '}
+                    <strong>{PERF_MAX_PRIORITY_MUXES}</strong>).
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    onClick={() =>
+                      setPriorityKeys(
+                        trimPriorityKeysToMaxMuxes(priorityKeys),
+                        'Trim Tachyon 2.0 keys to 4 muxes',
+                      )
+                    }
+                  >
+                    Trim to 4 muxes
+                  </Button>
+                </div>
+              )}
+
               {hyperTachyonOn && !tachyonOn && (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warn-border bg-warn-bg px-3 py-2 text-[12px]">
                   <span className="text-ink">
-                    Tachyon Mode is currently <strong className="font-semibold">OFF</strong>. Turn
-                    it on to activate ~{hyperRates.priorityKhz} kHz scanning.
+                    Tachyon Mode is <strong className="font-semibold">OFF</strong> — turn it on to activate.
                   </span>
                   <Button size="sm" variant="primary" onClick={enableTachyonMode}>
                     Turn on Tachyon
@@ -871,56 +1069,49 @@ export function ActuationView() {
               )}
 
               {/* 1-Click Presets */}
-              <div className="flex flex-col gap-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <CapsLabel>Quick presets</CapsLabel>
-                  <span className="font-mono text-[11px] text-muted tabular-nums">
-                    {priorityKeys.length} / {PERF_MAX_PRIORITY_KEYS} keys
-                  </span>
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {HYPER_TACHYON_PRESETS.map((preset) => {
-                    const active = presetMatches(preset.keys);
-                    return (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        onClick={() =>
-                          setPriorityKeys(
-                            preset.keys,
-                            `Set Hyper-Tachyon preset: ${preset.label}`,
-                          )
-                        }
-                        className={`rounded-md border px-2.5 py-1 font-mono text-[11.5px] cursor-pointer transition-colors ${
-                          active
-                            ? 'border-[#14B8A6] bg-[#14B8A6] text-[#0D0F13] font-semibold'
-                            : 'border-line bg-field text-body hover:border-[#343E52] hover:text-ink'
-                        }`}
-                      >
-                        {preset.label}
-                      </button>
-                    );
-                  })}
-                  <button
-                    type="button"
-                    disabled={priorityKeys.length === 0}
-                    onClick={() =>
-                      setPriorityKeys([], 'Clear Hyper-Tachyon priority keys')
-                    }
-                    className="rounded-md border border-line bg-field px-2.5 py-1 text-[11.5px] font-medium text-muted hover:text-ink cursor-pointer disabled:opacity-40 disabled:cursor-default"
-                  >
-                    Clear
-                  </button>
-                </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {HYPER_TACHYON_PRESETS.map((preset) => {
+                  const active = presetMatches(preset.keys);
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() =>
+                        setPriorityKeys(
+                          preset.keys,
+                          `Set Tachyon 2.0 preset: ${preset.label}`,
+                        )
+                      }
+                      className={`rounded-md border px-2.5 py-1 font-mono text-[11.5px] cursor-pointer transition-colors ${
+                        active
+                          ? 'border-accent bg-accent text-on-accent font-semibold'
+                          : 'border-line bg-field text-body hover:border-[#343E52] hover:text-ink'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
+                <span className="mx-1 h-3.5 w-px bg-[#232938]" aria-hidden="true" />
+                <button
+                  type="button"
+                  disabled={priorityKeys.length === 0}
+                  onClick={() =>
+                    setPriorityKeys([], 'Clear Tachyon 2.0 priority keys')
+                  }
+                  className="rounded-md px-2 py-1 text-[11.5px] font-medium text-muted hover:bg-field hover:text-[#F87171] cursor-pointer disabled:opacity-40 disabled:cursor-default"
+                >
+                  Clear
+                </button>
               </div>
 
-              {/* Selected Key Badges + Interactive Picker Toggle */}
-              <div className="flex flex-col gap-2 border-t border-line-subtle pt-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-1.5 min-h-[26px]">
+              {/* Selected Key Badges + RT-Style Selected Toggle */}
+              <div className="flex flex-col gap-2 border-t border-line-subtle pt-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 min-h-[26px]">
+                  <div className="flex flex-wrap items-center gap-1.5 min-w-0 flex-1">
                     {priorityKeys.length === 0 ? (
                       <span className="text-[12px] text-muted">
-                        No priority keys selected — pick up to {PERF_MAX_PRIORITY_KEYS} keys.
+                        No keys assigned — select keys above or pick a preset.
                       </span>
                     ) : (
                       priorityKeys.map((kIdx) => (
@@ -929,7 +1120,7 @@ export function ActuationView() {
                           type="button"
                           onClick={() => togglePriorityKey(kIdx)}
                           title={`Remove ${KEYS_61[kIdx]?.label ?? kIdx}`}
-                          className="inline-flex items-center gap-1 rounded-md border border-[#14B8A6]/45 bg-[#14B8A6]/12 px-2 py-0.5 font-mono text-[11px] font-semibold text-ink hover:bg-[#14B8A6]/22 cursor-pointer"
+                          className="inline-flex items-center gap-1 rounded-md border border-line bg-field px-2 py-0.5 font-mono text-[11.5px] font-semibold text-ink hover:border-[#F87171] hover:text-[#F87171] cursor-pointer"
                         >
                           <span>{KEYS_61[kIdx]?.shortLabel ?? kIdx}</span>
                           <span className="text-muted">×</span>
@@ -937,13 +1128,21 @@ export function ActuationView() {
                       ))
                     )}
                   </div>
-                  <Button
-                    size="sm"
-                    variant={pickingPriorityKeys ? 'primary' : 'secondary'}
-                    onClick={() => setPickingPriorityKeys((v) => !v)}
-                  >
-                    {pickingPriorityKeys ? 'Done picking' : 'Pick keys'}
-                  </Button>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="text-[11.5px] font-medium text-muted">
+                      {!hasSelection
+                        ? 'Select keys above'
+                        : targets.length === 1
+                          ? `Selected: ${KEYS_61[targets[0]]?.shortLabel ?? targets[0]}`
+                          : `Selected (${targets.length})`}
+                    </span>
+                    <Switch
+                      label="Enable Tachyon 2.0 for selected keys"
+                      checked={selAllInT2}
+                      disabled={!hasSelection}
+                      onChange={() => togglePriorityForSelected()}
+                    />
+                  </div>
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-muted tabular-nums">
@@ -956,7 +1155,9 @@ export function ActuationView() {
                   <span>
                     Other keys:{' '}
                     <strong className="text-ink">
-                      {priorityKeys.length > 0 ? `~${hyperRates.otherKhz.toFixed(1)} kHz` : '4.55 kHz'}
+                      {priorityKeys.length > 0
+                        ? `~${hyperRates.otherKhz.toFixed(2)} kHz (normal 5.25 kHz)`
+                        : '5.25 kHz'}
                     </strong>
                   </span>
                 </div>

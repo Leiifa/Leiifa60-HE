@@ -16,12 +16,12 @@ use gpui::{
 };
 use madctl::features::keymap::LAYOUT;
 use madctl::libhmk::{
-    Actuation, AdvancedKey, AdvancedKeyData, KEYCODE_GROUPS, LibhmkStatus, MACRO_NODE_NONE, MacroNode,
+    Actuation, ActuationHd, AdvancedKey, AdvancedKeyData, KEYCODE_GROUPS, LibhmkStatus, MACRO_NODE_NONE, MacroNode,
     NULL_BIND_BEHAVIORS, NUM_KEYS, NUM_LAYERS, NUM_MACRO_NODES, NUM_PROFILES, PERF_MAX_PRIORITY_KEYS,
-    PERF_PRIORITY_PRESETS, PerfConfig, RGB_BASE_MODES, RGB_BLEND_MODES,
+    PERF_MAX_PRIORITY_MUXES, PERF_PRIORITY_PRESETS, RGB_BASE_MODES, RGB_BLEND_MODES,
     RGB_DIRS, RGB_IND_ACTIVE_PROFILE, RGB_IND_CAPS_EN, RGB_IND_FN_DIM_UNMAPPED, RGB_IND_FN_EN,
     RGB_IND_FN_SMART_GROUPS, RGB_IND_SHOW_IN_TACHYON, RGB_MAX_LAYERS, RGB_PRESETS, RGB_SOFT_CAP, RgbColor,
-    RgbGlobalState, RgbIndicators, RgbLayer, display_mm_for, dist_to_mm_for, gamepad_btn_name, kc_name, mm_to_dist_for,
+    RgbGlobalState, RgbIndicators, RgbLayer, display_mm_for, gamepad_btn_name, kc_name, mm_to_dist_for,
 };
 use madctl::proto;
 
@@ -443,11 +443,16 @@ fn actuation_point_card(app: &Leiifa, title: &'static str, body: &'static str, s
     let has_sel = app.libhmk_has_selection();
     let act_en = has_sel && !app.busy();
     let (act_lo, act_hi, _) = app.libhmk_range(LibhmkField::Actuation);
+    let hd_mode = app.libhmk.as_ref().is_some_and(|s| s.supports_actuation_hd());
     hmk_card()
         .min_w(px(300.))
         .child(div().flex().items_center().justify_between().gap_2()
             .child(hmk_title(title, has_sel).child(help(app, cx, Topic::Actuation, 0)))
-            .child(scope_badge(scope, has_sel)))
+            .child(
+                div().flex().items_center().gap(px(5.))
+                    .when(hd_mode, |d| d.child(status_pill("0.01 mm HD", OK, OK_BG, OK_BORDER).font_family(MONO_FONT)))
+                    .child(scope_badge(scope, has_sel)),
+            ))
         .child(hmk_body(body, has_sel))
         .child(
             div().flex().items_center().gap_2().pt_2()
@@ -464,14 +469,27 @@ fn actuation_point_card(app: &Leiifa, title: &'static str, body: &'static str, s
 }
 
 #[allow(clippy::too_many_arguments)]
-fn rt_toggle_btn(id: &'static str, prof: u8, cur_act: [Actuation; NUM_KEYS], targets: Vec<usize>, state: Option<bool>, rt_all_on: bool, enabled: bool, cx: &mut Cx) -> Stateful<Div> {
+fn rt_toggle_btn(id: &'static str, prof: u8, cur_act: [Actuation; NUM_KEYS], cur_hd: Option<[ActuationHd; NUM_KEYS]>, targets: Vec<usize>, state: Option<bool>, rt_all_on: bool, enabled: bool, cx: &mut Cx) -> Stateful<Div> {
     div().id(id).when(enabled, |d| d.cursor_pointer()).child(toggle(state, enabled)).on_click(cx.listener(move |this, _, _, cx| {
         if enabled && !this.busy() && !targets.is_empty() {
             let mut next = cur_act;
+            let mut next_hd = cur_hd;
             let enable = !rt_all_on;
             for &k in &targets {
-                if enable {
-                    let def_d = mm_to_dist_for(0.15, this.libhmk_key_travel(k));
+                let travel = this.libhmk_key_travel(k);
+                if let Some(hd) = next_hd.as_mut() {
+                    if enable {
+                        let d5 = if hd[k].rt_down_5um > 0 { hd[k].rt_down_5um } else { ActuationHd::mm_to_5um(0.10) };
+                        hd[k].rt_down_5um = d5;
+                        hd[k].rt_up_5um = if hd[k].rt_up_5um > 0 { hd[k].rt_up_5um } else { d5 };
+                    } else {
+                        hd[k].rt_down_5um = 0;
+                        hd[k].rt_up_5um = 0;
+                        hd[k].continuous = false;
+                    }
+                    next[k] = hd[k].to_legacy(travel);
+                } else if enable {
+                    let def_d = mm_to_dist_for(0.10, travel);
                     let d = if next[k].rt_down > 0 { next[k].rt_down } else { def_d };
                     next[k].rt_down = d;
                     next[k].rt_up = if next[k].rt_up > 0 { next[k].rt_up } else { d };
@@ -479,13 +497,16 @@ fn rt_toggle_btn(id: &'static str, prof: u8, cur_act: [Actuation; NUM_KEYS], tar
                     next[k].rt_down = 0; next[k].rt_up = 0; next[k].continuous = false;
                 }
             }
-            this.libhmk_set_actuation(prof, next, cx);
+            this.libhmk_set_actuation(prof, next, next_hd, cx);
         }
     }))
 }
 
 #[allow(clippy::too_many_arguments)]
-fn append_rt_sensitivity_controls(mut card_el: Div, app: &Leiifa, prof: u8, cur_act: [Actuation; NUM_KEYS], targets: Vec<usize>, rt_on: bool, split: bool, rt_sens_en: bool, split_id: &'static str, cx: &mut Cx) -> Div {
+fn append_rt_sensitivity_controls(mut card_el: Div, app: &Leiifa, prof: u8, cur_act: [Actuation; NUM_KEYS], cur_hd: Option<[ActuationHd; NUM_KEYS]>, targets: Vec<usize>, rt_on: bool, split: bool, rt_sens_en: bool, split_id: &'static str, cx: &mut Cx) -> Div {
+    let rt_cur = app.libhmk_field_value(LibhmkField::RtDown);
+    let in_esports_band = rt_on && rt_cur.is_some_and(|v| (0.049..=0.101).contains(&v));
+    let ultra_fine = rt_on && rt_cur.is_some_and(|v| v < 0.049);
     card_el = card_el
         .child(
             div().flex().items_center().justify_between().pt_1()
@@ -497,25 +518,45 @@ fn append_rt_sensitivity_controls(mut card_el: Div, app: &Leiifa, prof: u8, cur_
                             this.libhmk_rt_split = next_split;
                             if !next_split {
                                 let mut next = cur_act;
-                                for &k in &targets { next[k].rt_up = next[k].rt_down; }
-                                this.libhmk_set_actuation(prof, next, cx);
+                                let mut next_hd = cur_hd;
+                                for &k in &targets {
+                                    if let Some(hd) = next_hd.as_mut() {
+                                        hd[k].rt_up_5um = hd[k].rt_down_5um;
+                                        next[k] = hd[k].to_legacy(this.libhmk_key_travel(k));
+                                    } else {
+                                        next[k].rt_up = next[k].rt_down;
+                                    }
+                                }
+                                this.libhmk_set_actuation(prof, next, next_hd, cx);
                             } else { cx.notify(); }
                         }
                     })),
                 ),
         )
-        .child(div().pt_1().child(caps_label(if split && rt_on { "PRESS SENSITIVITY" } else { "SENSITIVITY" })))
+        .child(
+            div().flex().items_center().justify_between().gap_2().pt_1()
+                .child(caps_label(if split && rt_on { "PRESS SENSITIVITY" } else { "SENSITIVITY" }))
+                .child(status_pill(
+                    "0.05–0.10 mm esports recommended",
+                    if in_esports_band { OK } else { MUTED },
+                    if in_esports_band { OK_BG } else { FIELD },
+                    if in_esports_band { OK_BORDER } else { LINE_SUBTLE },
+                )),
+        )
         .child(div().flex().items_center().gap_3().child(libhmk_slider(app, LibhmkField::RtDown, false, 160.0, rt_sens_en, cx)).child(libhmk_number_box(app, LibhmkField::RtDown, rt_sens_en, cx)))
         .when(split && rt_on, |d| {
             d.child(div().pt_1().child(caps_label("RELEASE SENSITIVITY")))
                 .child(div().flex().items_center().gap_3().child(libhmk_slider(app, LibhmkField::RtUp, false, 160.0, rt_sens_en, cx)).child(libhmk_number_box(app, LibhmkField::RtUp, rt_sens_en, cx)))
         })
+        .when(ultra_fine, |d| {
+            d.child(small_text("0.01–0.04 mm steps are cleanest in the lower half of key travel (>= 1.8 mm)."))
+        })
         .child(div().flex().gap_3().child(div().flex_1().flex().justify_between().child(chip("HIGH")).child(chip("LOW"))).child(div().flex_none().w(px(110.))));
     card_el
 }
 
-fn rt_selection_state(has_sel: bool, targets: &[usize], act: &[Actuation; NUM_KEYS]) -> (Option<bool>, bool, bool) {
-    let rt_on_n = targets.iter().filter(|&&k| act[k].rt_down > 0).count();
+fn rt_selection_state(has_sel: bool, targets: &[usize], st: &LibhmkStatus) -> (Option<bool>, bool, bool) {
+    let rt_on_n = targets.iter().filter(|&&k| st.key_rt_enabled(k)).count();
     let toggle_state = if !has_sel || rt_on_n == 0 { Some(false) } else if rt_on_n == targets.len() { Some(true) } else { None };
     (toggle_state, has_sel && rt_on_n > 0, has_sel && rt_on_n == targets.len())
 }
@@ -524,12 +565,12 @@ fn rt_selection_state(has_sel: bool, targets: &[usize], act: &[Actuation; NUM_KE
 
 pub fn quick_page(app: &Leiifa, cx: &mut Cx) -> Div {
     let Some(st) = &app.libhmk else { return loading_card("Quick settings", app, cx) };
-    let (busy, prof, cur_act, rgb_opt) = (app.busy(), st.profile, st.actuation, st.rgb);
+    let (busy, prof, cur_act, cur_hd, rgb_opt) = (app.busy(), st.profile, st.actuation, st.actuation_hd, st.rgb);
     let has_sel = app.libhmk_has_selection();
     let targets = app.libhmk_target_keys();
     let sample_idx = targets.first().copied().unwrap_or(0);
-    let act_mm = display_mm_for(cur_act[sample_idx].actuation_point, app.libhmk_key_travel(sample_idx));
-    let (rt_state, rt_on, rt_all_on) = rt_selection_state(has_sel, &targets, &cur_act);
+    let act_mm = st.key_actuation_mm(sample_idx, app.libhmk_key_travel(sample_idx));
+    let (rt_state, rt_on, rt_all_on) = rt_selection_state(has_sel, &targets, st);
     let (split, tachyon, rt_en, rt_sens_en) = (app.libhmk_rt_is_split(), rgb_opt.is_some_and(|r| r.tachyon_mode), has_sel && !busy, rt_on && !busy);
     let scope = if !has_sel { "No keys".into() } else if targets.len() == 1 { "1 key".into() } else { format!("{} keys", targets.len()) };
 
@@ -539,20 +580,22 @@ pub fn quick_page(app: &Leiifa, cx: &mut Cx) -> Div {
         .min_w(px(300.))
         .child(div().flex().items_center().justify_between()
             .child(hmk_title("Rapid Trigger", has_sel).child(help(app, cx, Topic::RapidTrigger, 0)))
-            .child(rt_toggle_btn("q-rt-tog", prof, cur_act, targets.clone(), rt_state, rt_all_on, rt_en, cx)))
+            .child(rt_toggle_btn("q-rt-tog", prof, cur_act, cur_hd, targets.clone(), rt_state, rt_all_on, rt_en, cx)))
         .child(hmk_body("Resets a key as soon as it moves up and presses it again as soon as it moves down.", has_sel));
-    let card_rt = append_rt_sensitivity_controls(card_rt_base, app, prof, cur_act, targets, rt_on, split, rt_sens_en, "q-rt-split", cx);
+    let t2_targets = targets.clone();
+    let card_rt = append_rt_sensitivity_controls(card_rt_base, app, prof, cur_act, cur_hd, targets, rt_on, split, rt_sens_en, "q-rt-split", cx);
 
     let perf_opt = st.perf_config;
+    let tourn_avail = st.supports_tournament_safe();
     let hyper_label = match perf_opt {
         Some(pc) if pc.hyper_tachyon && pc.priority_key_count() > 0 && tachyon => {
-            let khz = pc.estimated_priority_scan_hz().unwrap_or(0) / 1000;
-            format!("{} keys · ~{khz} kHz", pc.priority_key_count())
+            let khz = pc.estimated_priority_scan_hz().unwrap_or(0) as f32 / 1000.0;
+            format!("{} keys · {}/{} mux · ~{khz:.1} kHz", pc.priority_key_count(), pc.priority_mux_count(), PERF_MAX_PRIORITY_MUXES)
         }
         Some(pc) if pc.hyper_tachyon && pc.priority_key_count() > 0 => "Standby (Tachyon off)".into(),
-        Some(pc) if pc.hyper_tachyon => "Pick keys in Actuation".into(),
+        Some(pc) if pc.hyper_tachyon => "Select keys above".into(),
         Some(_) => "Off".into(),
-        None => "v2.14+ required".into(),
+        None => "v2.14+".into(),
     };
     let card_tachyon = hmk_card()
         .min_w(px(300.))
@@ -566,15 +609,125 @@ pub fn quick_page(app: &Leiifa, cx: &mut Cx) -> Div {
                         }
                     })),
             ))
-        .child(hmk_body("Pauses RGB animations to remove LED update overhead during play. Static key lighting stays on for dark rooms.", true))
+        .child(hmk_body("Pauses RGB animations for minimum jitter. Static lighting stays on.", true))
+        .when_some(perf_opt, |d, pc| {
+            let sel_in_t2 = t2_targets.iter().filter(|&&k| pc.hyper_tachyon && pc.has_priority_key(k)).count();
+            let t2_state = if !has_sel {
+                None
+            } else if sel_in_t2 == t2_targets.len() {
+                Some(true)
+            } else if sel_in_t2 == 0 {
+                Some(false)
+            } else {
+                None
+            };
+            let t2_all_on = has_sel && sel_in_t2 == t2_targets.len();
+            let t2_en = has_sel && !busy && !app.calibrating();
+            let targets_click = t2_targets.clone();
+            let tourn_en = tourn_avail && !busy && !app.calibrating();
+            d.child(
+                div().flex().items_center().justify_between().gap_2()
+                    .px_3().py(px(7.)).rounded_lg().bg(rgb(FIELD)).border_1().border_color(rgb(LINE_SUBTLE))
+                    .when(!has_sel, |e| e.opacity(0.65))
+                    .child(
+                        div().flex().flex_col().gap(px(1.))
+                            .child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(if has_sel { TEXT } else { MUTED })).child("Tachyon 2.0"))
+                            .child(div().font_family(MONO_FONT).text_size(px(11.)).text_color(rgb(MUTED)).child(hyper_label.clone())),
+                    )
+                    .child(
+                        div().id("q-hyper-tachyon-tog").when(t2_en, |e| e.cursor_pointer())
+                            .child(toggle(t2_state, t2_en))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if !this.busy() && !this.calibrating() && !targets_click.is_empty() {
+                                    let mut next = pc;
+                                    if t2_all_on {
+                                        for &k in &targets_click {
+                                            if next.has_priority_key(k) {
+                                                next.toggle_priority_key(k);
+                                            }
+                                        }
+                                        if next.priority_key_count() == 0 {
+                                            next.hyper_tachyon = false;
+                                        }
+                                    } else {
+                                        let mut blocked_keys = false;
+                                        let mut blocked_mux = false;
+                                        for &k in &targets_click {
+                                            if !next.has_priority_key(k) && !next.toggle_priority_key(k) {
+                                                if next.priority_key_count() >= PERF_MAX_PRIORITY_KEYS {
+                                                    blocked_keys = true;
+                                                } else {
+                                                    blocked_mux = true;
+                                                }
+                                            }
+                                        }
+                                        if next.priority_key_count() > 0 {
+                                            next.hyper_tachyon = true;
+                                        }
+                                        if blocked_mux {
+                                            this.toast(
+                                                false,
+                                                format!("Max {} Tachyon 2.0 mux groups", PERF_MAX_PRIORITY_MUXES),
+                                                vec!["Capped at 4 distinct muxes to keep priority scan > 11 kHz. Remove a key from another mux group first.".into()],
+                                                cx,
+                                            );
+                                        } else if blocked_keys {
+                                            this.toast(
+                                                false,
+                                                format!("Max {} Tachyon 2.0 keys", PERF_MAX_PRIORITY_KEYS),
+                                                vec!["Remove a key first to add another.".into()],
+                                                cx,
+                                            );
+                                        }
+                                    }
+                                    this.libhmk_update_perf_config(next, cx);
+                                }
+                            })),
+                    ),
+            )
+            .child(
+                div().flex().items_center().justify_between().gap_2()
+                    .px_3().py(px(7.)).rounded_lg()
+                    .bg(rgb(if pc.tournament_safe { OK_BG } else { FIELD }))
+                    .border_1().border_color(rgb(if pc.tournament_safe { OK_BORDER } else { LINE_SUBTLE }))
+                    .when(!tourn_avail, |e| e.opacity(0.65))
+                    .child(
+                        div().flex().flex_col().gap(px(1.)).flex_1().min_w_0()
+                            .child(
+                                div().flex().items_center().gap_1()
+                                    .child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(if pc.tournament_safe { OK } else { TEXT })).child("Tournament Safe"))
+                                    .child(help(app, cx, Topic::TournamentSafe, 0))
+                                    .when(!tourn_avail, |e| e.child(status_pill("v2.15+", WARN, WARN_BG, WARN_BORDER).font_family(MONO_FONT))),
+                            )
+                            .child(div().text_size(px(11.)).text_color(rgb(MUTED)).child(
+                                if pc.tournament_safe {
+                                    "CS2/Vanguard/FACEIT 1:1 — SOCD, Macros & DKS bypassed"
+                                } else {
+                                    "Disables SOCD, Macros & multi-action DKS (keeps RT, 8K & T2)"
+                                },
+                            )),
+                    )
+                    .child(
+                        div().id("q-tourn-safe-tog").when(tourn_en, |e| e.cursor_pointer())
+                            .child(toggle(Some(tourn_avail && pc.tournament_safe), tourn_en))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if tourn_en && !this.busy() && !this.calibrating() {
+                                    let mut next = pc;
+                                    next.tournament_safe = !next.tournament_safe;
+                                    this.libhmk_update_perf_config(next, cx);
+                                }
+                            })),
+                    ),
+            )
+        })
         .child(div().flex_1())
         .child(
             div().flex().flex_col().w_full().pt_2().border_t_1().border_color(rgb(LINE_SUBTLE))
                 .child(spec_row("USB polling", if st.options.high_polling_rate_enabled { "8,000 Hz" } else { "1,000 Hz" }))
                 .child(spec_row("Dynamic RGB", if tachyon { "Paused" } else { "Active" }))
-                .child(spec_row("Hyper-Tachyon", hyper_label))
                 .when_some(perf_opt, |d, pc| {
-                    d.child(spec_row("Anti-touch shield", if pc.anti_touch { "On (Rest shield)" } else { "Off (0.10 mm)" }))
+                    d.child(spec_row("Anti-accidental touch", if pc.anti_touch { "Rest shield" } else { "0.10 mm" }))
+                        .when(tourn_avail, |e| e.child(spec_row("Tournament Safe", if pc.tournament_safe { "Active (1:1)" } else { "Off" })))
                 })
                 .child(spec_row("Input priority", if tachyon { "Low latency" } else { "Standard" }).border_b_0()),
         );
@@ -586,11 +739,11 @@ pub fn quick_page(app: &Leiifa, cx: &mut Cx) -> Div {
 
 pub fn actuation_page(app: &Leiifa, cx: &mut Cx) -> Div {
     let Some(st) = &app.libhmk else { return loading_card("Actuation point", app, cx) };
-    let (act, has_sel, targets, sel) = (st.actuation, app.libhmk_has_selection(), app.libhmk_target_keys(), app.selected_libhmk_keys());
+    let (has_sel, targets, sel) = (app.libhmk_has_selection(), app.libhmk_target_keys(), app.selected_libhmk_keys());
     let sample_idx = targets.first().copied().unwrap_or(0);
     let sample_sw = app.libhmk_key_switch_type(sample_idx);
     let sample_travel = app.libhmk_key_travel(sample_idx);
-    let act_mm = display_mm_for(act[sample_idx].actuation_point, sample_travel);
+    let act_mm = st.key_actuation_mm(sample_idx, sample_travel);
     let scope = if sel.is_empty() { "No keys selected".into() } else { format!("{} {}", sel.len(), if sel.len() == 1 { "key" } else { "keys" }) };
 
     let left = actuation_point_card(
@@ -600,12 +753,12 @@ pub fn actuation_page(app: &Leiifa, cx: &mut Cx) -> Div {
     );
 
     let mut active_rows: Vec<(usize, f32, f32, f32, bool)> = Vec::new();
-    if let Some(live) = &app.live {
+    if app.live.is_some() {
         let make_row = |led_idx: usize| -> (usize, f32, f32, f32, bool) {
             let pk = &LAYOUT[led_idx];
             let travel = app.libhmk_key_travel(led_idx);
-            let d = live.get(proto::key_index(pk.row as usize, pk.col as usize)).map(|lk| dist_to_mm_for(lk.status, travel)).unwrap_or(0.0);
-            let a = display_mm_for(act[led_idx].actuation_point, travel);
+            let d = app.libhmk_live_mm(led_idx, proto::key_index(pk.row as usize, pk.col as usize));
+            let a = st.key_actuation_mm(led_idx, travel);
             (led_idx, d, a, travel, d >= a && d > 0.08)
         };
         if !sel.is_empty() && sel.len() <= 4 {
@@ -674,72 +827,6 @@ pub fn actuation_page(app: &Leiifa, cx: &mut Cx) -> Div {
     div().flex().flex_col().gap_3().w_full().child(top_row).child(perf_row)
 }
 
-fn mini_key_picker_row(
-    row_id: usize,
-    start_idx: usize,
-    count: usize,
-    pc: PerfConfig,
-    enabled: bool,
-    cx: &mut Cx,
-) -> Div {
-    let at_cap = pc.priority_key_count() >= PERF_MAX_PRIORITY_KEYS;
-    let mut row = div().flex().gap(px(3.)).w_full();
-    for offset in 0..count {
-        let key_idx = start_idx + offset;
-        let pk = &LAYOUT[key_idx];
-        let is_on = pc.has_priority_key(key_idx);
-        let can_toggle = enabled && (is_on || !at_cap);
-        let lbl = match pk.label {
-            "Backspace" => "Bksp",
-            "Caps Lock" => "Caps",
-            "Left Shift" => "LSh",
-            "Right Shift" => "RSh",
-            "Left Ctrl" => "LCt",
-            "Right Ctrl" => "RCt",
-            "Left Win" => "Win",
-            "Left Alt" => "LAl",
-            "Right Alt" => "RAl",
-            "Enter" => "Ent",
-            "Space" => "Space",
-            "Menu" => "Mnu",
-            other => other,
-        };
-        let w_units = pk.width;
-        let flex_w = (w_units * 100.0).round() as u16;
-        let el = div()
-            .id(("hmk-pk-key", row_id * 16 + offset))
-            .flex().items_center().justify_center()
-            .h(px(26.)).min_w(px(20.)).flex_grow().flex_basis(px(flex_w as f32 * 0.24))
-            .rounded_sm().border_1()
-            .border_color(rgb(if is_on { accent() } else { LINE_SUBTLE }))
-            .bg(rgb(if is_on { accent() } else { FIELD }))
-            .text_size(px(10.)).font_weight(if is_on { FontWeight::BOLD } else { FontWeight::MEDIUM })
-            .text_color(rgb(if is_on { on_accent() } else { BODY }))
-            .whitespace_nowrap().overflow_hidden()
-            .when(!can_toggle && !is_on, |d| d.opacity(0.42))
-            .when(can_toggle, |d| {
-                d.cursor_pointer().hover(move |s| {
-                    if is_on {
-                        s.bg(rgb(accent_hover())).border_color(rgb(accent_hover()))
-                    } else {
-                        s.bg(rgb(PANEL_HI)).border_color(rgb(accent())).text_color(rgb(TEXT))
-                    }
-                })
-            })
-            .child(lbl)
-            .on_click(cx.listener(move |this, _, _, cx| {
-                if !this.busy() && !this.calibrating() {
-                    let mut next = pc;
-                    if next.toggle_priority_key(key_idx) {
-                        this.libhmk_update_perf_config(next, cx);
-                    }
-                }
-            }));
-        row = row.child(el);
-    }
-    row
-}
-
 fn perf_tuning_section(app: &Leiifa, st: &LibhmkStatus, cx: &mut Cx) -> Div {
     let locked = app.busy() || app.calibrating();
     let Some(pc) = st.perf_config else {
@@ -747,20 +834,28 @@ fn perf_tuning_section(app: &Leiifa, st: &LibhmkStatus, cx: &mut Cx) -> Div {
             .gap_2()
             .child(
                 div().flex().flex_wrap().items_center().justify_between().gap_2()
-                    .child(hmk_title("Anti-accidental touch & Hyper-Tachyon Priority Keys", true)
+                    .child(hmk_title("Anti-accidental touch & Tachyon 2.0", true)
                         .child(help(app, cx, Topic::HyperTachyon, 0)))
                     .child(status_pill("LeiifaMLv2 v2.14+ required", WARN, WARN_BG, WARN_BORDER).font_family(MONO_FONT)),
             )
-            .child(info_box(
-                "Update to LeiifaMLv2 v2.14 or newer in General settings, then Firmware to unlock smooth zero-cliff gaming gating and 12–21 kHz priority-key scanning.",
-            ));
+            .child(info_box("Update to LeiifaMLv2 v2.14+ in General → Firmware to unlock Anti-accidental touch and Tachyon 2.0."));
     };
 
     let anti_card = hmk_card()
-        .flex_none().flex_basis(px(320.)).w(px(320.)).gap_3()
+        .flex_none().flex_basis(px(320.)).w(px(320.)).gap_2()
         .child(
             div().flex().items_center().justify_between().gap_2()
-                .child(hmk_title("Anti-accidental touch", true).child(help(app, cx, Topic::AntiTouch, 0)))
+                .child(
+                    div().flex().items_center().gap_2().min_w_0()
+                        .child(hmk_title("Anti-accidental touch", true).child(help(app, cx, Topic::AntiTouch, 0)))
+                        .child(
+                            if pc.anti_touch {
+                                status_pill("Rest shield", WARN, WARN_BG, WARN_BORDER)
+                            } else {
+                                status_pill("0.10 mm", OK, OK_BG, OK_BORDER)
+                            },
+                        ),
+                )
                 .child(
                     div().id("hmk-anti-touch-tog")
                         .when(!locked, |d| d.cursor_pointer())
@@ -774,32 +869,42 @@ fn perf_tuning_section(app: &Leiifa, st: &LibhmkStatus, cx: &mut Cx) -> Div {
                         })),
                 ),
         )
-        .child(
-            div().flex().items_center().child(
-                if pc.anti_touch {
-                    status_pill("Rest shield · ~0.16 mm", WARN, WARN_BG, WARN_BORDER)
-                } else {
-                    status_pill("Gaming gate · 0.10 mm", OK, OK_BG, OK_BORDER)
-                },
-            ),
-        )
         .child(hmk_body(
-            "Leave off for a true smooth 0.10 mm gaming gate with zero deadband cliff. Turn on for a raised smooth rest shield if you rest fingers on keys or type casually.",
+            "Prevents accidental presses while resting fingers.",
             true,
-        ))
-        .child(div().flex_1())
-        .child(
-            div().flex().flex_col().w_full().pt_2().border_t_1().border_color(rgb(LINE_SUBTLE))
-                .child(spec_row("Gate mode", if pc.anti_touch { "Rest shield" } else { "Gaming" }))
-                .child(spec_row("Transition", "Smooth ramp").border_b_0()),
-        );
+        ));
 
     let key_count = pc.priority_key_count();
+    let mux_count = pc.priority_mux_count();
+    let mux_over = mux_count > PERF_MAX_PRIORITY_MUXES;
     let sel_keys = pc.priority_keys();
     let rgb_opt = st.rgb;
     let tachyon_on = rgb_opt.is_some_and(|r| r.tachyon_mode);
     let active_hyper = tachyon_on && pc.hyper_tachyon && key_count > 0;
     let est_hz = pc.estimated_priority_scan_hz();
+    let other_hz = pc.estimated_other_scan_hz();
+
+    let has_sel = app.libhmk_has_selection();
+    let targets = app.libhmk_target_keys();
+    let sel_in_t2 = targets.iter().filter(|&&k| pc.has_priority_key(k)).count();
+    let t2_sel_state = if !has_sel {
+        None
+    } else if sel_in_t2 == targets.len() {
+        Some(true)
+    } else if sel_in_t2 == 0 {
+        Some(false)
+    } else {
+        None
+    };
+    let t2_sel_all = has_sel && sel_in_t2 == targets.len();
+    let t2_sel_label = if !has_sel {
+        "Select keys above".to_string()
+    } else if targets.len() == 1 {
+        format!("Selected: {}", short_key_label(targets[0] as u8))
+    } else {
+        format!("Selected ({} keys)", targets.len())
+    };
+    let targets_for_tog = targets.clone();
 
     let count_pill = status_pill(
         format!("{key_count} / {PERF_MAX_PRIORITY_KEYS} keys"),
@@ -808,18 +913,20 @@ fn perf_tuning_section(app: &Leiifa, st: &LibhmkStatus, cx: &mut Cx) -> Div {
         if key_count >= PERF_MAX_PRIORITY_KEYS { WARN_BORDER } else if key_count > 0 { LINE } else { LINE_SUBTLE },
     ).font_family(MONO_FONT);
 
-    let rate_pill = est_hz.map(|hz| {
-        let label = if active_hyper {
-            format!("Active · ~{} kHz", hz / 1000)
-        } else {
-            format!("~{} kHz est.", hz / 1000)
-        };
-        if active_hyper {
-            status_pill(label, OK, OK_BG, OK_BORDER).font_family(MONO_FONT)
-        } else {
-            status_pill(label, BODY, FIELD, LINE_SUBTLE).font_family(MONO_FONT)
-        }
-    });
+    let mux_pill = status_pill(
+        format!("{mux_count} / {PERF_MAX_PRIORITY_MUXES} muxes"),
+        if mux_over { BAD } else if mux_count >= PERF_MAX_PRIORITY_MUXES { WARN } else if mux_count > 0 { BODY } else { MUTED },
+        if mux_over { BAD_BG } else if mux_count >= PERF_MAX_PRIORITY_MUXES { WARN_BG } else { FIELD },
+        if mux_over { BAD_BORDER } else if mux_count >= PERF_MAX_PRIORITY_MUXES { WARN_BORDER } else { LINE_SUBTLE },
+    ).font_family(MONO_FONT);
+
+    let state_pill = if active_hyper {
+        Some(status_pill("Active", OK, OK_BG, OK_BORDER).font_family(MONO_FONT))
+    } else if pc.hyper_tachyon && key_count > 0 {
+        Some(status_pill("Standby", WARN, WARN_BG, WARN_BORDER).font_family(MONO_FONT))
+    } else {
+        None
+    };
 
     let preset_row = div()
         .flex().flex_wrap().items_center().gap(px(5.)).w_full()
@@ -855,16 +962,16 @@ fn perf_tuning_section(app: &Leiifa, st: &LibhmkStatus, cx: &mut Cx) -> Div {
                     }
                 }))
         }))
+        .child(div().mx(px(4.)).w(px(1.)).h(px(14.)).bg(rgb(LINE_SUBTLE)))
         .child(
             div()
                 .id("hmk-pk-clr")
-                .px(px(10.)).h(px(26.)).rounded_md().border_1()
-                .border_color(rgb(LINE_SUBTLE)).bg(rgb(FIELD))
+                .px(px(8.)).h(px(26.)).rounded_md()
                 .flex().items_center().justify_center()
                 .text_size(px(11.5)).font_weight(FontWeight::MEDIUM)
-                .text_color(rgb(if key_count > 0 && !locked { BODY } else { FAINT }))
+                .text_color(rgb(if key_count > 0 && !locked { MUTED } else { FAINT }))
                 .when(key_count > 0 && !locked, |d| {
-                    d.cursor_pointer().hover(|s| s.bg(rgb(PANEL_HI)).border_color(rgb(LINE)).text_color(rgb(TEXT)))
+                    d.cursor_pointer().hover(|s| s.bg(rgb(PANEL_HI)).text_color(rgb(BAD)))
                 })
                 .child("Clear")
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -876,48 +983,105 @@ fn perf_tuning_section(app: &Leiifa, st: &LibhmkStatus, cx: &mut Cx) -> Div {
                 })),
         );
 
-    let selected_badges = div()
-        .flex().flex_wrap().items_center().gap(px(5.)).w_full().min_h(px(24.))
-        .when(sel_keys.is_empty(), |d| {
-            d.child(small_text("No priority keys selected. Pick a preset or click up to 8 keys below."))
-        })
-        .children(sel_keys.into_iter().map(|k| {
-            div()
-                .id(("hmk-pk-chip", k))
-                .flex().items_center().gap(px(4.)).px(px(7.)).h(px(22.)).rounded_sm()
-                .bg(rgb(PANEL_HI)).border_1().border_color(rgb(LINE))
-                .text_size(px(11.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT))
-                .when(!locked, |d| d.cursor_pointer().hover(|s| s.border_color(rgb(BAD)).text_color(rgb(BAD))))
-                .child(short_key_label(k as u8))
-                .child(div().text_color(rgb(MUTED)).child("×"))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if !this.busy() && !this.calibrating() {
-                        let mut next = pc;
-                        if next.toggle_priority_key(k) {
-                            this.libhmk_update_perf_config(next, cx);
-                        }
-                    }
-                }))
-        }));
+    let sel_toggle_row = div()
+        .flex().flex_wrap().items_center().justify_between().gap_2().w_full().min_h(px(26.))
+        .child(
+            div().flex().flex_wrap().items_center().gap(px(5.)).flex_1().min_w_0()
+                .when(sel_keys.is_empty(), |d| {
+                    d.child(small_text("No keys assigned — select keys above or pick a preset."))
+                })
+                .children(sel_keys.into_iter().map(|k| {
+                    div()
+                        .id(("hmk-pk-chip", k))
+                        .flex().items_center().gap(px(4.)).px(px(8.)).h(px(24.)).rounded_md()
+                        .bg(rgb(PANEL_HI)).border_1().border_color(rgb(LINE))
+                        .text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT))
+                        .when(!locked, |d| d.cursor_pointer().hover(|s| s.border_color(rgb(BAD)).text_color(rgb(BAD))))
+                        .child(short_key_label(k as u8))
+                        .child(div().text_color(rgb(MUTED)).child("×"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if !this.busy() && !this.calibrating() {
+                                let mut next = pc;
+                                if next.toggle_priority_key(k) {
+                                    this.libhmk_update_perf_config(next, cx);
+                                }
+                            }
+                        }))
+                })),
+        )
+        .child(
+            div().flex().items_center().gap_2()
+                .child(div().text_size(px(11.5)).font_weight(FontWeight::MEDIUM).text_color(rgb(if has_sel { BODY } else { MUTED })).child(t2_sel_label))
+                .child(
+                    div().id("hmk-pk-sel-tog")
+                        .when(has_sel && !locked, |d| d.cursor_pointer())
+                        .child(toggle(t2_sel_state, has_sel && !locked))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if !this.busy() && !this.calibrating() && !targets_for_tog.is_empty() {
+                                let mut next = pc;
+                                if t2_sel_all {
+                                    for &k in &targets_for_tog {
+                                        if next.has_priority_key(k) {
+                                            next.toggle_priority_key(k);
+                                        }
+                                    }
+                                } else {
+                                    let mut blocked_keys = false;
+                                    let mut blocked_mux = false;
+                                    for &k in &targets_for_tog {
+                                        if !next.has_priority_key(k) && !next.toggle_priority_key(k) {
+                                            if next.priority_key_count() >= PERF_MAX_PRIORITY_KEYS {
+                                                blocked_keys = true;
+                                            } else {
+                                                blocked_mux = true;
+                                            }
+                                        }
+                                    }
+                                    if !next.hyper_tachyon && next.priority_key_count() > 0 {
+                                        next.hyper_tachyon = true;
+                                    }
+                                    if blocked_mux {
+                                        this.toast(
+                                            false,
+                                            format!("Max {} Tachyon 2.0 mux groups", PERF_MAX_PRIORITY_MUXES),
+                                            vec!["Some keys spanned a 5th hardware mux group — remove a key from another mux group first.".into()],
+                                            cx,
+                                        );
+                                    } else if blocked_keys {
+                                        this.toast(
+                                            false,
+                                            format!("Max {} Tachyon 2.0 keys", PERF_MAX_PRIORITY_KEYS),
+                                            vec!["Some selected keys weren't added — remove keys first.".into()],
+                                            cx,
+                                        );
+                                    }
+                                }
+                                this.libhmk_update_perf_config(next, cx);
+                            }
+                        })),
+                ),
+        );
 
-    let key_grid = div()
-        .flex().flex_col().gap(px(3.)).w_full().p(px(8.)).rounded_lg()
-        .bg(rgb(SURFACE_CHROME)).border_1().border_color(rgb(LINE_SUBTLE))
-        .child(mini_key_picker_row(0, 0, 14, pc, !locked, cx))
-        .child(mini_key_picker_row(1, 14, 14, pc, !locked, cx))
-        .child(mini_key_picker_row(2, 28, 13, pc, !locked, cx))
-        .child(mini_key_picker_row(3, 41, 12, pc, !locked, cx))
-        .child(mini_key_picker_row(4, 53, 8, pc, !locked, cx));
+    let rate_footer = div()
+        .flex().flex_wrap().items_center().justify_between().gap_2().w_full()
+        .pt_2().border_t_1().border_color(rgb(LINE_SUBTLE))
+        .font_family(MONO_FONT).text_size(px(11.)).text_color(rgb(MUTED))
+        .child(format!(
+            "Priority: {}",
+            est_hz.map(|hz| format!("~{:.1} kHz", hz as f32 / 1000.0)).unwrap_or_else(|| "—".into())
+        ))
+        .child(format!("Other keys: ~{:.2} kHz (normal 5.25 kHz)", other_hz as f32 / 1000.0));
 
     let hyper_card = hmk_card()
-        .flex_1().min_w(px(380.)).gap_3()
+        .flex_1().min_w(px(360.)).gap_2()
         .child(
             div().flex().flex_wrap().items_center().justify_between().gap_2()
                 .child(
                     div().flex().items_center().gap_2()
-                        .child(hmk_title("Hyper-Tachyon Priority Keys", true).child(help(app, cx, Topic::HyperTachyon, 0)))
+                        .child(hmk_title("Tachyon 2.0", true).child(help(app, cx, Topic::HyperTachyon, 0)))
                         .child(count_pill)
-                        .children(rate_pill),
+                        .child(mux_pill)
+                        .children(state_pill),
                 )
                 .child(
                     div().id("hmk-hyper-tog")
@@ -933,17 +1097,35 @@ fn perf_tuning_section(app: &Leiifa, st: &LibhmkStatus, cx: &mut Cx) -> Div {
                 ),
         )
         .child(hmk_body(
-            "Scans chosen keys at ~12–21 kHz while other keys stay on the background sweep (~4.55 kHz full-board). Activates automatically when Tachyon Mode is on — Static RGB stays lit for dark rooms while animations pause.",
+            "Max scan rate on your main keys (<= 4 mux groups keeps > 11 kHz priority scan).",
             true,
         ))
+        .when(mux_over, |d| {
+            d.child(
+                div().flex().flex_wrap().items_center().justify_between().gap_2()
+                    .px_3().py(px(6.)).rounded_lg().bg(rgb(BAD_BG)).border_1().border_color(rgb(BAD_BORDER))
+                    .child(div().text_size(px(12.)).text_color(rgb(BAD)).child(format!("{mux_count} mux groups selected — trim to <= {PERF_MAX_PRIORITY_MUXES} before saving.")))
+                    .child(
+                        button("hmk-trim-mux", "Trim to 4 muxes", !locked)
+                            .h(px(24.)).px_3().text_size(px(11.5))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if !this.busy() && !this.calibrating() {
+                                    let mut next = pc;
+                                    next.trim_to_max_muxes();
+                                    this.libhmk_update_perf_config(next, cx);
+                                }
+                            })),
+                    ),
+            )
+        })
         .when(pc.hyper_tachyon && !tachyon_on && rgb_opt.is_some(), |d| {
             d.child(
                 div().flex().flex_wrap().items_center().justify_between().gap_2()
-                    .px_3().py(px(7.)).rounded_lg().bg(rgb(WARN_BG)).border_1().border_color(rgb(WARN_BORDER))
-                    .child(div().text_size(px(12.)).text_color(rgb(WARN)).child("Tachyon Mode is currently off — turn it on to activate Hyper-Tachyon scanning."))
+                    .px_3().py(px(6.)).rounded_lg().bg(rgb(WARN_BG)).border_1().border_color(rgb(WARN_BORDER))
+                    .child(div().text_size(px(12.)).text_color(rgb(WARN)).child("Tachyon Mode is off — turn it on to activate."))
                     .child(
-                        button("hmk-enable-tachyon", "Turn on Tachyon Mode", !locked)
-                            .h(px(26.)).px_3().text_size(px(11.5))
+                        button("hmk-enable-tachyon", "Turn on Tachyon", !locked)
+                            .h(px(24.)).px_3().text_size(px(11.5))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if !this.busy() && !this.calibrating() && let Some(mut next_rgb) = rgb_opt {
                                     next_rgb.tachyon_mode = true;
@@ -955,8 +1137,8 @@ fn perf_tuning_section(app: &Leiifa, st: &LibhmkStatus, cx: &mut Cx) -> Div {
             )
         })
         .child(preset_row)
-        .child(selected_badges)
-        .child(key_grid);
+        .child(sel_toggle_row)
+        .child(rate_footer);
 
     div().flex().flex_wrap().gap_3().w_full().child(anti_card).child(hyper_card)
 }
@@ -965,17 +1147,17 @@ fn perf_tuning_section(app: &Leiifa, st: &LibhmkStatus, cx: &mut Cx) -> Div {
 
 pub fn rapid_page(app: &Leiifa, cx: &mut Cx) -> Div {
     let Some(st) = &app.libhmk else { return loading_card("Rapid Trigger", app, cx) };
-    let (busy, prof, act, has_sel, targets) = (app.busy(), st.profile, st.actuation, app.libhmk_has_selection(), app.libhmk_target_keys());
-    let (rt_state, rt_on, rt_all_on) = rt_selection_state(has_sel, &targets, &act);
-    let crt_on = rt_on && targets.iter().any(|&k| act[k].rt_down > 0 && act[k].continuous);
-    let (split, rt_count, rt_en, rt_sens_en) = (app.libhmk_rt_is_split(), act.iter().filter(|a| a.rt_down > 0).count(), has_sel && !busy, rt_on && !busy);
+    let (busy, prof, act, act_hd, has_sel, targets) = (app.busy(), st.profile, st.actuation, st.actuation_hd, app.libhmk_has_selection(), app.libhmk_target_keys());
+    let (rt_state, rt_on, rt_all_on) = rt_selection_state(has_sel, &targets, st);
+    let crt_on = rt_on && targets.iter().any(|&k| st.key_rt_continuous(k));
+    let (split, rt_count, rt_en, rt_sens_en) = (app.libhmk_rt_is_split(), (0..NUM_KEYS).filter(|&k| st.key_rt_enabled(k)).count(), has_sel && !busy, rt_on && !busy);
     let scope = if targets.is_empty() { "No keys selected".into() } else { format!("{} {}", targets.len(), if targets.len() == 1 { "key" } else { "keys" }) };
 
     let enable_card = hmk_card()
         .min_w(px(300.))
         .child(div().flex().items_center().justify_between()
             .child(hmk_title("Enable Rapid Trigger", has_sel).child(help(app, cx, Topic::RapidTrigger, 0)))
-            .child(rt_toggle_btn("hmk-rt-master", prof, act, targets.clone(), rt_state, rt_all_on, rt_en, cx)))
+            .child(rt_toggle_btn("hmk-rt-master", prof, act, act_hd, targets.clone(), rt_state, rt_all_on, rt_en, cx)))
         .child(hmk_body("Rapid Trigger resets a key as soon as it lifts and presses it again as soon as it moves down. It starts working past the actuation point.", has_sel))
         .child(div().flex_1())
         .child(
@@ -990,7 +1172,7 @@ pub fn rapid_page(app: &Leiifa, cx: &mut Cx) -> Div {
         .child(div().flex().items_center().justify_between().gap_2()
             .child(hmk_title("Rapid Trigger sensitivity", rt_on).child(help(app, cx, Topic::RtSensitivity, 0)))
             .child(if rt_on { status_pill(if split { "Split" } else { "Unified" }, OK, OK_BG, OK_BORDER) } else { status_pill("Off", MUTED, FIELD, LINE_SUBTLE) }));
-    let sens_card = append_rt_sensitivity_controls(sens_base, app, prof, act, targets.clone(), rt_on, split, rt_sens_en, "hmk-rt-split", cx);
+    let sens_card = append_rt_sensitivity_controls(sens_base, app, prof, act, act_hd, targets.clone(), rt_on, split, rt_sens_en, "hmk-rt-split", cx);
 
     let t_crt = targets;
     let crt_card = hmk_card()
@@ -1000,15 +1182,26 @@ pub fn rapid_page(app: &Leiifa, cx: &mut Cx) -> Div {
             .child(
                 div().id("hmk-crt-toggle").when(rt_en, |d| d.cursor_pointer()).child(toggle(Some(crt_on), rt_en)).on_click(cx.listener(move |this, _, _, cx| {
                     if rt_en && !this.busy() && !t_crt.is_empty() {
-                        let (mut next, enable) = (act, !crt_on);
+                        let (mut next, mut next_hd, enable) = (act, act_hd, !crt_on);
                         for &k in &t_crt {
-                            if enable && next[k].rt_down == 0 {
-                                let d = mm_to_dist_for(0.15, this.libhmk_key_travel(k));
-                                next[k].rt_down = d; next[k].rt_up = d;
+                            let travel = this.libhmk_key_travel(k);
+                            if let Some(hd) = next_hd.as_mut() {
+                                if enable && hd[k].rt_down_5um == 0 {
+                                    let d5 = ActuationHd::mm_to_5um(0.10);
+                                    hd[k].rt_down_5um = d5;
+                                    hd[k].rt_up_5um = d5;
+                                }
+                                hd[k].continuous = enable;
+                                next[k] = hd[k].to_legacy(travel);
+                            } else {
+                                if enable && next[k].rt_down == 0 {
+                                    let d = mm_to_dist_for(0.10, travel);
+                                    next[k].rt_down = d; next[k].rt_up = d;
+                                }
+                                next[k].continuous = enable;
                             }
-                            next[k].continuous = enable;
                         }
-                        this.libhmk_set_actuation(prof, next, cx);
+                        this.libhmk_set_actuation(prof, next, next_hd, cx);
                     }
                 })),
             ))
@@ -1634,8 +1827,8 @@ pub fn lighting_studio(app: &Leiifa, cx: &mut Cx) -> Div {
                         .when_some(
                             st.perf_config.filter(|p| rgb_st.tachyon_mode && p.hyper_tachyon && p.priority_key_count() > 0),
                             |d, pc| {
-                                let khz = pc.estimated_priority_scan_hz().unwrap_or(0) / 1000;
-                                d.child(status_pill(format!("Hyper · ~{khz} kHz"), OK, OK_BG, OK_BORDER).font_family(MONO_FONT))
+                                let khz = pc.estimated_priority_scan_hz().unwrap_or(0) as f32 / 1000.0;
+                                d.child(status_pill(format!("Tachyon 2.0 · ~{khz:.1} kHz"), OK, OK_BG, OK_BORDER).font_family(MONO_FONT))
                             },
                         )
                         .child(help(app, cx, Topic::TachyonMode, 0)).child(
@@ -2424,6 +2617,9 @@ pub fn advanced_page(app: &Leiifa, cx: &mut Cx) -> Div {
                         .child(button("hmk-socd-swap", "Swap", sel.len() == 2).px_2().on_click(cx.listener(|this, _, _, cx| if this.selected_libhmk_keys().len() == 2 { this.libhmk_socd_swap = !this.libhmk_socd_swap; cx.notify(); })))
                         .child(key_readout_slot("KEY 2", k2)))
                     .child(caps_label("PRIORITY MODE")).child(mode_row)
+                    .when(mode == 0 || mode == 1 || mode == 2, |d| {
+                        d.child(info_box("Valve CS2 official servers auto-kick Last-Input / Priority SOCD. Enable Tournament Safe Mode in Quick Settings before queuing CS2."))
+                    })
                     .child(adv_save_btn("hmk-add-socd", lbl, ready, move |this, cx| if let (Some(a), Some(b)) = (k1, k2) {
                         let ak = AdvancedKey { layer, key: a, data: AdvancedKeyData::NullBind { secondary_key: b, behavior: mode, bottom_out_point: 0 } };
                         if this.libhmk_save_advanced_key_clean(ak, cx) { this.libhmk_adv_editing = false; this.libhmk_socd_swap = false; }
@@ -2525,6 +2721,9 @@ pub fn advanced_page(app: &Leiifa, cx: &mut Cx) -> Div {
     }
     let right_card = hmk_card().flex_none().flex_basis(px(376.)).w(px(376.)).min_h(px(340.)).gap_2()
         .child(div().flex().items_center().justify_between().gap_2().child(hmk_title("Active advanced keys", true)).child(status_pill(format!("{} / 32", active_entries.len()), MUTED, FIELD, LINE_SUBTLE).font_family(MONO_FONT)))
+        .when(st.perf_config.is_some_and(|p| p.tournament_safe), |d| {
+            d.child(info_box("Tournament Safe Mode is ON — SOCD Null-Bind, Macros & multi-action DKS are bypassed in hardware for 1:1 esports compliance."))
+        })
         .child(list_scroll);
     div().flex().items_start().gap_3().w_full().child(left_card).child(right_card)
 }
@@ -2541,12 +2740,12 @@ pub fn switch_calibration_page(app: &Leiifa, cx: &mut Cx) -> Div {
 
     let info_card = if let Some((targets, pressed)) = &app.libhmk_cal {
         let (mut live_rows, mut deepest_mm, mut deepest_sw) = (Vec::new(), 0.0f32, madctl::features::performance::MODEL_SWITCH_TYPE);
-        if let Some(live) = &app.live {
+        if app.live.is_some() {
             for (li, pk) in LAYOUT.iter().enumerate() {
                 let m = proto::key_index(pk.row as usize, pk.col as usize);
-                if targets.contains(&m) && let Some(lk) = live.get(m) {
+                if targets.contains(&m) {
                     let travel = app.libhmk_key_travel(li);
-                    let d = dist_to_mm_for(lk.status, travel);
+                    let d = app.libhmk_live_mm(li, m);
                     if d > deepest_mm { deepest_mm = d; deepest_sw = app.libhmk_key_switch_type(li); }
                     if d > 0.05 { live_rows.push((li, d, travel, pressed.contains(&m))); }
                 }
@@ -2645,14 +2844,16 @@ pub fn keyboard_key_badge(app: &Leiifa, led_idx: usize) -> Option<String> {
     let st = app.libhmk.as_ref()?;
     let travel = app.libhmk_key_travel(led_idx);
     match app.page {
-        Page::Actuation => Some(format!("{:.2}", display_mm_for(st.actuation[led_idx].actuation_point, travel))),
-        Page::Rapid => {
-            let a = st.actuation[led_idx];
-            (a.rt_down > 0).then(|| {
-                let down = display_mm_for(a.rt_down, travel);
-                if a.rt_up > 0 && a.rt_up != a.rt_down { format!("{down:.2}/{:.2}", display_mm_for(a.rt_up, travel)) } else { format!("{down:.2}") }
-            })
-        }
+        Page::Actuation => Some(format!("{:.2}", st.key_actuation_mm(led_idx, travel))),
+        Page::Rapid => st.key_rt_down_mm(led_idx, travel).map(|down| {
+            if st.key_rt_is_split(led_idx)
+                && let Some(up) = st.key_rt_up_mm(led_idx, travel)
+            {
+                format!("{down:.2}/{up:.2}")
+            } else {
+                format!("{down:.2}")
+            }
+        }),
         Page::Remap => match app.libhmk_remap_subtab {
             1 => { let b = st.gamepad_buttons[led_idx]; (b != 0).then(|| short_gamepad_badge(b).to_string()) }
             2 => {

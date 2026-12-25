@@ -15,14 +15,17 @@
 
 #include "commands.h"
 
+#include "actuation_hd.h"
 #include "advanced_keys.h"
 #include "hardware/hardware.h"
+#include "keycodes.h"
 #include "layout.h"
 #include "matrix.h"
 #include "metadata.h"
 #include "perf_config.h"
 #include "switch_types.h"
 #include "tusb.h"
+#include "wear_leveling.h"
 
 // Helper macro to verify command parameters
 #define COMMAND_VERIFY(cond)                                                   \
@@ -54,6 +57,39 @@ static void command_reset_staged_buffer(void) {
  *
  * @return `true` if the write was successful
  */
+static bool command_is_safe_ak_keycode(uint8_t kc) {
+  if (kc == SP_BOOT || kc == SP_PROFILE_SWAP || kc == SP_PROFILE_NEXT)
+    return false;
+  if (kc >= SP_PF_MIN && kc <= SP_PF_MAX)
+    return false;
+  if (kc >= SP_MO_MIN && kc <= SP_MO_MAX && MO_GET_LAYER(kc) >= NUM_LAYERS)
+    return false;
+  return true;
+}
+
+static bool command_is_safe_macro_keycode(uint8_t kc) {
+  return (kc == KC_NO) || IS_KEYBOARD_KEYCODE(kc) || IS_MODIFIER_KEYCODE(kc) ||
+         IS_SYSTEM_KEYCODE(kc) || IS_CONSUMER_KEYCODE(kc) ||
+         IS_MOUSE_KEYCODE(kc);
+}
+
+static bool command_is_valid_keymap_keycode(uint8_t kc) {
+  if (kc >= SP_MO_MIN && kc <= SP_MO_MAX)
+    return MO_GET_LAYER(kc) < NUM_LAYERS;
+  if (kc >= SP_PF_MIN && kc <= SP_PF_MAX)
+    return PF_GET_PROFILE(kc) < NUM_PROFILES;
+  return true;
+}
+
+static void command_flush_all_pending_saves(void) {
+#if defined(MAD60HE_V2_RGB_ENABLED) && MAD60HE_V2_RGB_ENABLED
+  rgb_flush_pending_saves();
+#endif
+  actuation_hd_flush_pending_saves();
+  perf_config_flush_pending_saves();
+  wear_leveling_flush_pending();
+}
+
 static bool command_write_staged_advanced_key(void) {
   if (staged_buffer.staged_id != COMMAND_STAGED_ADVANCED_KEYS)
     return false;
@@ -64,27 +100,51 @@ static bool command_write_staged_advanced_key(void) {
   if (profile >= NUM_PROFILES || key_index >= NUM_ADVANCED_KEYS)
     return false;
 
-  const advanced_key_t *ak = &staged_buffer.data.advanced_key;
-  if (ak->type >= AK_TYPE_COUNT)
+  advanced_key_t ak = staged_buffer.data.advanced_key;
+  if (ak.type >= AK_TYPE_COUNT)
     return false;
-  if (ak->type != AK_TYPE_NONE) {
-    if (ak->layer >= NUM_LAYERS || ak->key >= NUM_KEYS)
+  if (ak.type != AK_TYPE_NONE) {
+    if (ak.layer >= NUM_LAYERS || ak.key >= NUM_KEYS)
       return false;
-    if (ak->type == AK_TYPE_NULL_BIND &&
-        (ak->null_bind.secondary_key >= NUM_KEYS ||
-         ak->null_bind.secondary_key == ak->key))
+    switch (ak.type) {
+    case AK_TYPE_NULL_BIND:
+      if (ak.null_bind.secondary_key >= NUM_KEYS ||
+          ak.null_bind.secondary_key == ak.key ||
+          ak.null_bind.behavior > NB_BEHAVIOR_DISTANCE)
+        return false;
+      break;
+    case AK_TYPE_DYNAMIC_KEYSTROKE:
+      for (uint32_t j = 0U; j < NUM_DYNAMIC_KEYSTROKE_MAX_BINDINGS; j++) {
+        if (!command_is_safe_ak_keycode(ak.dynamic_keystroke.keycodes[j]))
+          return false;
+      }
+      break;
+    case AK_TYPE_TAP_HOLD:
+      if (!command_is_safe_ak_keycode(ak.tap_hold.tap_keycode) ||
+          !command_is_safe_ak_keycode(ak.tap_hold.hold_keycode))
+        return false;
+      /* Normalize _Bool to strict 0/1 to prevent C11 UB */
+      ak.tap_hold.hold_on_other_key_press =
+          ak.tap_hold.hold_on_other_key_press ? true : false;
+      break;
+    case AK_TYPE_TOGGLE:
+      if (!command_is_safe_ak_keycode(ak.toggle.keycode))
+        return false;
+      break;
+    case AK_TYPE_MACRO:
+      if (ak.macro.head != MACRO_NODE_NONE && ak.macro.head >= NUM_MACRO_NODES)
+        return false;
+      break;
+    default:
       return false;
-    if (ak->type == AK_TYPE_MACRO && ak->macro.head != MACRO_NODE_NONE &&
-        ak->macro.head >= NUM_MACRO_NODES)
-      return false;
+    }
   }
 
   if (profile == eeconfig->current_profile)
     advanced_key_clear();
 
-  const bool success = EECONFIG_WRITE_N(
-      profiles[profile].advanced_keys[key_index],
-      &staged_buffer.data.advanced_key, sizeof(advanced_key_t));
+  const bool success = EECONFIG_WRITE_N_DEFERRED(
+      profiles[profile].advanced_keys[key_index], &ak, sizeof(advanced_key_t));
 
   if (profile == eeconfig->current_profile) {
     layout_load_advanced_keys();
@@ -115,15 +175,16 @@ static bool command_write_staged_macro(void) {
 
   const macro_node_t *node = &staged_buffer.data.macro_node;
   if (node->action >= MACRO_ACTION_COUNT ||
+      !command_is_safe_macro_keycode(node->keycode) ||
       (node->next != MACRO_NODE_NONE && node->next >= NUM_MACRO_NODES))
     return false;
 
   if (profile == eeconfig->current_profile)
     advanced_key_clear();
 
-  const bool success =
-      EECONFIG_WRITE_N(profiles[profile].macros[node_id],
-                       &staged_buffer.data.macro_node, sizeof(macro_node_t));
+  const bool success = EECONFIG_WRITE_N_DEFERRED(
+      profiles[profile].macros[node_id], &staged_buffer.data.macro_node,
+      sizeof(macro_node_t));
 
   if (profile == eeconfig->current_profile)
     layout_load_advanced_keys();
@@ -222,10 +283,7 @@ static bool command_process(void) {
   // Also accept stock DuckBread IAP reboot command (96 96 96 98) on Raw HID
   if (in_buf[0] == 0x96 && in_buf[1] == 0x96 && in_buf[2] == 0x96 &&
       in_buf[3] == 0x98) {
-#if defined(MAD60HE_V2_RGB_ENABLED) && MAD60HE_V2_RGB_ENABLED
-    rgb_flush_pending_saves();
-#endif
-    perf_config_flush_pending_saves();
+    command_flush_all_pending_saves();
     board_enter_bootloader();
     return true;
   }
@@ -238,18 +296,12 @@ static bool command_process(void) {
     break;
   }
   case COMMAND_REBOOT: {
-#if defined(MAD60HE_V2_RGB_ENABLED) && MAD60HE_V2_RGB_ENABLED
-    rgb_flush_pending_saves();
-#endif
-    perf_config_flush_pending_saves();
+    command_flush_all_pending_saves();
     board_reset();
     break;
   }
   case COMMAND_BOOTLOADER: {
-#if defined(MAD60HE_V2_RGB_ENABLED) && MAD60HE_V2_RGB_ENABLED
-    rgb_flush_pending_saves();
-#endif
-    perf_config_flush_pending_saves();
+    command_flush_all_pending_saves();
     board_enter_bootloader();
     break;
   }
@@ -265,6 +317,9 @@ static bool command_process(void) {
       success = false;
     if (!perf_config_reset())
       success = false;
+    if (!actuation_hd_reset_all())
+      success = false;
+    wear_leveling_flush_pending();
     layout_reset_state();
     layout_load_advanced_keys();
     break;
@@ -310,7 +365,10 @@ static bool command_process(void) {
     break;
   }
   case COMMAND_SET_OPTIONS: {
-    success = EECONFIG_WRITE(options, &in->options);
+    eeconfig_options_t clean_opts = {
+        .raw = (uint16_t)(in->options.raw & EECONFIG_OPTIONS_VALID_MASK),
+    };
+    success = EECONFIG_WRITE_DEFERRED(options, &clean_opts);
     break;
   }
   case COMMAND_RESET_PROFILE: {
@@ -321,6 +379,9 @@ static bool command_process(void) {
     if (p->profile == eeconfig->current_profile)
       advanced_key_clear();
     success = eeconfig_reset_profile(p->profile);
+    if (success) {
+      actuation_hd_reset_profile(p->profile);
+    }
     if (p->profile == eeconfig->current_profile) {
       layout_load_advanced_keys();
 #if defined(MAD60HE_V2_RGB_ENABLED) && MAD60HE_V2_RGB_ENABLED
@@ -337,8 +398,11 @@ static bool command_process(void) {
 
     if (p->profile == eeconfig->current_profile)
       advanced_key_clear();
-    success = EECONFIG_WRITE(profiles[p->profile],
-                             &eeconfig->profiles[p->src_profile]);
+    success = EECONFIG_WRITE_DEFERRED(profiles[p->profile],
+                                      &eeconfig->profiles[p->src_profile]);
+    if (success) {
+      actuation_hd_duplicate_profile(p->profile, p->src_profile);
+    }
     if (p->profile == eeconfig->current_profile) {
       layout_load_advanced_keys();
 #if defined(MAD60HE_V2_RGB_ENABLED) && MAD60HE_V2_RGB_ENABLED
@@ -399,9 +463,15 @@ static bool command_process(void) {
     COMMAND_VERIFY(p->offset < NUM_KEYS);
     COMMAND_VERIFY(p->len <= M_ARRAY_SIZE(p->keymap) &&
                    p->len <= NUM_KEYS - p->offset);
+    for (uint32_t i = 0U; i < p->len; i++) {
+      COMMAND_VERIFY(command_is_valid_keymap_keycode(p->keymap[i]));
+    }
+    if (!success)
+      break;
 
-    success = EECONFIG_WRITE_N(profiles[p->profile].keymap[p->layer][p->offset],
-                               p->keymap, sizeof(uint8_t) * p->len);
+    success = EECONFIG_WRITE_N_DEFERRED(
+        profiles[p->profile].keymap[p->layer][p->offset], p->keymap,
+        sizeof(uint8_t) * p->len);
 #if defined(MAD60HE_V2_RGB_ENABLED) && MAD60HE_V2_RGB_ENABLED
     if (success && p->profile == eeconfig->current_profile)
       rgb_notify_keymap_change();
@@ -429,8 +499,20 @@ static bool command_process(void) {
     COMMAND_VERIFY(p->len <= M_ARRAY_SIZE(p->actuation_map) &&
                    p->len <= NUM_KEYS - p->offset);
 
-    success = EECONFIG_WRITE_N(profiles[p->profile].actuation_map[p->offset],
-                               p->actuation_map, sizeof(actuation_t) * p->len);
+    actuation_t clean[15];
+    for (uint32_t i = 0U; i < p->len; i++) {
+      clean[i] = p->actuation_map[i];
+      if (clean[i].actuation_point == 0U)
+        clean[i].actuation_point = 1U;
+      clean[i].continuous = clean[i].continuous ? true : false;
+    }
+
+    success = EECONFIG_WRITE_N_DEFERRED(
+        profiles[p->profile].actuation_map[p->offset], clean,
+        sizeof(actuation_t) * p->len);
+    if (success) {
+      actuation_hd_sync_from_legacy(p->profile, p->offset, p->len);
+    }
     break;
   }
   case COMMAND_GET_ADVANCED_KEYS: {
@@ -505,7 +587,8 @@ static bool command_process(void) {
     COMMAND_VERIFY(p->profile < NUM_PROFILES);
     COMMAND_VERIFY(p->tick_rate > 0U);
 
-    success = EECONFIG_WRITE(profiles[p->profile].tick_rate, &p->tick_rate);
+    success =
+        EECONFIG_WRITE_DEFERRED(profiles[p->profile].tick_rate, &p->tick_rate);
     break;
   }
   case COMMAND_GET_GAMEPAD_BUTTONS: {
@@ -528,9 +611,15 @@ static bool command_process(void) {
     COMMAND_VERIFY(p->offset < NUM_KEYS);
     COMMAND_VERIFY(p->len <= M_ARRAY_SIZE(p->gamepad_buttons) &&
                    p->len <= NUM_KEYS - p->offset);
+    for (uint32_t i = 0U; i < p->len; i++) {
+      COMMAND_VERIFY(p->gamepad_buttons[i] <= GP_BUTTON_RT);
+    }
+    if (!success)
+      break;
 
-    success = EECONFIG_WRITE_N(profiles[p->profile].gamepad_buttons[p->offset],
-                               p->gamepad_buttons, sizeof(uint8_t) * p->len);
+    success = EECONFIG_WRITE_N_DEFERRED(
+        profiles[p->profile].gamepad_buttons[p->offset], p->gamepad_buttons,
+        sizeof(uint8_t) * p->len);
     break;
   }
   case COMMAND_GET_GAMEPAD_OPTIONS: {
@@ -552,8 +641,10 @@ static bool command_process(void) {
                    p->gamepad_options.analog_curve[2][0] <
                        p->gamepad_options.analog_curve[3][0]);
 
-    success = EECONFIG_WRITE(profiles[p->profile].gamepad_options,
-                             &p->gamepad_options);
+    gamepad_options_t clean_gp = p->gamepad_options;
+    clean_gp.options &= 0x0FU;
+    success =
+        EECONFIG_WRITE_DEFERRED(profiles[p->profile].gamepad_options, &clean_gp);
     break;
   }
 #if defined(MAD60HE_V2_RGB_ENABLED) && MAD60HE_V2_RGB_ENABLED
@@ -636,8 +727,11 @@ static bool command_process(void) {
   }
   case COMMAND_GET_HEALTH: {
     analog_health_t health;
+    analog_health_ext_t ext;
     analog_get_health(&health);
-    memcpy(&out->health, &health, sizeof(health));
+    analog_get_health_ext(&ext);
+    memcpy(&out->health_full.base, &health, sizeof(health));
+    memcpy(&out->health_full.ext, &ext, sizeof(ext));
     break;
   }
   case COMMAND_GET_PERF_CONFIG: {
@@ -646,6 +740,45 @@ static bool command_process(void) {
   }
   case COMMAND_SET_PERF_CONFIG: {
     success = perf_config_set(&in->perf_config);
+    break;
+  }
+  case COMMAND_GET_ACTUATION_HD: {
+    const command_in_get_actuation_hd_t *p = &in->get_actuation_hd;
+    COMMAND_VERIFY(p->profile < NUM_PROFILES);
+    COMMAND_VERIFY(p->offset < NUM_KEYS);
+
+    actuation_hd_packed_t tmp[15];
+    memset(tmp, 0, sizeof(tmp));
+    const uint8_t cnt = (uint8_t)M_MIN((uint32_t)M_ARRAY_SIZE(tmp),
+                                       (uint32_t)(NUM_KEYS - p->offset));
+    actuation_hd_get_packed(p->profile, p->offset, cnt, tmp);
+    memcpy(out->actuation_hd, tmp, sizeof(tmp));
+    break;
+  }
+  case COMMAND_SET_ACTUATION_HD: {
+    const command_in_set_actuation_hd_t *p = &in->set_actuation_hd;
+    COMMAND_VERIFY(p->profile < NUM_PROFILES);
+    COMMAND_VERIFY(p->offset < NUM_KEYS);
+    COMMAND_VERIFY(p->len > 0U && p->len <= M_ARRAY_SIZE(p->actuation_map) &&
+                   p->len <= NUM_KEYS - p->offset);
+
+    actuation_hd_packed_t tmp[15];
+    memcpy(tmp, p->actuation_map,
+           (uint32_t)p->len * (uint32_t)sizeof(actuation_hd_packed_t));
+    success = actuation_hd_set_packed(p->profile, p->offset, p->len, tmp);
+    break;
+  }
+  case COMMAND_ANALOG_INFO_HD: {
+    const command_in_analog_info_hd_t *p = &in->analog_info_hd;
+    command_out_analog_info_hd_t *o = out->analog_info_hd;
+    COMMAND_VERIFY(p->offset < NUM_KEYS);
+
+    for (uint32_t i = 0U;
+         i < M_ARRAY_SIZE(out->analog_info_hd) && i + p->offset < NUM_KEYS;
+         i++) {
+      o[i].adc_value = key_matrix[i + p->offset].adc_filtered;
+      o[i].distance_um = key_matrix[i + p->offset].distance_um;
+    }
     break;
   }
   default: {
@@ -689,7 +822,7 @@ void command_task(void) {
   }
 }
 
-bool command_has_pending(void) {
+HMK_RAMFUNC bool command_has_pending(void) {
   if (command_request_pending)
     return true;
   return command_response_pending && tud_mounted() && !tud_suspended() &&

@@ -17,6 +17,7 @@
 
 #include "crc32.h"
 #include "hardware/hardware.h"
+#include "matrix.h"
 #include "tusb.h"
 
 typedef enum {
@@ -25,6 +26,8 @@ typedef enum {
   // Same as WL_STATUS_OK, but the backing store was consolidated while
   // performing the operation
   WL_STATUS_CONSOLIDATED,
+  // Consolidation deferred by 5-second flash wear-protection cooldown
+  WL_STATUS_COOLDOWN,
 } wear_leveling_status_t;
 
 // Reserve 4 bytes of CRC32 checksum for the consolidated data
@@ -32,18 +35,36 @@ typedef enum {
 // The write log starts after the CRC32 checksum.
 #define WL_LOG_START_ADDR (WL_CRC_ADDR + 4)
 
+#define WL_DEBOUNCE_MS            1500U
+#define WL_CONSOLIDATE_COOLDOWN_MS 5000U
+#define WL_DIRTY_CHUNK_SHIFT      5U /* 32 bytes per dirty bit */
+#define WL_DIRTY_CHUNK_SIZE       (1U << WL_DIRTY_CHUNK_SHIFT)
+#define WL_DIRTY_NUM_CHUNKS       (WL_VIRTUAL_SIZE / WL_DIRTY_CHUNK_SIZE)
+#define WL_DIRTY_WORDS            ((WL_DIRTY_NUM_CHUNKS + 31U) / 32U)
+
+_Static_assert((WL_VIRTUAL_SIZE % WL_DIRTY_CHUNK_SIZE) == 0U,
+               "WL_VIRTUAL_SIZE must be a multiple of 32 bytes");
+
 __attribute__((aligned(4))) uint8_t wl_cache[WL_VIRTUAL_SIZE];
+volatile uint8_t wl_dirty_fast = 0U;
+
+static uint32_t wl_dirty_chunks[WL_DIRTY_WORDS];
+static uint32_t wl_dirty_since_ms = 0U;
+static uint32_t wl_erase_count = 0UL;
+static bool wl_ram_fallback = false;
+static bool wl_consolidate_has_run = false;
+static uint32_t wl_last_consolidate_ms = 0U;
+
+static void wl_clear_dirty_bitmap(void) {
+  memset(wl_dirty_chunks, 0, sizeof(wl_dirty_chunks));
+  wl_dirty_fast = 0U;
+}
 
 #if !(defined(MAD60HE_BRINGUP_USB_ONLY) && MAD60HE_BRINGUP_USB_ONLY)
 static uint32_t starting_sector;
 static uint32_t base_address;
 static uint32_t write_address;
 
-/**
- * @brief Erase the flash memory used by the wear leveling module
- *
- * @return true if the erase was successful, false otherwise
- */
 static bool wear_leveling_flash_erase(void) {
   for (uint32_t i = starting_sector; i < FLASH_NUM_SECTORS; i++) {
 #if defined(MAD60HE_V2_SAFE_BOOT)
@@ -70,33 +91,23 @@ wear_leveling_flash_write(uint32_t addr, const void *buf, uint32_t len) {
 #endif
 
 static void wear_leveling_clear_cache(void) {
-  // Fill the cache with flash empty values
   uint32_t *wl_cache32 = (uint32_t *)wl_cache;
   for (uint32_t i = 0; i < WL_VIRTUAL_SIZE / 4; i++)
     wl_cache32[i] = FLASH_EMPTY_VAL;
+  wl_clear_dirty_bitmap();
 #if !(defined(MAD60HE_BRINGUP_USB_ONLY) && MAD60HE_BRINGUP_USB_ONLY)
-  // Skip the 4 bytes reserved for the CRC32 checksum of the consolidated data.
   write_address = WL_LOG_START_ADDR;
 #endif
 }
 
 #if !(defined(MAD60HE_BRINGUP_USB_ONLY) && MAD60HE_BRINGUP_USB_ONLY)
-/**
- * @brief Update the cache with the consolidated data
- *
- * This function clears the cache if the consolidated data is corrupted.
- *
- * @return Wear leveling status
- */
 static wear_leveling_status_t wear_leveling_read_consolidated(void) {
   wear_leveling_status_t status = WL_STATUS_OK;
 
-  // Read the consolidated data from flash
   if (!wear_leveling_flash_read(0, wl_cache, WL_VIRTUAL_SIZE / 4))
     status = WL_STATUS_FAILED;
 
   if (status != WL_STATUS_FAILED) {
-    // Check the CRC32 checksum
     const uint32_t expected = crc32_compute(wl_cache, WL_VIRTUAL_SIZE, 0);
     uint32_t actual;
 
@@ -106,29 +117,18 @@ static wear_leveling_status_t wear_leveling_read_consolidated(void) {
   }
 
   if (status == WL_STATUS_FAILED)
-    // Clear the cache if the consolidated data is corrupted
     wear_leveling_clear_cache();
 
   return status;
 }
 
-/**
- * @brief Consolidate the cache with the flash memory
- *
- * This function writes the cache to flash and updates the CRC32 checksum.
- * The flash memory must be erased before calling this function.
- *
- * @return Wear leveling status
- */
 static wear_leveling_status_t wear_leveling_write_consolidated(void) {
   wear_leveling_status_t status = WL_STATUS_CONSOLIDATED;
 
-  // Write the cache to flash
   if (!wear_leveling_flash_write(0, wl_cache, WL_VIRTUAL_SIZE / 4))
     status = WL_STATUS_FAILED;
 
   if (status != WL_STATUS_FAILED) {
-    // Write the CRC32 checksum
     const uint32_t checksum = crc32_compute(wl_cache, WL_VIRTUAL_SIZE, 0);
 
     if (!wear_leveling_flash_write(WL_CRC_ADDR, &checksum, 1))
@@ -138,32 +138,34 @@ static wear_leveling_status_t wear_leveling_write_consolidated(void) {
   return status;
 }
 
-static wear_leveling_status_t wear_leveling_consolidate_force(void) {
+static wear_leveling_status_t wear_leveling_consolidate_force(bool force) {
+  if (!force && wl_consolidate_has_run &&
+      timer_elapsed(wl_last_consolidate_ms) < WL_CONSOLIDATE_COOLDOWN_MS) {
+    return WL_STATUS_COOLDOWN;
+  }
+
   if (!wear_leveling_flash_erase())
     return WL_STATUS_FAILED;
 
   const wear_leveling_status_t status = wear_leveling_write_consolidated();
   write_address = WL_LOG_START_ADDR;
+  if (status == WL_STATUS_CONSOLIDATED) {
+    wl_erase_count++;
+    wl_consolidate_has_run = true;
+    wl_last_consolidate_ms = timer_read_fast();
+    wl_clear_dirty_bitmap();
+  }
 
   return status;
 }
 
-static wear_leveling_status_t wear_leveling_consolidate_if_needed(void) {
+static wear_leveling_status_t wear_leveling_consolidate_if_needed(bool force) {
   if (write_address >= WL_BACKING_STORE_SIZE)
-    // Consolidate the cache if the write log is full
-    return wear_leveling_consolidate_force();
+    return wear_leveling_consolidate_force(force);
 
   return WL_STATUS_OK;
 }
 
-/**
- * @brief Replay the write log
- *
- * This function replays the write log to update the cache with the latest
- * changes. The cache must be consolidated before calling this function.
- *
- * @return Wear leveling status
- */
 static wear_leveling_status_t wear_leveling_replay_log(void) {
   wear_leveling_status_t status = WL_STATUS_OK;
   uint32_t addr = WL_LOG_START_ADDR;
@@ -176,9 +178,6 @@ static wear_leveling_status_t wear_leveling_replay_log(void) {
       break;
     }
     if (value == FLASH_EMPTY_VAL) {
-      // Detect torn 2-word write: payload word at addr+4 programmed before
-      // power loss prevented committing header word at addr. Force
-      // consolidation so the dirty word is erased while preserving wl_cache.
       if (addr + 4U < WL_BACKING_STORE_SIZE) {
         uint32_t next_val = FLASH_EMPTY_VAL;
         if (!wear_leveling_flash_read(addr + 4U, &next_val, 1) ||
@@ -186,7 +185,6 @@ static wear_leveling_status_t wear_leveling_replay_log(void) {
           status = WL_STATUS_FAILED;
         }
       }
-      // No more entries in the write log
       break;
     }
     addr += 4;
@@ -197,13 +195,11 @@ static wear_leveling_status_t wear_leveling_replay_log(void) {
     if (entry.fields.len == 0 || entry.fields.len > WL_MAX_BYTES_PER_ENTRY ||
         (uint32_t)entry.fields.addr + (uint32_t)entry.fields.len >
             WL_VIRTUAL_SIZE) {
-      // The entry is invalid
       status = WL_STATUS_FAILED;
       break;
     }
 
     if (entry.fields.len > 2) {
-      // More data in the second word
       if (addr + 4U > WL_BACKING_STORE_SIZE ||
           !wear_leveling_flash_read(addr, &entry.raw[1], 1)) {
         status = WL_STATUS_FAILED;
@@ -212,32 +208,29 @@ static wear_leveling_status_t wear_leveling_replay_log(void) {
       addr += 4;
     }
 
-    // Update the cache with the entry
     memcpy(wl_cache + entry.fields.addr, entry.fields.data, entry.fields.len);
   }
 
   write_address = addr;
   if (status == WL_STATUS_FAILED)
-    // If the replay failed, we stick with the current cache
-    status = wear_leveling_consolidate_force();
+    status = wear_leveling_consolidate_force(true);
   else
-    // Otherwise, we consolidate the cache if needed
-    status = wear_leveling_consolidate_if_needed();
+    status = wear_leveling_consolidate_if_needed(true);
 
   return status;
 }
 
-static wear_leveling_status_t wear_leveling_append(uint32_t value) {
-  // Append the value to the write log
+static wear_leveling_status_t wear_leveling_append(uint32_t value, bool force) {
   if (!wear_leveling_flash_write(write_address, &value, 1))
     return WL_STATUS_FAILED;
   write_address += 4;
 
-  return wear_leveling_consolidate_if_needed();
+  return wear_leveling_consolidate_if_needed(force);
 }
 
 static wear_leveling_status_t
-wear_leveling_write_raw(uint32_t addr, const void *buf, uint32_t len) {
+wear_leveling_write_raw(uint32_t addr, const void *buf, uint32_t len,
+                        bool force) {
   const uint8_t *buf8 = buf;
 
   while (len > 0) {
@@ -249,14 +242,9 @@ wear_leveling_write_raw(uint32_t addr, const void *buf, uint32_t len) {
     memcpy(entry.fields.data, buf8, write_len);
 
     if (write_len > 2) {
-      // Ensure at least 8 bytes remain in the write log for a 2-word entry.
-      // If not, consolidate immediately (wl_cache already holds the new bytes).
       if (write_address + 8U > WL_BACKING_STORE_SIZE)
-        return wear_leveling_consolidate_force();
+        return wear_leveling_consolidate_force(force);
 
-      // Commit-order write: write payload word (raw[1]) at +4 FIRST, then
-      // commit header word (raw[0]) SECOND. A mid-entry power loss leaves
-      // raw[0] == FLASH_EMPTY_VAL instead of a valid header pointing to 0xFFs.
       if (!wear_leveling_flash_write(write_address + 4U, &entry.raw[1], 1))
         return WL_STATUS_FAILED;
       if (!wear_leveling_flash_write(write_address, &entry.raw[0], 1))
@@ -264,17 +252,16 @@ wear_leveling_write_raw(uint32_t addr, const void *buf, uint32_t len) {
       write_address += 8U;
 
       const wear_leveling_status_t status =
-          wear_leveling_consolidate_if_needed();
+          wear_leveling_consolidate_if_needed(force);
       if (status != WL_STATUS_OK)
         return status;
     } else {
       if (write_address + 4U > WL_BACKING_STORE_SIZE)
-        return wear_leveling_consolidate_force();
+        return wear_leveling_consolidate_force(force);
 
-      const wear_leveling_status_t status = wear_leveling_append(entry.raw[0]);
+      const wear_leveling_status_t status =
+          wear_leveling_append(entry.raw[0], force);
       if (status != WL_STATUS_OK)
-        // If we consolidate the cache, the changes have been applied to the
-        // consolidated data so no need to continue the write operation.
         return status;
     }
 
@@ -285,15 +272,68 @@ wear_leveling_write_raw(uint32_t addr, const void *buf, uint32_t len) {
 
   return WL_STATUS_OK;
 }
+
+static void wear_leveling_flush_internal(bool force) {
+  if (!wl_dirty_fast)
+    return;
+  if (!force && timer_elapsed(wl_dirty_since_ms) < WL_DEBOUNCE_MS)
+    return;
+  if (wl_ram_fallback) {
+    return;
+  }
+
+  uint32_t chunk = 0U;
+  while (chunk < WL_DIRTY_NUM_CHUNKS) {
+    const uint32_t word = chunk >> 5U;
+    if (wl_dirty_chunks[word] == 0U) {
+      chunk = (word + 1U) << 5U;
+      continue;
+    }
+    const uint32_t bit = 1UL << (chunk & 31U);
+    if ((wl_dirty_chunks[word] & bit) == 0U) {
+      chunk++;
+      continue;
+    }
+
+    const uint32_t run_start = chunk;
+    while (chunk < WL_DIRTY_NUM_CHUNKS &&
+           (wl_dirty_chunks[chunk >> 5U] & (1UL << (chunk & 31U))) != 0U) {
+      chunk++;
+    }
+    const uint32_t byte_addr = run_start << WL_DIRTY_CHUNK_SHIFT;
+    const uint32_t byte_len = (chunk - run_start) << WL_DIRTY_CHUNK_SHIFT;
+
+    const wear_leveling_status_t st =
+        wear_leveling_write_raw(byte_addr, wl_cache + byte_addr, byte_len,
+                                force);
+    if (st == WL_STATUS_CONSOLIDATED) {
+      /* Consolidation already committed full wl_cache & cleared bitmap */
+      return;
+    }
+    if (st == WL_STATUS_FAILED || st == WL_STATUS_COOLDOWN) {
+      /* Retry cleanly after debounce/cooldown or once brown-out clears */
+      wl_dirty_since_ms = timer_read_fast();
+      return;
+    }
+
+    for (uint32_t c = run_start; c < chunk; c++) {
+      wl_dirty_chunks[c >> 5U] &= ~(1UL << (c & 31U));
+    }
+  }
+
+  wl_dirty_fast = 0U;
+}
 #endif
 
 void wear_leveling_init(void) {
+  wl_erase_count = 0UL;
+  wl_ram_fallback = false;
+  wl_consolidate_has_run = false;
+  wl_last_consolidate_ms = 0U;
+  wl_clear_dirty_bitmap();
 #if defined(MAD60HE_BRINGUP_USB_ONLY) && MAD60HE_BRINGUP_USB_ONLY
-  // Stage 1 Bring-Up Build #1: RAM-only config cache (zero flash erases/writes)
   wear_leveling_clear_cache();
 #else
-  // Find the first sector from the end of the flash that is large enough to
-  // hold the backing store
   uint32_t reserved_size = 0;
   for (uint32_t i = FLASH_NUM_SECTORS; i-- > 0;) {
     reserved_size += flash_sector_size(i);
@@ -309,11 +349,14 @@ void wear_leveling_init(void) {
   if (status != WL_STATUS_FAILED)
     status = wear_leveling_replay_log();
   else
-    // If the consolidated data is corrupted, we clear the virtual storage
-    status = wear_leveling_erase();
+    status = wear_leveling_erase() ? WL_STATUS_CONSOLIDATED : WL_STATUS_FAILED;
 
-  if (status == WL_STATUS_FAILED)
-    board_error_handler();
+  if (status == WL_STATUS_FAILED) {
+    /* P0-T2/T3: Never drop into 373B:210D bootloader on transient low-voltage
+     * flash failure at cold boot — degrade gracefully to RAM-only defaults! */
+    wl_ram_fallback = true;
+    wear_leveling_clear_cache();
+  }
 #endif
 }
 
@@ -322,7 +365,9 @@ bool wear_leveling_erase(void) {
 #if defined(MAD60HE_BRINGUP_USB_ONLY) && MAD60HE_BRINGUP_USB_ONLY
   return true;
 #else
-  return wear_leveling_consolidate_force() != WL_STATUS_FAILED;
+  if (wl_ram_fallback)
+    return false;
+  return wear_leveling_consolidate_force(true) != WL_STATUS_FAILED;
 #endif
 }
 
@@ -341,7 +386,6 @@ bool wear_leveling_write(uint32_t addr, const void *buf, uint32_t len) {
 
   const uint8_t *buf8 = buf;
 
-  // Trim the start and end of the buffer
   while (len > 0 && *buf8 == wl_cache[addr]) {
     buf8++;
     addr++;
@@ -351,20 +395,72 @@ bool wear_leveling_write(uint32_t addr, const void *buf, uint32_t len) {
     len--;
 
   if (len == 0)
-    // No need to write anything
     return true;
 
-  // Update the cache first so if the cache is consolidated, we don't need to
-  // continue the write operation
   memcpy(wl_cache + addr, buf8, len);
 
 #if defined(MAD60HE_BRINGUP_USB_ONLY) && MAD60HE_BRINGUP_USB_ONLY
   return true;
 #else
-  wear_leveling_status_t status = wear_leveling_write_raw(addr, buf8, len);
+  if (wl_ram_fallback)
+    return true;
+
+  wear_leveling_status_t status =
+      wear_leveling_write_raw(addr, buf8, len, true);
   if (status == WL_STATUS_OK)
-    status = wear_leveling_consolidate_if_needed();
+    status = wear_leveling_consolidate_if_needed(true);
 
   return status != WL_STATUS_FAILED;
 #endif
 }
+
+bool wear_leveling_write_deferred(uint32_t addr, const void *buf,
+                                  uint32_t len) {
+  if (addr > WL_VIRTUAL_SIZE || len > WL_VIRTUAL_SIZE - addr)
+    return false;
+
+  const uint8_t *buf8 = buf;
+  while (len > 0 && *buf8 == wl_cache[addr]) {
+    buf8++;
+    addr++;
+    len--;
+  }
+  while (len > 0 && buf8[len - 1] == wl_cache[addr + len - 1])
+    len--;
+
+  if (len == 0)
+    return true;
+
+  memcpy(wl_cache + addr, buf8, len);
+
+#if !(defined(MAD60HE_BRINGUP_USB_ONLY) && MAD60HE_BRINGUP_USB_ONLY)
+  if (!wl_ram_fallback) {
+    const uint32_t first_chunk = addr >> WL_DIRTY_CHUNK_SHIFT;
+    const uint32_t last_chunk = (addr + len - 1U) >> WL_DIRTY_CHUNK_SHIFT;
+    for (uint32_t c = first_chunk; c <= last_chunk; c++) {
+      wl_dirty_chunks[c >> 5U] |= (1UL << (c & 31U));
+    }
+    wl_dirty_since_ms = timer_read_fast();
+    wl_dirty_fast = 1U;
+  }
+#endif
+  return true;
+}
+
+void wear_leveling_flush_if_due(void) {
+#if !(defined(MAD60HE_BRINGUP_USB_ONLY) && MAD60HE_BRINGUP_USB_ONLY)
+  if (matrix_has_active_travel_fast())
+    return;
+  wear_leveling_flush_internal(false);
+#endif
+}
+
+void wear_leveling_flush_pending(void) {
+#if !(defined(MAD60HE_BRINGUP_USB_ONLY) && MAD60HE_BRINGUP_USB_ONLY)
+  wear_leveling_flush_internal(true);
+#endif
+}
+
+uint32_t wear_leveling_get_erase_count(void) { return wl_erase_count; }
+
+bool wear_leveling_is_ram_fallback(void) { return wl_ram_fallback; }

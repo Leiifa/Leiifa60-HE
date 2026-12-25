@@ -9,10 +9,16 @@
  */
 
 import {
+  ACT2_LIMITS,
+  HEALTH_EXT_WIRE_LEN,
+  HEALTH_FEAT_FLAGS,
+  KEY_TO_MUX,
   LIBHMK_CMD,
   LIBHMK_LIMITS,
+  PA7_KEYS,
   PERF_CONFIG_WIRE_LEN,
   PERF_FLAGS,
+  PERF_MAX_PRIORITY_MUXES,
   RGB_IND_FLAGS,
 } from './constants';
 import { HidCommandQueue, type HidTransport } from './queue';
@@ -26,10 +32,14 @@ import {
   encodeRgbGlobalState,
   encodeRgbIndicators,
   encodeRgbLayer,
+  encodeSetActuationHdRange,
   encodeSetPerfConfigRequest,
   encodeSwitchTypesRequest,
+  fiveUmToMm,
+  isActuationHdPackedValid,
   priorityMaskBigIntToKeys,
   sanitizeSwitchType,
+  unpackActuationHd,
   validateAdvancedKeySpBoot,
   validateKeymapSpBoot,
   validateMacroNodeSpBoot,
@@ -66,6 +76,21 @@ export interface LibhmkActuation {
   rtDown: number;
   /** Rapid Trigger release sensitivity `0..255`. */
   rtUp: number;
+  /** Continuous Rapid Trigger enabled. */
+  continuous: boolean;
+}
+
+/**
+ * High-resolution ACT2 per-key actuation entry (`0xF1` / `0xF2`, LeiifaMLv2 v2.15+).
+ * Physical units of `0.005 mm` (5 um), supporting `0.01 mm` UI steps cleanly without rounding drift.
+ */
+export interface LibhmkActuationHd {
+  /** Actuation point in 0.005 mm units (`2..800` -> `0.01..4.00 mm`). */
+  act5um: number;
+  /** Rapid Trigger press sensitivity in 0.005 mm units (`0` = RT disabled, `1..800`). */
+  rtDown5um: number;
+  /** Rapid Trigger release sensitivity in 0.005 mm units (`0` = mirror `rtDown5um`, `1..800`). */
+  rtUp5um: number;
   /** Continuous Rapid Trigger enabled. */
   continuous: boolean;
 }
@@ -157,6 +182,35 @@ export interface AnalogKeySample {
   distance: number;
   /** Travel depth in millimeters (`0.00..travelMm`). */
   mm: number;
+  /** Exact physical travel in micrometers (`0..4000`) when sampled via `0xF3` (`ANALOG_INFO_HD`). */
+  distanceUm?: number;
+}
+
+/**
+ * Extended 24-byte `0xEE` Board Health diagnostics (`bytes 17..=40`, LeiifaMLv2 v2.15+).
+ * Matches `analog_health_ext_t` in firmware and `BoardHealthExt` in `src/libhmk.rs` 100%.
+ */
+export interface BoardHealthExt {
+  /** Measured scan-to-USB-IN latency in microseconds (`0` if SOF unlocked). */
+  scanToUsbUs: number;
+  /** USB 8K SOF phase jitter in `0.1 us` units (e.g. `6` = `0.6 us`). */
+  sofJitterUsX10: number;
+  /** Session minimum VDDA rail voltage in mV. */
+  minVddaMv: number;
+  /** Lifetime wear-leveling flash sector erase count. */
+  wlEraseCount: number;
+  /** PVM 2.9V brownout flash-write guard trip count since boot. */
+  pvmBrownoutCount: number;
+  /** Firmware capability & live runtime flags (`HEALTH_FEAT_FLAGS`). */
+  fwFeatureFlags: number;
+  /** Active Tachyon 2.0 distinct priority mux count (`0..4`). */
+  activePrioMuxes: number;
+  /** Live Q15 VDDA ratiometric gain (`32768` = `1.000x`). */
+  vddaScaleQ15: number;
+  /** Active NdFeB thermal span compensation in signed ppm (e.g. `-240` ppm). */
+  thermalSpanPpm: number;
+  /** Reserved for future v2.16+ diagnostics (`0`). */
+  reservedExt: number;
 }
 
 export interface BoardHealth {
@@ -166,9 +220,11 @@ export interface BoardHealth {
   tempDeciC: number;
   sysclkMhz: number;
   brownoutActive: boolean;
-  /** Firmware minor revision encoded in `analog_health_t.reserved` (`0` = v2.11, `12` = v2.12, ...). */
+  /** Firmware minor revision encoded in `analog_health_t.reserved` (`0` = v2.11, `12` = v2.12, `15` = v2.15). */
   fwMinor?: number;
   frameSeq: number;
+  /** Extended Loop 2 diagnostics present on LeiifaMLv2 v2.15+ (`fwMinor >= 15` and 41-byte reply). */
+  ext?: BoardHealthExt | null;
 }
 
 export interface BoardHealthMeasurement {
@@ -177,16 +233,18 @@ export interface BoardHealthMeasurement {
 }
 
 /**
- * LeiifaMLv2 v2.14+ Performance Config (`0xEF` / `0xF0`).
+ * LeiifaMLv2 v2.14+ / v2.15+ Performance Config (`0xEF` / `0xF0`).
  * Wire layout (16 bytes after opcode):
- *   byte 1: flags (`ANTI_TOUCH = 1<<0`, `HYPER_TACHYON = 1<<1`)
+ *   byte 1: flags (`ANTI_TOUCH = 1<<0`, `HYPER_TACHYON = 1<<1`, `TOURNAMENT_SAFE = 1<<2`)
  *   bytes 2..8: reserved (7 zero bytes)
- *   bytes 9..16: priorityKeyMask (`u64` LE bitmask for keys `0..60`, max 8 set)
+ *   bytes 9..16: priorityKeyMask (`u64` LE bitmask for keys `0..60`, max 8 keys, <= 4 distinct muxes)
  */
 export interface LibhmkPerfConfig {
   antiTouch: boolean;
   hyperTachyon: boolean;
-  /** Sorted unique key indices `0..60` (max 8). */
+  /** v2.15+ Tournament-Safe 1:1 mode (disables SOCD Null-Bind, Macros & multi-action DKS). */
+  tournamentSafe?: boolean;
+  /** Sorted unique key indices `0..60` (max 8 keys, <= 4 distinct muxes). */
   priorityKeys: number[];
 }
 
@@ -203,17 +261,76 @@ export const HYPER_TACHYON_PRESETS: readonly HyperTachyonPreset[] = [
   { id: '4k-dfjk', label: '4K D F J K', keys: [31, 32, 35, 36] },
 ] as const;
 
-/** Estimated effective scan rates for the Hyper-Tachyon interleaved priority scanner. */
-export function estimateHyperTachyonRates(priorityKeyCount: number): {
+const PA7_KEY_SET = new Set<number>(PA7_KEYS);
+/** Loop 1/2 full 61-key BG sweep time in us (8*16us settle + 55*(26/28) + 6*(41/28) + 8*0.35 = 190.657 us -> 5,245 Hz). */
+const LOOP1_BASE_SWEEP_US =
+  8 * 16.0 + 55 * (26 / 28) + 6 * (41 / 28) + 8 * 0.35;
+const LOOP1_NORMAL_KHZ = Math.round((1000 / LOOP1_BASE_SWEEP_US) * 100) / 100; // 5.25 kHz
+
+/**
+ * Exact Loop 1/2 mux-aware scan rate estimate for Tachyon 2.0 (168 MHz sysclk, 28 MHz ADC,
+ * hybrid 13.5-cycle / 28.5-cycle PA7 sampling, 16 us TMR3 settle + ~0.35 us ISR + same-mux 12 ns swevt skip).
+ */
+export function estimateHyperTachyonRates(priorityKeysOrCount: readonly number[] | number): {
   priorityKhz: number;
   otherKhz: number;
 } {
-  const n = Math.max(0, Math.min(8, priorityKeyCount));
-  if (n === 0) return { priorityKhz: 4.55, otherKhz: 4.55 };
-  if (n <= 2) return { priorityKhz: 21, otherKhz: 2.7 };
-  if (n <= 4) return { priorityKhz: 12, otherKhz: 1.5 };
-  if (n <= 6) return { priorityKhz: 12, otherKhz: 1.5 };
-  return { priorityKhz: 12, otherKhz: 1.5 };
+  if (typeof priorityKeysOrCount === 'number') {
+    const n = Math.max(0, Math.min(PERF_MAX_PRIORITY_MUXES, Math.trunc(priorityKeysOrCount)));
+    if (n === 0) return { priorityKhz: LOOP1_NORMAL_KHZ, otherKhz: LOOP1_NORMAL_KHZ };
+    const tFull = LOOP1_BASE_SWEEP_US + 7 * n * (16.0 + 26 / 28 + 0.35);
+    return {
+      priorityKhz: Math.round((8000 / tFull) * 10) / 10,
+      otherKhz: Math.round((1000 / tFull) * 100) / 100,
+    };
+  }
+  const seen = new Set<number>();
+  for (const k of priorityKeysOrCount) {
+    if (Number.isInteger(k) && k >= 0 && k < KEY_TO_MUX.length) {
+      seen.add(k);
+      if (seen.size >= 8) break;
+    }
+  }
+  if (seen.size === 0) return { priorityKhz: LOOP1_NORMAL_KHZ, otherKhz: LOOP1_NORMAL_KHZ };
+
+  const muxNonPa7 = [0, 0, 0, 0, 0, 0, 0, 0];
+  const muxPa7 = [0, 0, 0, 0, 0, 0, 0, 0];
+  for (const k of seen) {
+    const m = KEY_TO_MUX[k];
+    if (PA7_KEY_SET.has(k)) {
+      muxPa7[m] += 1;
+    } else {
+      muxNonPa7[m] += 1;
+    }
+  }
+
+  const activeMuxes: number[] = [];
+  let tPrioSum = 0;
+  for (let m = 0; m < 8; m++) {
+    if (muxNonPa7[m] > 0 || muxPa7[m] > 0) {
+      activeMuxes.push(m);
+      tPrioSum += 16.0 + muxNonPa7[m] * (26 / 28) + muxPa7[m] * (41 / 28) + 0.35;
+    }
+  }
+
+  // Same-mux 12 ns TMR3->swevt skip: after each BG mux `bg`, the last active prio mux != bg
+  // leaves the analog mux already settled if it equals `(bg + 1) % 8`.
+  let sameMuxHits = 0;
+  for (let bg = 0; bg < 8; bg++) {
+    let lastMux = bg;
+    for (const p of activeMuxes) {
+      if (p !== bg) lastMux = p;
+    }
+    if (lastMux === (bg + 1) % 8) {
+      sameMuxHits += 1;
+    }
+  }
+
+  const tFull = LOOP1_BASE_SWEEP_US - sameMuxHits * 16.0 + 7 * tPrioSum;
+  return {
+    priorityKhz: Math.round((8000 / tFull) * 10) / 10,
+    otherKhz: Math.round((1000 / tFull) * 100) / 100,
+  };
 }
 
 export interface CustomReleaseInfo {
@@ -240,8 +357,10 @@ export interface LibhmkStatus {
   options: LibhmkOptions;
   /** 4 layers x 61 keycodes. */
   keymaps: number[][];
-  /** 61 per-key actuation configs. */
+  /** 61 per-key actuation configs (legacy `0..255`). */
   actuation: LibhmkActuation[];
+  /** 61 per-key high-resolution ACT2 actuation configs (`0.005 mm` units) on LeiifaMLv2 v2.15+, or `null` on `<= v2.14`. */
+  actuationHd?: LibhmkActuationHd[] | null;
   /** 32 advanced key slots. */
   advancedKeys: LibhmkAdvancedKey[];
   /** 128 macro nodes. */
@@ -325,12 +444,15 @@ export function detectCustomReleaseVersion(
     switchTypes?: unknown;
     health?: unknown;
     perfConfig?: unknown;
+    actuationHd?: unknown;
   },
   flashedReleaseHint?: string | null,
 ): CustomReleaseInfo {
   const protocolVersion = formatLibhmkVersion(status.version);
   const hint = typeof flashedReleaseHint === 'string' && flashedReleaseHint.trim() ? flashedReleaseHint.trim() : null;
   const hasPerfConfig = status.perfConfig !== null && status.perfConfig !== undefined;
+  const hasActuationHd =
+    Array.isArray(status.actuationHd) && status.actuationHd.length === LIBHMK_LIMITS.NUM_KEYS;
 
   if (status.health !== null && status.health !== undefined) {
     const rawFwMinor =
@@ -341,17 +463,34 @@ export function detectCustomReleaseVersion(
         ? (status.health as { fwMinor: number }).fwMinor
         : 0;
     const detected =
-      rawFwMinor >= 12 ? `v2.${rawFwMinor}` : hasPerfConfig ? 'v2.14' : 'v2.11';
-    const releaseVersion = rawFwMinor >= 12 ? detected : (hint ?? detected);
+      rawFwMinor >= 15
+        ? `v2.${rawFwMinor}`
+        : hasActuationHd
+          ? 'v2.15'
+          : rawFwMinor >= 12
+            ? `v2.${rawFwMinor}`
+            : hasPerfConfig
+              ? 'v2.14'
+              : 'v2.11';
+    const releaseVersion = rawFwMinor >= 12 || hasActuationHd ? detected : (hint ?? detected);
     const isLatest =
       rawFwMinor >= 14 ||
       hasPerfConfig ||
+      hasActuationHd ||
       (hint !== null && /^v?2\.(1[4-9]|[2-9]\d)/i.test(hint));
     return {
       releaseVersion,
       protocolVersion,
       isLatestV209: true,
       isLatest,
+    };
+  }
+  if (hasActuationHd) {
+    return {
+      releaseVersion: 'v2.15',
+      protocolVersion,
+      isLatestV209: true,
+      isLatest: true,
     };
   }
   if (hasPerfConfig) {
@@ -427,12 +566,116 @@ export function displayMmFor(d: number, travelMm: number): number {
   return Math.round(exact * 100) / 100;
 }
 
+/** Returns true if `status` carries v2.15+ ACT2 high-resolution actuation data (`0xF1`/`0xF2`). */
+export function supportsActuationHd(
+  status: Pick<LibhmkStatus, 'actuationHd'> | null | undefined,
+): boolean {
+  return Boolean(
+    status &&
+      Array.isArray(status.actuationHd) &&
+      status.actuationHd.length === LIBHMK_LIMITS.NUM_KEYS,
+  );
+}
+
+/** Returns true if `status` runs v2.15+ firmware supporting `PERF_FLAG_TOURNAMENT_SAFE` (bit 2). */
+export function supportsTournamentSafe(
+  status: Pick<LibhmkStatus, 'perfConfig' | 'health' | 'actuationHd'> | null | undefined,
+): boolean {
+  if (!status || !status.perfConfig) return false;
+  if ((status.health?.fwMinor ?? 0) >= 15) return true;
+  if (supportsActuationHd(status)) return true;
+  return ((status.health?.ext?.fwFeatureFlags ?? 0) & HEALTH_FEAT_FLAGS.TOURNAMENT_SAFE_AVAIL) !== 0;
+}
+
+/** Reads key actuation point in mm (exact `0.005 mm` ACT2 when present, else legacy `displayMmFor`). */
+export function getKeyActuationMm(
+  status: Pick<LibhmkStatus, 'actuation' | 'actuationHd'>,
+  keyIdx: number,
+  travelMm: number,
+): number {
+  const hd = status.actuationHd?.[keyIdx];
+  if (hd) return fiveUmToMm(hd.act5um);
+  const leg = status.actuation[keyIdx];
+  return leg ? displayMmFor(leg.actuationPoint, travelMm) : 1.6;
+}
+
+/** Reads key Rapid Trigger press sensitivity in mm (`0` = RT disabled). */
+export function getKeyRtDownMm(
+  status: Pick<LibhmkStatus, 'actuation' | 'actuationHd'>,
+  keyIdx: number,
+  travelMm: number,
+): number {
+  const hd = status.actuationHd?.[keyIdx];
+  if (hd) return fiveUmToMm(hd.rtDown5um);
+  const leg = status.actuation[keyIdx];
+  return leg ? displayMmFor(leg.rtDown, travelMm) : 0;
+}
+
+/** Reads key Rapid Trigger release sensitivity in mm (mirrors press when 0). */
+export function getKeyRtUpMm(
+  status: Pick<LibhmkStatus, 'actuation' | 'actuationHd'>,
+  keyIdx: number,
+  travelMm: number,
+): number {
+  const hd = status.actuationHd?.[keyIdx];
+  if (hd) return fiveUmToMm(hd.rtUp5um > 0 ? hd.rtUp5um : hd.rtDown5um);
+  const leg = status.actuation[keyIdx];
+  if (!leg) return 0;
+  return displayMmFor(leg.rtUp > 0 ? leg.rtUp : leg.rtDown, travelMm);
+}
+
+/** Returns true if Rapid Trigger is active on `keyIdx`. */
+export function isKeyRtEnabled(
+  status: Pick<LibhmkStatus, 'actuation' | 'actuationHd'>,
+  keyIdx: number,
+): boolean {
+  const hd = status.actuationHd?.[keyIdx];
+  if (hd) return hd.rtDown5um > 0;
+  return (status.actuation[keyIdx]?.rtDown ?? 0) > 0;
+}
+
+/** Returns true if Continuous Rapid Trigger is enabled on `keyIdx`. */
+export function isKeyRtContinuous(
+  status: Pick<LibhmkStatus, 'actuation' | 'actuationHd'>,
+  keyIdx: number,
+): boolean {
+  const hd = status.actuationHd?.[keyIdx];
+  if (hd) return hd.continuous;
+  return Boolean(status.actuation[keyIdx]?.continuous);
+}
+
+/** Returns true if RT release sensitivity differs from press sensitivity on `keyIdx`. */
+export function isKeyRtSplit(
+  status: Pick<LibhmkStatus, 'actuation' | 'actuationHd'>,
+  keyIdx: number,
+): boolean {
+  const hd = status.actuationHd?.[keyIdx];
+  if (hd) return hd.rtDown5um > 0 && hd.rtUp5um > 0 && hd.rtUp5um !== hd.rtDown5um;
+  const leg = status.actuation[keyIdx];
+  return Boolean(leg && leg.rtDown > 0 && leg.rtUp > 0 && leg.rtUp !== leg.rtDown);
+}
+
 // ---------------------------------------------------------------------------
 // Pure binary decoders (exact byte offsets & little-endianness from libhmk.rs)
 // ---------------------------------------------------------------------------
 
 function readU16Le(buf: Uint8Array, offset: number): number {
   return (buf[offset] | (buf[offset + 1] << 8)) >>> 0;
+}
+
+function readI16Le(buf: Uint8Array, offset: number): number {
+  const u = readU16Le(buf, offset);
+  return u >= 0x8000 ? u - 0x10000 : u;
+}
+
+function readU32Le(buf: Uint8Array, offset: number): number {
+  return (
+    (buf[offset] |
+      (buf[offset + 1] << 8) |
+      (buf[offset + 2] << 16) |
+      (buf[offset + 3] << 24)) >>>
+    0
+  );
 }
 
 export function decodeFirmwareVersion(reply: Uint8Array): number {
@@ -695,8 +938,69 @@ export function decodeSwitchTypesReply(reply: Uint8Array): number[] {
 }
 
 /**
- * Decodes a `0xEE` (`CMD_GET_HEALTH`) Raw HID reply (`[0xEE, analog_health_t (16 B LE)]`)
- * matching `decode_health_reply()` in `src/libhmk.rs` 100%.
+ * Decodes a `0xF1` (`CMD_GET_ACTUATION_HD`) reply chunk (`[0xF1, count * u32 LE]`).
+ * `anyValid` is true iff at least one entry has bit 31 (`valid`) set, allowing clean
+ * fallback if a pre-v2.15 mock/bridge echoes all-zero bytes.
+ */
+export function decodeActuationHdChunk(
+  reply: Uint8Array,
+  count: number,
+): { entries: LibhmkActuationHd[]; anyValid: boolean } {
+  if (reply.length < 1 + count * 4) {
+    throw new Error(`Short CMD_GET_ACTUATION_HD reply (${reply.length} < ${1 + count * 4})`);
+  }
+  if (reply[0] !== LIBHMK_CMD.GET_ACTUATION_HD) {
+    throw new Error(
+      `Unexpected CMD_GET_ACTUATION_HD opcode 0x${reply[0].toString(16).padStart(2, '0').toUpperCase()}`,
+    );
+  }
+  const entries: LibhmkActuationHd[] = [];
+  let anyValid = false;
+  for (let i = 0; i < count; i++) {
+    const raw = readU32Le(reply, 1 + i * 4);
+    if (isActuationHdPackedValid(raw)) anyValid = true;
+    entries.push(unpackActuationHd(raw));
+  }
+  return { entries, anyValid };
+}
+
+/**
+ * Decodes a `0xF3` (`CMD_ANALOG_INFO_HD`) reply chunk (`[0xF3, count * { u16 LE adc, u16 LE distanceUm }]`).
+ */
+export function decodeAnalogHdChunk(
+  reply: Uint8Array,
+  keyOffset: number,
+  travelMm = 4.0,
+): AnalogKeySample[] {
+  const count = Math.min(ACT2_LIMITS.ANALOG_HD_KEYS_PER_PACKET, LIBHMK_LIMITS.NUM_KEYS - keyOffset);
+  if (reply.length < 1 + count * 4) {
+    throw new Error(`Short CMD_ANALOG_INFO_HD reply (${reply.length} < ${1 + count * 4})`);
+  }
+  if (reply[0] !== LIBHMK_CMD.ANALOG_INFO_HD) {
+    throw new Error(
+      `Unexpected CMD_ANALOG_INFO_HD opcode 0x${reply[0].toString(16).padStart(2, '0').toUpperCase()}`,
+    );
+  }
+  const samples: AnalogKeySample[] = [];
+  for (let i = 0; i < count; i++) {
+    const b = 1 + i * 4;
+    const adc = readU16Le(reply, b);
+    const distanceUm = Math.min(4000, readU16Le(reply, b + 2));
+    const mm = distanceUm / 1000;
+    samples.push({
+      keyIndex: keyOffset + i,
+      adc,
+      distance: mmToDistFor(mm, travelMm),
+      mm,
+      distanceUm,
+    });
+  }
+  return samples;
+}
+
+/**
+ * Decodes a `0xEE` (`CMD_GET_HEALTH`) Raw HID reply (`[0xEE, analog_health_t (16 B LE)]` + optional
+ * 24 B v2.15+ `analog_health_ext_t` in bytes `17..=40`) matching `decode_health_reply()` in `src/libhmk.rs` 100%.
  */
 export function decodeHealthReply(rep: Uint8Array): BoardHealth {
   if (rep.length < 17) {
@@ -707,26 +1011,40 @@ export function decodeHealthReply(rep: Uint8Array): BoardHealth {
       `Unexpected CMD_GET_HEALTH opcode 0x${rep[0].toString(16).padStart(2, '0').toUpperCase()}`,
     );
   }
-  const rawTemp = readU16Le(rep, 7);
-  const tempDeciC = rawTemp >= 0x8000 ? rawTemp - 0x10000 : rawTemp;
-  const frameSeq =
-    ((rep[13] | (rep[14] << 8) | (rep[15] << 16) | (rep[16] << 24)) >>> 0);
-  return {
+  const tempDeciC = readI16Le(rep, 7);
+  const fwMinor = rep[12];
+  const frameSeq = readU32Le(rep, 13);
+  const base: BoardHealth = {
     vddaMv: readU16Le(rep, 1),
     pb0Adc: readU16Le(rep, 3),
     pa4Adc: readU16Le(rep, 5),
     tempDeciC,
     sysclkMhz: readU16Le(rep, 9),
     brownoutActive: rep[11] !== 0,
-    fwMinor: rep[12],
+    fwMinor,
     frameSeq,
   };
+  if (fwMinor >= 15 && rep.length >= 17 + HEALTH_EXT_WIRE_LEN) {
+    base.ext = {
+      scanToUsbUs: readU16Le(rep, 17),
+      sofJitterUsX10: readU16Le(rep, 19),
+      minVddaMv: readU16Le(rep, 21),
+      wlEraseCount: readU32Le(rep, 23),
+      pvmBrownoutCount: readU16Le(rep, 27),
+      fwFeatureFlags: readU32Le(rep, 29),
+      activePrioMuxes: readU16Le(rep, 33),
+      vddaScaleQ15: readU16Le(rep, 35),
+      thermalSpanPpm: readI16Le(rep, 37),
+      reservedExt: readU16Le(rep, 39),
+    };
+  }
+  return base;
 }
 
 /**
  * Decodes a `0xEF` (`CMD_GET_PERF_CONFIG`) Raw HID reply (`[0xEF, perf_config_t (16 B LE)]`).
  * Matches `fw-core` and `desktop-app` byte-for-byte:
- *   byte 1: flags (`ANTI_TOUCH = 1<<0`, `HYPER_TACHYON = 1<<1`, mask `0x03`)
+ *   byte 1: flags (`ANTI_TOUCH = 1<<0`, `HYPER_TACHYON = 1<<1`, `TOURNAMENT_SAFE = 1<<2`, mask `0x07`)
  *   bytes 2..8: reserved
  *   bytes 9..16: priorityKeyMask (`u64` LE bitmask for keys `0..60`, max 8 set)
  */
@@ -749,6 +1067,7 @@ export function decodePerfConfigReply(rep: Uint8Array): LibhmkPerfConfig {
   return {
     antiTouch: (flags & PERF_FLAGS.ANTI_TOUCH) !== 0,
     hyperTachyon: (flags & PERF_FLAGS.HYPER_TACHYON) !== 0,
+    tournamentSafe: (flags & PERF_FLAGS.TOURNAMENT_SAFE) !== 0,
     priorityKeys: priorityMaskBigIntToKeys(mask),
   };
 }
@@ -774,6 +1093,8 @@ export interface DepthPollingOptions {
   intervalMs?: number;
   /** Physical switch travel in mm for depth conversion. Defaults to `4.0`. */
   travelMm?: number;
+  /** Opt-in to probe `0xF3` (`ANALOG_INFO_HD`) even if `readStatus()` wasn't called first. */
+  preferHdAnalog?: boolean;
   /** Optional error callback for transient/disconnect errors. */
   onError?: (err: Error) => void;
 }
@@ -800,6 +1121,8 @@ export class LibhmkClient implements LibhmkWriteTarget {
   private pollTimer: ReturnType<typeof setTimeout> | null = null;
   private pollGeneration = 0;
   private pollingActive = false;
+  /** Cached `0xF3` HD analog probe state: `false` = use `0x05`, `null` = probe `0xF3`, `true` = use `0xF3`. */
+  private hdAnalogSupported: boolean | null = false;
 
   constructor(queueOrTransport: HidCommandQueue | HidTransport) {
     this.queue =
@@ -920,6 +1243,28 @@ export class LibhmkClient implements LibhmkWriteTarget {
       for (let i = 0; i < count; i++) {
         out.push(decodeActuation(rep, 1 + i * 4));
       }
+    }
+    return out;
+  }
+
+  /**
+   * Read v2.15+ ACT2 high-resolution per-key actuation (`0xF1`, 0.005 mm units).
+   * Returns `null` cleanly when older firmware (`<= v2.14`) replies `0xFF` or has no valid entries.
+   */
+  async getActuationHdMap(profile: number): Promise<LibhmkActuationHd[] | null> {
+    const out: LibhmkActuationHd[] = [];
+    for (let idx = 0; idx < KEY_CAL_CHUNKS.length; idx++) {
+      const [offset, count] = KEY_CAL_CHUNKS[idx];
+      const rep = await this.xferOpt(
+        [LIBHMK_CMD.GET_ACTUATION_HD, profile, offset],
+        `get_actuation_hd(p=${profile}, off=${offset})`,
+      );
+      if (!rep) return null;
+      const decoded = decodeActuationHdChunk(rep, count);
+      if (idx === 0 && !decoded.anyValid) {
+        return null;
+      }
+      out.push(...decoded.entries);
     }
     return out;
   }
@@ -1077,6 +1422,20 @@ export class LibhmkClient implements LibhmkWriteTarget {
   }
 
   /**
+   * Read v2.15+ 1-micrometer live key travel (`0xF3` `CMD_ANALOG_INFO_HD`).
+   * Returns `null` cleanly if firmware (`<= v2.14`) replies `CMD_UNKNOWN (0xFF)`.
+   */
+  async getAnalogInfoHd(travelMm = 4.0): Promise<AnalogKeySample[] | null> {
+    const out: AnalogKeySample[] = [];
+    for (const [offset] of KEY_CAL_CHUNKS) {
+      const rep = await this.xferOpt([LIBHMK_CMD.ANALOG_INFO_HD, offset], 'analog_info_hd', 800);
+      if (!rep) return null;
+      out.push(...decodeAnalogHdChunk(rep, offset, travelMm));
+    }
+    return out;
+  }
+
+  /**
    * Reads a complete read-only snapshot of the connected Custom `libhmk`
    * keyboard matching `LibhmkDevice::read_status()` in `src/libhmk.rs`.
    * Acquires `withExclusiveLock` so 60 Hz depth polling pauses cleanly during load.
@@ -1092,6 +1451,8 @@ export class LibhmkClient implements LibhmkWriteTarget {
         keymaps.push(await this.getKeymap(profile, layer));
       }
       const actuation = await this.getActuationMap(profile);
+      const actuationHd = await this.getActuationHdMap(profile);
+      this.hdAnalogSupported = actuationHd !== null ? null : false;
       const advancedKeys = await this.getAdvancedKeys(profile);
       const macros = await this.getMacros(profile);
       const gamepadButtons = await this.getGamepadButtons(profile);
@@ -1113,7 +1474,7 @@ export class LibhmkClient implements LibhmkWriteTarget {
       const health = await this.getHealth();
       const perfConfig = await this.getPerfConfig();
       const detected = detectCustomReleaseVersion(
-        { version, rgb, keyCal, indicators, switchTypes, health, perfConfig },
+        { version, rgb, keyCal, indicators, switchTypes, health, perfConfig, actuationHd },
         options?.flashedReleaseHint,
       );
 
@@ -1126,6 +1487,7 @@ export class LibhmkClient implements LibhmkWriteTarget {
         options: optionsVal,
         keymaps,
         actuation,
+        actuationHd,
         advancedKeys,
         macros,
         gamepadButtons,
@@ -1181,6 +1543,11 @@ export class LibhmkClient implements LibhmkWriteTarget {
     this.stopDepthPolling();
     const intervalMs = Math.max(8, options.intervalMs ?? 16);
     const travelMm = options.travelMm ?? 4.0;
+    if (options.preferHdAnalog === true && this.hdAnalogSupported === false) {
+      this.hdAnalogSupported = null;
+    } else if (options.preferHdAnalog === false) {
+      this.hdAnalogSupported = false;
+    }
     const gen = ++this.pollGeneration;
     this.pollingActive = true;
 
@@ -1191,7 +1558,18 @@ export class LibhmkClient implements LibhmkWriteTarget {
       const startedAt = Date.now();
       if (!this.queue.pollingPaused) {
         try {
-          const samples = await this.getAnalogInfo(travelMm);
+          let samples: AnalogKeySample[] | null = null;
+          if (this.hdAnalogSupported !== false) {
+            samples = await this.getAnalogInfoHd(travelMm);
+            if (samples !== null) {
+              this.hdAnalogSupported = true;
+            } else {
+              this.hdAnalogSupported = false;
+            }
+          }
+          if (samples === null) {
+            samples = await this.getAnalogInfo(travelMm);
+          }
           if (!this.pollingActive || gen !== this.pollGeneration) {
             return;
           }
@@ -1335,6 +1713,30 @@ export class LibhmkClient implements LibhmkWriteTarget {
     }
     for (const [offset, count] of KEY_CAL_CHUNKS) {
       await this.setActuationRange(profile, offset, map.slice(offset, offset + count));
+    }
+  }
+
+  /**
+   * Write v2.15+ ACT2 high-resolution per-key actuation range (`0xF2`, 1..15 keys).
+   * Firmware auto-projects legacy `eeconfig` so no redundant `0x83` write is needed.
+   */
+  async setActuationHdRange(
+    profile: number,
+    offset: number,
+    slice: readonly LibhmkActuationHd[],
+  ): Promise<void> {
+    const req = encodeSetActuationHdRange(profile, offset, slice);
+    await this.xferExpect(Array.from(req), `set_actuation_hd(p=${profile}, off=${offset})`);
+  }
+
+  async setActuationHdMap(profile: number, map: readonly LibhmkActuationHd[]): Promise<void> {
+    if (map.length !== LIBHMK_LIMITS.NUM_KEYS) {
+      throw new Error(
+        `ACT2 actuation map length ${map.length} invalid (expected ${LIBHMK_LIMITS.NUM_KEYS})`,
+      );
+    }
+    for (const [offset, count] of KEY_CAL_CHUNKS) {
+      await this.setActuationHdRange(profile, offset, map.slice(offset, offset + count));
     }
   }
 

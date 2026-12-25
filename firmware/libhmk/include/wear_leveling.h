@@ -108,3 +108,28 @@ bool wear_leveling_read(uint32_t addr, void *buf, uint32_t len);
  * @return true if the write was successful, false otherwise
  */
 bool wear_leveling_write(uint32_t addr, const void *buf, uint32_t len);
+
+/**
+ * @brief Unified debounced RAM-first write (updates wl_cache immediately with
+ *        0 us stall; commits coalesced 32-byte dirty chunks after 1,500 ms idle
+ *        and !matrix_has_active_travel()).
+ */
+bool wear_leveling_write_deferred(uint32_t addr, const void *buf, uint32_t len);
+void wear_leveling_flush_if_due(void);
+void wear_leveling_flush_pending(void);
+uint32_t wear_leveling_get_erase_count(void);
+bool wear_leveling_is_ram_fallback(void);
+
+#if defined(__arm__)
+extern volatile uint8_t wl_dirty_fast;
+
+__attribute__((always_inline)) static inline bool
+wear_leveling_is_dirty_fast(void) {
+  return wl_dirty_fast != 0U;
+}
+#else
+__attribute__((always_inline)) static inline bool
+wear_leveling_is_dirty_fast(void) {
+  return false;
+}
+#endif

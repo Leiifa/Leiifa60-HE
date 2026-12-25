@@ -16,6 +16,9 @@
 #pragma once
 
 #include "common.h"
+#if defined(__arm__)
+#include "at32f402_405.h"
+#endif
 
 //--------------------------------------------------------------------+
 // Board-Specific API
@@ -100,10 +103,65 @@ bool board_usb_remote_wakeup_enabled(void);
  *
  * @return None
  */
+#if defined(__arm__)
+__attribute__((always_inline)) static inline void board_sleep_wfi(void) {
+  __asm__ volatile("dsb\n\twfi" ::: "memory");
+}
+#else
 void board_sleep_wfi(void);
+#endif
+
+/**
+ * @brief Check whether USB HS 8 kHz JIT atomic commit should briefly hold a
+ *        dirty keyboard report so remaining mux scans coalesce before host t_IN.
+ *        Always returns false when USB HS SOF is not locked, suspended, or
+ *        within the 25 us pre-IN commit window.
+ */
+bool board_usb_kb_should_defer_commit(uint32_t *ticks_until_in_out);
+
+/**
+ * @brief Query remaining 168 MHz ticks until the tracked host EP1 IN poll
+ *        within the current 125 us USB HS microframe (0..20,999).
+ *
+ * @return true if USB HS SOF phase lock is active and valid
+ */
+bool board_usb_sof_ticks_until_in(uint32_t *ticks_out);
+
+#if defined(__arm__)
+void board_record_pvm_brownout(void);
+uint16_t board_get_pvm_brownout_count(void);
+void board_usb_sof_record_commit(void);
+void board_usb_sof_get_stats(bool *locked_out, uint16_t *scan_to_usb_us_out,
+                             uint16_t *jitter_us_x10_out);
+#else
+__attribute__((always_inline)) static inline void
+board_record_pvm_brownout(void) {}
+__attribute__((always_inline)) static inline uint16_t
+board_get_pvm_brownout_count(void) {
+  return 0U;
+}
+__attribute__((always_inline)) static inline void
+board_usb_sof_record_commit(void) {}
+__attribute__((always_inline)) static inline void
+board_usb_sof_get_stats(bool *locked_out, uint16_t *scan_to_usb_us_out,
+                        uint16_t *jitter_us_x10_out) {
+  if (locked_out)
+    *locked_out = false;
+  if (scan_to_usb_us_out)
+    *scan_to_usb_us_out = 0U;
+  if (jitter_us_x10_out)
+    *jitter_us_x10_out = 0U;
+}
+#endif
 
 #if defined(MAD60HE_V2_SAFE_BOOT)
+#if defined(__arm__)
+__attribute__((always_inline)) static inline void board_watchdog_feed(void) {
+  WDT->cmd = WDT_CMD_RELOAD;
+}
+#else
 void board_watchdog_feed(void);
+#endif
 void board_mark_boot_healthy(void);
 bool board_is_boot_healthy(void);
 #endif

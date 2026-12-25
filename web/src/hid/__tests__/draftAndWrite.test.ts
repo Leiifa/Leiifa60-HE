@@ -415,10 +415,10 @@ describe('Draft engine: undo/redo/revert, minimal ranged diff, and applyDiff', (
     expect(progressSteps).toEqual([1, 2, 3, 4]);
     expect(transport.sent).toHaveLength(4);
     expect(transport.sent[0][0]).toBe(LIBHMK_CMD.SET_OPTIONS);
-    expect(transport.sent[1][0]).toBe(LIBHMK_CMD.SET_ACTUATION_MAP);
+    expect(transport.sent[1][0]).toBe(LIBHMK_CMD.SET_ACTUATION_HD);
     expect(transport.sent[1][2]).toBe(16); // offset 16
     expect(transport.sent[1][3]).toBe(1); // length 1
-    expect(transport.sent[2][0]).toBe(LIBHMK_CMD.SET_ACTUATION_MAP);
+    expect(transport.sent[2][0]).toBe(LIBHMK_CMD.SET_ACTUATION_HD);
     expect(transport.sent[2][2]).toBe(31); // offset 31
     expect(transport.sent[2][3]).toBe(1); // length 1
     expect(transport.sent[3][0]).toBe(LIBHMK_CMD.RGB_SET_INDICATORS);
@@ -866,12 +866,77 @@ describe('4-Profile LibhmkBackup round-trip, DemoController editing, and localPr
     const validated = parseAndValidateLibhmkBackup(json);
     expect(validated.ok).toBe(true);
 
-    await demo.setPerfConfig({ antiTouch: false, hyperTachyon: false, priorityKeys: [] });
+    await demo.setPerfConfig({ antiTouch: false, hyperTachyon: false, tournamentSafe: false, priorityKeys: [] });
     const restored = demo.restoreFullBackup(json);
     expect(restored.perfConfig).toEqual({
       antiTouch: true,
       hyperTachyon: true,
+      tournamentSafe: false,
       priorityKeys: [37, 39, 56, 60],
     });
+  });
+
+  it('diffs, applies, and backs up v2.15 ACT2 0.01 mm actuation (0xF2) and Tournament Safe Mode (0x04)', async () => {
+    const demo = new DemoController('custom');
+    const live = demo.getStatus();
+    expect(live.actuationHd).toHaveLength(61);
+
+    const edited = updateDraft(
+      createDraft(live),
+      (d) => {
+        if (d.actuationHd) {
+          // 0.35 mm actuation (70 * 5 um), 0.07 mm RT down (14 * 5 um), 0.09 mm RT up (18 * 5 um)
+          d.actuationHd[16] = { act5um: 70, rtDown5um: 14, rtUp5um: 18, continuous: true };
+        }
+        if (d.perfConfig) {
+          d.perfConfig.tournamentSafe = true;
+        }
+      },
+      'Set 0.35 mm HD actuation and Tournament Safe Mode',
+    );
+    const diff = computeDraftDiff(edited.live, edited.draft);
+    expect(diff.isDirty).toBe(true);
+    expect(diff.ops.some((o) => o.kind === 'set_actuation_hd_range')).toBe(true);
+    expect(diff.ops.some((o) => o.kind === 'set_actuation_range')).toBe(false);
+    expect(diff.changes.some((c) => c.text.includes('0.35 mm'))).toBe(true);
+    expect(diff.changes.some((c) => c.text.includes('Tournament Safe Mode: ON'))).toBe(true);
+
+    const transport = new RecordingMockTransport();
+    const client = new LibhmkClient(transport);
+    await applyDiff(client, edited.live, edited.draft);
+    const hdWrites = transport.sent.filter((p) => p[0] === LIBHMK_CMD.SET_ACTUATION_HD);
+    expect(hdWrites).toHaveLength(1);
+    expect(hdWrites[0][1]).toBe(0); // profile 0
+    expect(hdWrites[0][2]).toBe(16); // offset 16
+    expect(hdWrites[0][3]).toBe(1); // len 1
+
+    const perfWrites = transport.sent.filter((p) => p[0] === LIBHMK_CMD.SET_PERF_CONFIG);
+    expect(perfWrites).toHaveLength(1);
+    expect(perfWrites[0][1] & 0x04).toBe(0x04); // PERF_FLAG_TOURNAMENT_SAFE
+
+    // Demo apply + JSON backup roundtrip preserves exact 0.005 mm ACT2 & tournament_safe
+    await applyDiff(demo, edited.live, edited.draft);
+    const backup = demo.readFullBackup();
+    expect(backup.profiles[0].actuation_hd?.[16]).toEqual({
+      act_5um: 70,
+      rt_down_5um: 14,
+      rt_up_5um: 18,
+      continuous: true,
+    });
+    expect(backup.perf_config?.tournament_safe).toBe(true);
+    const validated = parseAndValidateLibhmkBackup(JSON.stringify(backup));
+    expect(validated.ok).toBe(true);
+    expect(validated.summary).toContain('Tournament Safe');
+
+    await demo.setPerfConfig({ antiTouch: false, hyperTachyon: false, tournamentSafe: false, priorityKeys: [] });
+    const restored = demo.restoreFullBackup(JSON.stringify(backup));
+    expect(restored.actuationHd?.[16]).toEqual({
+      act5um: 70,
+      rtDown5um: 14,
+      rtUp5um: 18,
+      continuous: true,
+    });
+    expect(restored.perfConfig?.tournamentSafe).toBe(true);
+    demo.dispose();
   });
 });

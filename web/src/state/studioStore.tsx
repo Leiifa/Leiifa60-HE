@@ -1058,7 +1058,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     for (let i = 0; i < n; i++) {
       const s = samples[i];
       const travel = getKeyTravelMm(prefs, s.keyIndex);
-      const mm = distToMmFor(s.distance, travel);
+      const mm =
+        s.distanceUm !== undefined ? s.distanceUm / 1000 : distToMmFor(s.distance, travel);
       const q = Math.round(mm * 100);
       scaled[i] = mm;
       nextDist[i] = s.distance;
@@ -1075,15 +1076,21 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       setDepthsMm(scaled);
     }
 
-    // Track keys pressed past 92% bottom-out during guided calibration
+    // Track keys pressed past 90%/92% bottom-out during guided calibration
     const cal = calibrationRef.current;
     if (cal?.active) {
       let added = false;
       const nextPressed = new Set(cal.pressed);
       for (const idx of cal.targets) {
         if (!nextPressed.has(idx)) {
-          const dist = samples[idx]?.distance ?? 0;
-          if (dist >= 235) {
+          const sample = samples[idx];
+          const travel = getKeyTravelMm(prefs, idx);
+          const reached = sample
+            ? sample.distanceUm !== undefined
+              ? sample.distanceUm / 1000 >= travel * 0.9
+              : sample.distance >= 235
+            : false;
+          if (reached) {
             nextPressed.add(idx);
             added = true;
           }
@@ -1683,6 +1690,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
                 d.options = restored.options;
                 d.keymaps = restored.keymaps;
                 d.actuation = restored.actuation;
+                if (d.actuationHd !== undefined && restored.actuationHd !== undefined) {
+                  d.actuationHd = restored.actuationHd;
+                }
                 d.advancedKeys = restored.advancedKeys;
                 d.macros = restored.macros;
                 d.gamepadButtons = restored.gamepadButtons;
@@ -1695,6 +1705,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
                   d.perfConfig = {
                     antiTouch: restored.perfConfig.antiTouch,
                     hyperTachyon: restored.perfConfig.hyperTachyon,
+                    tournamentSafe: Boolean(restored.perfConfig.tournamentSafe),
                     priorityKeys: [...restored.perfConfig.priorityKeys],
                   };
                 }
@@ -1873,7 +1884,14 @@ export function StudioProvider({ children }: { children: ReactNode }) {
             const nextKeyCal = st.customStatus.keyCal
               ? st.customStatus.keyCal.map((c) => ({ ...c }))
               : null;
-            const nextHealth = st.customStatus.health ? { ...st.customStatus.health } : null;
+            const nextHealth = st.customStatus.health
+              ? {
+                  ...st.customStatus.health,
+                  ...(st.customStatus.health.ext
+                    ? { ext: { ...st.customStatus.health.ext } }
+                    : {}),
+                }
+              : null;
             const nextScanHz = st.customStatus.measuredScanHz ?? null;
             return {
               ...prev,
@@ -1886,7 +1904,12 @@ export function StudioProvider({ children }: { children: ReactNode }) {
               draft: {
                 ...prev.draft,
                 keyCal: nextKeyCal ? nextKeyCal.map((c) => ({ ...c })) : null,
-                health: nextHealth ? { ...nextHealth } : null,
+                health: nextHealth
+                  ? {
+                      ...nextHealth,
+                      ...(nextHealth.ext ? { ext: { ...nextHealth.ext } } : {}),
+                    }
+                  : null,
                 measuredScanHz: nextScanHz,
               },
             };

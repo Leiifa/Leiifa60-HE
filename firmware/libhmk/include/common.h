@@ -58,6 +58,25 @@
 #define M_HEX(n) ((n) < 10 ? '0' + (n) : 'A' - 10 + (n))
 
 //--------------------------------------------------------------------+
+// Hot-Path SRAM Placement & Cortex-M4 Bit Helpers
+//--------------------------------------------------------------------+
+
+#if defined(__arm__)
+#define HMK_RAMFUNC __attribute__((section(".ramfunc"), optimize("O2")))
+#define HMK_RAMFUNC_O3 __attribute__((section(".ramfunc"), optimize("O3")))
+#define HMK_RAMDATA __attribute__((section(".data")))
+#else
+#define HMK_RAMFUNC
+#define HMK_RAMFUNC_O3
+#define HMK_RAMDATA
+#endif
+
+/* 32-bit CTZ: emits 2-cycle rbit+clz on Cortex-M4 (never calls libgcc __ctzdi2) */
+__attribute__((always_inline)) static inline uint32_t hmk_ctz32(uint32_t x) {
+  return (uint32_t)__builtin_ctz(x);
+}
+
+//--------------------------------------------------------------------+
 // Keyboard Configuration
 //--------------------------------------------------------------------+
 

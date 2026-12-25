@@ -121,6 +121,20 @@ void rgb_flush_pending_saves(void);
 bool rgb_needs_immediate_poll(void);
 bool rgb_is_tachyon_active(void);
 bool rgb_idle_skip(void);
+
+#if defined(__arm__)
+extern volatile uint8_t rgb_tachyon_active_fast;
+
+__attribute__((always_inline)) static inline bool
+rgb_is_tachyon_active_fast(void) {
+  return rgb_tachyon_active_fast != 0U;
+}
+#else
+__attribute__((always_inline)) static inline bool
+rgb_is_tachyon_active_fast(void) {
+  return rgb_is_tachyon_active();
+}
+#endif
 void rgb_notify_key_press(uint8_t key);
 bool rgb_reset_to_default(void);
 

@@ -11,9 +11,12 @@
  */
 #include "perf_config.h"
 
+#include "advanced_keys.h"
 #include "crc32.h"
 #include "eeconfig.h"
 #include "hardware/analog_api.h"
+#include "hid.h"
+#include "layout.h"
 #include "matrix.h"
 #include "wear_leveling.h"
 
@@ -52,7 +55,39 @@ _Static_assert(PERF_CONFIG_WL_ADDR + sizeof(perf_config_persist_t) <=
                "PRF1 persistent block exceeds WL_VIRTUAL_SIZE");
 
 static perf_config_t perf_cfg_ram;
-static bool perf_save_pending = false;
+bool perf_save_pending_fast = false;
+#define perf_save_pending perf_save_pending_fast
+uint8_t perf_cfg_flags_fast = 0U;
+uint32_t perf_prio_mask_lo = 0U;
+uint32_t perf_prio_mask_hi = 0U;
+
+static void perf_sync_fast_cache(void) {
+  perf_cfg_flags_fast = perf_cfg_ram.flags;
+  perf_prio_mask_lo = (uint32_t)(perf_cfg_ram.priority_key_mask & 0xFFFFFFFFULL);
+  perf_prio_mask_hi = (uint32_t)(perf_cfg_ram.priority_key_mask >> 32U);
+}
+
+static uint32_t perf_count_distinct_prio_muxes(uint64_t prio_mask) {
+#if ADC_NUM_MUX_INPUTS > 0
+  static const uint16_t mux_mat[1U << ADC_NUM_MUX_SELECT_PINS]
+                               [ADC_NUM_MUX_INPUTS] = ADC_MUX_INPUT_MATRIX;
+  uint32_t mux_cnt = 0U;
+  for (uint32_t m = 0U; m < (1U << ADC_NUM_MUX_SELECT_PINS); m++) {
+    for (uint32_t c = 0U; c < ADC_NUM_MUX_INPUTS; c++) {
+      const uint16_t key = mux_mat[m][c];
+      if (key > 0U && key <= NUM_KEYS &&
+          (((prio_mask >> (key - 1U)) & 1ULL) != 0ULL)) {
+        mux_cnt++;
+        break;
+      }
+    }
+  }
+  return mux_cnt;
+#else
+  (void)prio_mask;
+  return 0U;
+#endif
+}
 
 static bool perf_validate(const perf_config_t *in) {
   if (in == NULL)
@@ -66,11 +101,14 @@ static bool perf_validate(const perf_config_t *in) {
   const uint64_t masked = in->priority_key_mask & PERF_KEY_VALID_MASK;
   if ((uint32_t)__builtin_popcountll(masked) > PERF_MAX_PRIORITY_KEYS)
     return false;
+  if (perf_count_distinct_prio_muxes(masked) > PERF_MAX_PRIORITY_MUXES)
+    return false;
   return true;
 }
 
 static void perf_set_defaults_ram(void) {
   memset(&perf_cfg_ram, 0, sizeof(perf_cfg_ram));
+  perf_sync_fast_cache();
 }
 
 static bool perf_load_from_flash(void) {
@@ -86,6 +124,7 @@ static bool perf_load_from_flash(void) {
     return false;
   perf_cfg_ram = rec.cfg;
   perf_cfg_ram.priority_key_mask &= PERF_KEY_VALID_MASK;
+  perf_sync_fast_cache();
   return true;
 }
 
@@ -110,8 +149,14 @@ void perf_config_init(void) {
 }
 
 bool perf_config_reset(void) {
+  const bool prev_tourney = perf_config_tournament_safe_fast();
   perf_save_pending = false;
   perf_set_defaults_ram();
+  if (prev_tourney) {
+    advanced_key_clear();
+    layout_load_advanced_keys();
+    hid_send_reports();
+  }
   matrix_on_perf_config_changed();
   analog_refresh_scan_plan();
   return perf_save_now();
@@ -128,6 +173,8 @@ bool perf_config_set(const perf_config_t *in) {
     return false;
 
   const uint64_t masked = in->priority_key_mask & PERF_KEY_VALID_MASK;
+  const bool prev_tourney = perf_config_tournament_safe_fast();
+  const bool next_tourney = (in->flags & PERF_FLAG_TOURNAMENT_SAFE) != 0U;
   const bool changed =
       (perf_cfg_ram.flags != in->flags) ||
       (perf_cfg_ram.priority_key_mask != masked);
@@ -135,10 +182,16 @@ bool perf_config_set(const perf_config_t *in) {
   perf_cfg_ram.flags = in->flags;
   memset(perf_cfg_ram.reserved, 0, sizeof(perf_cfg_ram.reserved));
   perf_cfg_ram.priority_key_mask = masked;
+  perf_sync_fast_cache();
 
   if (!changed)
     return true;
 
+  if (prev_tourney != next_tourney) {
+    advanced_key_clear();
+    layout_load_advanced_keys();
+    hid_send_reports();
+  }
   matrix_on_perf_config_changed();
   analog_refresh_scan_plan();
 
@@ -173,6 +226,10 @@ bool perf_config_anti_touch(void) {
 
 bool perf_config_hyper_tachyon(void) {
   return (perf_cfg_ram.flags & PERF_FLAG_HYPER_TACHYON) != 0U;
+}
+
+bool perf_config_tournament_safe(void) {
+  return (perf_cfg_ram.flags & PERF_FLAG_TOURNAMENT_SAFE) != 0U;
 }
 
 uint64_t perf_config_priority_mask(void) {

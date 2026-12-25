@@ -146,6 +146,76 @@ static rgb_indicators_t rgb_indicators;
 static rgb_color_t frame_buf[RGB_LED_COUNT];
 static rgb_color_t prev_frame_buf[RGB_LED_COUNT];
 
+/* Fast SRAM caches for zero-veneer hot paths (matrix_scan / layout_task / main) */
+volatile uint8_t rgb_tachyon_active_fast = 0U;
+static uint8_t rgb_layer_caps_mask = 0U;
+#define RGB_CAP_CONTINUOUS (1U << 0)
+#define RGB_CAP_RT_DEPTH   (1U << 1)
+#define RGB_CAP_FADE       (1U << 2)
+#define RGB_CAP_RIPPLE     (1U << 3)
+
+/* Chunked non-blocking frame render state: caps rgb_task() worst-case latency
+ * below ~14 us per main-loop iteration (16 LEDs/slice x 4 slices = 61 LEDs). */
+#define RGB_RENDER_CHUNK_LEDS 16U
+typedef struct {
+  bool active;
+  uint8_t cursor;
+  uint8_t pwm_brightness;
+  uint32_t now_ms;
+  uint32_t speed_step[RGB_MAX_LAYERS];
+  uint32_t width[RGB_MAX_LAYERS];
+  rgb_color_t breath_src[RGB_MAX_LAYERS];
+  uint8_t breath_alpha[RGB_MAX_LAYERS];
+  uint32_t ripple_radius[RGB_MAX_LAYERS][RGB_MAX_RIPPLES];
+  uint32_t ripple_band[RGB_MAX_LAYERS];
+  bool layer_active[RGB_MAX_LAYERS];
+  bool do_rt;
+  bool do_fade;
+  bool do_ripple;
+  bool fn_overlay_active;
+  uint8_t active_layer;
+  rgb_color_t fn_layer_color;
+  uint8_t fn_trigger_kc;
+  bool fn_smart_groups;
+  bool fn_dim_unmapped;
+  bool fn_active_pf_hl;
+  uint8_t cur_profile;
+  bool caps_overlay_active;
+  bool caps_fallback_key28;
+} rgb_render_ctx_t;
+
+static rgb_render_ctx_t rgb_render_ctx;
+
+static void rgb_sync_fast_caps(void) {
+  rgb_tachyon_active_fast = (rgb_state.tachyon_mode != 0U) ? 1U : 0U;
+  uint8_t caps = 0U;
+  if (rgb_state.tachyon_mode == 0U) {
+    for (uint32_t i = 0U; i < RGB_MAX_LAYERS; i++) {
+      if (rgb_layers[i].opacity == 0U)
+        continue;
+      switch (rgb_layers[i].type) {
+      case RGB_FX_WAVE_RAINBOW:
+      case RGB_FX_WAVE_DUAL:
+      case RGB_FX_BREATHING:
+        caps |= RGB_CAP_CONTINUOUS;
+        break;
+      case RGB_FX_RT_DEPTH:
+        caps |= RGB_CAP_RT_DEPTH;
+        break;
+      case RGB_FX_REACTIVE_FADE:
+        caps |= RGB_CAP_FADE;
+        break;
+      case RGB_FX_REACTIVE_RIPPLE:
+        caps |= RGB_CAP_RIPPLE;
+        break;
+      default:
+        break;
+      }
+    }
+  }
+  rgb_layer_caps_mask = caps;
+}
+
 /* Event-driven indicator tracking (zero polling in Tachyon Mode) */
 static uint8_t ind_host_leds = 0U;
 static uint8_t ind_last_layer = 0U;
@@ -338,8 +408,9 @@ void rgb_flush_pending_saves(void) {
   }
 }
 
-bool rgb_needs_immediate_poll(void) {
-  return rgb_hw_dma_in_flight() || pending_hw_off || pending_chip_sleep;
+HMK_RAMFUNC bool rgb_needs_immediate_poll(void) {
+  return rgb_render_ctx.active || rgb_hw_dma_in_flight() || pending_hw_off ||
+         pending_chip_sleep;
 }
 
 bool rgb_is_tachyon_active(void) {
@@ -560,10 +631,10 @@ static bool has_ripple_layer(void) {
   return false;
 }
 
-void rgb_notify_key_press(uint8_t key) {
+HMK_RAMFUNC void rgb_notify_key_press(uint8_t key) {
   if (key >= NUM_KEYS)
     return;
-  if (!has_fade_layer() && !has_ripple_layer())
+  if ((rgb_layer_caps_mask & (RGB_CAP_FADE | RGB_CAP_RIPPLE)) == 0U)
     return;
   bitmap_set(key_latched_press, key, 1U);
   reactive_latched_pending = true;
@@ -727,13 +798,13 @@ static bool frame_is_all_zero(const rgb_color_t frame[RGB_LED_COUNT]) {
   return true;
 }
 
-static uint8_t rgb_base_brightness(void) {
+static inline uint8_t rgb_base_brightness(void) {
   const uint8_t cap =
       rgb_state.brightness_unlock ? 255U : RGB_SOFT_BRIGHTNESS_CAP;
   return (rgb_state.brightness > cap) ? cap : rgb_state.brightness;
 }
 
-static uint8_t rgb_effective_brightness(uint8_t base_brightness) {
+static inline uint8_t rgb_effective_brightness(uint8_t base_brightness) {
   if (base_brightness == 0U)
     return 0U;
   if (brownout_reduction == 0U || base_brightness <= RGB_BROWNOUT_MIN_BRIGHT)
@@ -744,15 +815,16 @@ static uint8_t rgb_effective_brightness(uint8_t base_brightness) {
   return (uint8_t)(base_brightness - red);
 }
 
-bool rgb_idle_skip(void) {
-  if (dirty || force_flush || pending_hw_off || pending_chip_sleep ||
-      pwr_state == RGB_PWR_WAKING || rgb_hw_dma_in_flight()) {
+HMK_RAMFUNC bool rgb_idle_skip(void) {
+  if (rgb_render_ctx.active || dirty || force_flush || pending_hw_off ||
+      pending_chip_sleep || pwr_state == RGB_PWR_WAKING ||
+      rgb_hw_dma_in_flight()) {
     return false;
   }
   if (suspended_active != tud_suspended()) {
     return false;
   }
-  if ((save_pending || ind_save_pending) && !matrix_has_active_travel()) {
+  if ((save_pending || ind_save_pending) && !matrix_has_active_travel_fast()) {
     return false;
   }
   if (analog_is_brownout() != brownout_prev || brownout_reduction > 0U) {
@@ -764,10 +836,11 @@ bool rgb_idle_skip(void) {
   if (rgb_effective_brightness(rgb_base_brightness()) == 0U) {
     return (pwr_state == RGB_PWR_HW_OFF);
   }
-  if (!has_continuous_anim_layers() && !reactive_was_active &&
+  const uint8_t caps = rgb_layer_caps_mask;
+  if ((caps & RGB_CAP_CONTINUOUS) == 0U && !reactive_was_active &&
       !reactive_fade_active && !reactive_ripple_active &&
       !reactive_latched_pending &&
-      !(has_rt_depth_layer() && matrix_has_active_travel())) {
+      !((caps & RGB_CAP_RT_DEPTH) != 0U && matrix_has_active_travel_fast())) {
     return true;
   }
   return false;
@@ -822,10 +895,98 @@ static bool rgb_update_brownout(uint32_t now_ms, uint8_t base_brightness) {
 }
 
 static __attribute__((optimize("O2"))) void
-render_frame(uint32_t now_ms, uint8_t pwm_brightness) {
+render_frame_prepare(uint32_t now_ms, uint8_t pwm_brightness, bool do_rt,
+                     bool do_fade, bool do_ripple) {
+  rgb_render_ctx.active = true;
+  rgb_render_ctx.cursor = 0U;
+  rgb_render_ctx.pwm_brightness = pwm_brightness;
+  rgb_render_ctx.now_ms = now_ms;
+  rgb_render_ctx.do_rt = do_rt;
+  rgb_render_ctx.do_fade = do_fade;
+  rgb_render_ctx.do_ripple = do_ripple;
 
-  /* 1. Render Base Layer */
-  for (uint32_t i = 0; i < RGB_LED_COUNT; i++) {
+  for (uint32_t li = 0U; li < RGB_MAX_LAYERS; li++) {
+    rgb_render_ctx.layer_active[li] = false;
+    if (rgb_state.tachyon_mode != 0U)
+      continue;
+    const rgb_layer_t *layer = &rgb_layers[li];
+    if (layer->type == RGB_FX_NONE || layer->opacity == 0U)
+      continue;
+
+    const uint32_t width = (layer->width == 0U) ? 1U : layer->width;
+    const uint32_t speed_step = ((uint32_t)layer->speed * anim_phase) >> 6;
+    rgb_render_ctx.width[li] = width;
+    rgb_render_ctx.speed_step[li] = speed_step;
+
+    if (layer->type == RGB_FX_BREATHING) {
+      const uint8_t breath = sin8_approx((uint8_t)speed_step);
+      rgb_render_ctx.breath_src[li] =
+          lerp_color(layer->color_a, layer->color_b, breath);
+      rgb_render_ctx.breath_alpha[li] = scale8(layer->opacity, breath);
+      if (rgb_render_ctx.breath_alpha[li] == 0U)
+        continue;
+    } else if (layer->type == RGB_FX_REACTIVE_RIPPLE) {
+      bool any_ripple = false;
+      rgb_render_ctx.ripple_band[li] = (width < 12U) ? 12U : width;
+      for (uint32_t r = 0U; r < RGB_MAX_RIPPLES; r++) {
+        rgb_render_ctx.ripple_radius[li][r] = 0U;
+        if (ripples[r].active) {
+          const uint32_t elapsed = now_ms - ripples[r].start_ms;
+          rgb_render_ctx.ripple_radius[li][r] =
+              (elapsed * (uint32_t)(layer->speed + 32U)) >> 9;
+          any_ripple = true;
+        }
+      }
+      if (!any_ripple)
+        continue;
+    }
+    rgb_render_ctx.layer_active[li] = true;
+  }
+
+  rgb_render_ctx.fn_overlay_active = false;
+  rgb_render_ctx.caps_overlay_active = false;
+  rgb_render_ctx.caps_fallback_key28 = false;
+  if (!rgb_state.tachyon_mode ||
+      (rgb_indicators.flags & RGB_IND_SHOW_IN_TACHYON) != 0U) {
+    const uint8_t active_layer = layout_get_active_layer();
+    rgb_render_ctx.active_layer = active_layer;
+    const bool fn_on = ((rgb_indicators.flags & RGB_IND_FN_EN) != 0U) &&
+                       (active_layer >= 1U) && (active_layer < NUM_LAYERS);
+    rgb_render_ctx.fn_overlay_active = fn_on;
+    if (fn_on) {
+      const uint8_t color_idx =
+          (active_layer - 1U < 3U) ? (uint8_t)(active_layer - 1U) : 2U;
+      rgb_render_ctx.fn_layer_color = rgb_indicators.fn_layer_color[color_idx];
+      rgb_render_ctx.fn_trigger_kc = (uint8_t)MO(active_layer);
+      rgb_render_ctx.fn_smart_groups =
+          (rgb_indicators.flags & RGB_IND_FN_SMART_GROUPS) != 0U;
+      rgb_render_ctx.fn_dim_unmapped =
+          (rgb_indicators.flags & RGB_IND_FN_DIM_UNMAPPED) != 0U;
+      rgb_render_ctx.fn_active_pf_hl =
+          (rgb_indicators.flags & RGB_IND_ACTIVE_PROFILE) != 0U;
+      rgb_render_ctx.cur_profile = eeconfig->current_profile;
+    }
+    if ((rgb_indicators.flags & RGB_IND_CAPS_EN) != 0U &&
+        (ind_host_leds & 0x02U) != 0U) {
+      rgb_render_ctx.caps_overlay_active = true;
+      bool found_caps = false;
+      for (uint32_t k = 0U; k < RGB_LED_COUNT; k++) {
+        if (CURRENT_PROFILE.keymap[0][k] == KC_CAPS_LOCK) {
+          found_caps = true;
+          break;
+        }
+      }
+      rgb_render_ctx.caps_fallback_key28 = !found_caps;
+    }
+  }
+}
+
+static __attribute__((optimize("O2"))) void
+render_frame_chunk(uint32_t start, uint32_t end) {
+  const uint8_t pwm_brightness = rgb_render_ctx.pwm_brightness;
+
+  for (uint32_t i = start; i < end; i++) {
+    /* 1. Base layer */
     rgb_color_t c = {0U, 0U, 0U};
     switch (rgb_state.base_mode) {
     case RGB_BASE_SOLID:
@@ -843,206 +1004,134 @@ render_frame(uint32_t now_ms, uint8_t pwm_brightness) {
     default:
       break;
     }
-    frame_buf[i] = c;
-  }
 
-  /* 2. Composite Stackable Effect Layers (paused automatically in Tachyon Mode!) */
-  if (!rgb_state.tachyon_mode) {
-    for (uint32_t li = 0; li < RGB_MAX_LAYERS; li++) {
-      const rgb_layer_t *layer = &rgb_layers[li];
-      if (layer->type == RGB_FX_NONE || layer->opacity == 0U)
+    /* 2. Composite active effect layers */
+    for (uint32_t li = 0U; li < RGB_MAX_LAYERS; li++) {
+      if (!rgb_render_ctx.layer_active[li])
         continue;
+      const rgb_layer_t *layer = &rgb_layers[li];
+      const uint32_t width = rgb_render_ctx.width[li];
+      const uint32_t speed_step = rgb_render_ctx.speed_step[li];
+      rgb_color_t src = {0U, 0U, 0U};
+      uint8_t alpha = layer->opacity;
 
-      const uint32_t width = (layer->width == 0U) ? 1U : layer->width;
-      const uint32_t speed_step = ((uint32_t)layer->speed * anim_phase) >> 6;
-
-      /* Hoist per-layer calculations outside the 61-LED inner loop */
-      rgb_color_t breath_src = {0U, 0U, 0U};
-      uint8_t breath_alpha = 0U;
-      if (layer->type == RGB_FX_BREATHING) {
-        const uint8_t breath = sin8_approx((uint8_t)speed_step);
-        breath_src = lerp_color(layer->color_a, layer->color_b, breath);
-        breath_alpha = scale8(layer->opacity, breath);
-        if (breath_alpha == 0U)
-          continue;
+      switch (layer->type) {
+      case RGB_FX_WAVE_RAINBOW: {
+        const uint8_t coord = led_dir_coord(i, layer->dir);
+        const uint8_t hue =
+            (uint8_t)((((uint32_t)coord * 255U) / width) - speed_step);
+        src = hue_to_rgb(hue);
+        break;
       }
-
-      uint32_t ripple_radius[RGB_MAX_RIPPLES] = {0U};
-      uint32_t ripple_band = 12U;
-      if (layer->type == RGB_FX_REACTIVE_RIPPLE) {
-        bool any_ripple = false;
-        ripple_band = (width < 12U) ? 12U : width;
-        for (uint32_t r = 0; r < RGB_MAX_RIPPLES; r++) {
-          if (ripples[r].active) {
-            const uint32_t elapsed = now_ms - ripples[r].start_ms;
-            ripple_radius[r] =
-                (elapsed * (uint32_t)(layer->speed + 32U)) >> 9;
-            any_ripple = true;
-          }
-        }
-        if (!any_ripple)
-          continue;
+      case RGB_FX_WAVE_DUAL: {
+        const uint8_t coord = led_dir_coord(i, layer->dir);
+        const uint8_t ph =
+            (uint8_t)((((uint32_t)coord * 255U) / width) - speed_step);
+        src = lerp_color(layer->color_a, layer->color_b, sin8_approx(ph));
+        break;
       }
-
-      for (uint32_t i = 0; i < RGB_LED_COUNT; i++) {
-        rgb_color_t src = {0U, 0U, 0U};
-        uint8_t alpha = layer->opacity;
-
-        switch (layer->type) {
-        case RGB_FX_WAVE_RAINBOW: {
-          const uint8_t coord = led_dir_coord(i, layer->dir);
-          const uint8_t hue =
-              (uint8_t)((((uint32_t)coord * 255U) / width) - speed_step);
-          src = hue_to_rgb(hue);
-          break;
-        }
-        case RGB_FX_WAVE_DUAL: {
-          const uint8_t coord = led_dir_coord(i, layer->dir);
-          const uint8_t ph =
-              (uint8_t)((((uint32_t)coord * 255U) / width) - speed_step);
-          src = lerp_color(layer->color_a, layer->color_b, sin8_approx(ph));
-          break;
-        }
-        case RGB_FX_BREATHING: {
-          src = breath_src;
-          alpha = breath_alpha;
-          break;
-        }
-        case RGB_FX_REACTIVE_FADE: {
-          const uint8_t k = rgb_led_hw_map[i].key_idx;
-          const uint8_t lvl = key_reactive_level[k];
-          src = lerp_color(layer->color_b, layer->color_a, lvl);
-          alpha = scale8(layer->opacity, lvl);
-          break;
-        }
-        case RGB_FX_REACTIVE_RIPPLE: {
-          uint8_t peak = 0U;
-          for (uint32_t r = 0; r < RGB_MAX_RIPPLES; r++) {
-            if (!ripples[r].active)
-              continue;
-            const uint32_t radius = ripple_radius[r];
-            const int32_t dx =
-                (int32_t)rgb_led_hw_map[i].x - (int32_t)ripples[r].x;
-            const int32_t dy =
-                ((int32_t)rgb_led_hw_map[i].y - (int32_t)ripples[r].y) * 2;
-            const uint32_t adx = (uint32_t)(dx < 0 ? -dx : dx);
-            const uint32_t ady = (uint32_t)(dy < 0 ? -dy : dy);
-            const uint32_t outer = radius + ripple_band;
-            /* Bounding-box reject before computing sqrt */
-            if (adx >= outer || ady >= outer)
-              continue;
-            if (radius > ripple_band && (adx + ady) <= (radius - ripple_band))
-              continue;
-            const uint32_t d2 = adx * adx + ady * ady;
-            const uint32_t dist =
-                (d2 <= 65535U) ? (uint32_t)usqrt16((uint16_t)d2) : usqrt32(d2);
-            const uint32_t diff =
-                (dist > radius) ? (dist - radius) : (radius - dist);
-            if (diff < ripple_band) {
-              const uint8_t intensity =
-                  (uint8_t)(((ripple_band - diff) * 255U) / ripple_band);
-              if (intensity > peak)
-                peak = intensity;
-            }
+      case RGB_FX_BREATHING:
+        src = rgb_render_ctx.breath_src[li];
+        alpha = rgb_render_ctx.breath_alpha[li];
+        break;
+      case RGB_FX_REACTIVE_FADE: {
+        const uint8_t k = rgb_led_hw_map[i].key_idx;
+        const uint8_t lvl = key_reactive_level[k];
+        src = lerp_color(layer->color_b, layer->color_a, lvl);
+        alpha = scale8(layer->opacity, lvl);
+        break;
+      }
+      case RGB_FX_REACTIVE_RIPPLE: {
+        uint8_t peak = 0U;
+        const uint32_t ripple_band = rgb_render_ctx.ripple_band[li];
+        for (uint32_t r = 0U; r < RGB_MAX_RIPPLES; r++) {
+          if (!ripples[r].active)
+            continue;
+          const uint32_t radius = rgb_render_ctx.ripple_radius[li][r];
+          const int32_t dx =
+              (int32_t)rgb_led_hw_map[i].x - (int32_t)ripples[r].x;
+          const int32_t dy =
+              ((int32_t)rgb_led_hw_map[i].y - (int32_t)ripples[r].y) * 2;
+          const uint32_t adx = (uint32_t)(dx < 0 ? -dx : dx);
+          const uint32_t ady = (uint32_t)(dy < 0 ? -dy : dy);
+          const uint32_t outer = radius + ripple_band;
+          if (adx >= outer || ady >= outer)
+            continue;
+          if (radius > ripple_band && (adx + ady) <= (radius - ripple_band))
+            continue;
+          const uint32_t d2 = adx * adx + ady * ady;
+          const uint32_t dist =
+              (d2 <= 65535U) ? (uint32_t)usqrt16((uint16_t)d2) : usqrt32(d2);
+          const uint32_t diff =
+              (dist > radius) ? (dist - radius) : (radius - dist);
+          if (diff < ripple_band) {
+            const uint8_t intensity =
+                (uint8_t)(((ripple_band - diff) * 255U) / ripple_band);
+            if (intensity > peak)
+              peak = intensity;
           }
-          src = lerp_color(layer->color_b, layer->color_a, peak);
-          alpha = scale8(layer->opacity, peak);
-          break;
         }
-        case RGB_FX_RT_DEPTH: {
-          /* Live Rapid Trigger magnetic travel-depth reactive glow! */
-          const uint8_t k = rgb_led_hw_map[i].key_idx;
-          const uint8_t dist = key_matrix[k].distance;
-          if (dist < 10U) {
-            alpha = 0U;
-          } else {
-            src = lerp_color(layer->color_a, layer->color_b, dist);
-            alpha = scale8(layer->opacity, dist);
-          }
-          break;
-        }
-        default:
+        src = lerp_color(layer->color_b, layer->color_a, peak);
+        alpha = scale8(layer->opacity, peak);
+        break;
+      }
+      case RGB_FX_RT_DEPTH: {
+        const uint8_t k = rgb_led_hw_map[i].key_idx;
+        const uint8_t dist = key_matrix[k].distance;
+        if (dist < 10U) {
           alpha = 0U;
-          break;
+        } else {
+          src = lerp_color(layer->color_a, layer->color_b, dist);
+          alpha = scale8(layer->opacity, dist);
         }
-
-        frame_buf[i] = blend_pixel(frame_buf[i], src, alpha, layer->blend);
+        break;
       }
+      default:
+        alpha = 0U;
+        break;
+      }
+      c = blend_pixel(c, src, alpha, layer->blend);
     }
-  }
 
-  /* 2.5. Indicator Overlays (Fn Layer + Caps Lock) */
-  if (!rgb_state.tachyon_mode ||
-      (rgb_indicators.flags & RGB_IND_SHOW_IN_TACHYON) != 0U) {
-    const uint8_t active_layer = layout_get_active_layer();
-    const bool fn_overlay_active =
-        ((rgb_indicators.flags & RGB_IND_FN_EN) != 0U) &&
-        (active_layer >= 1U) && (active_layer < NUM_LAYERS);
-
-    if (fn_overlay_active) {
-      const uint8_t color_idx =
-          (active_layer - 1U < 3U) ? (uint8_t)(active_layer - 1U) : 2U;
-      const rgb_color_t layer_color = rgb_indicators.fn_layer_color[color_idx];
-      const uint8_t trigger_kc = (uint8_t)MO(active_layer);
-      const bool smart_groups =
-          (rgb_indicators.flags & RGB_IND_FN_SMART_GROUPS) != 0U;
-      const bool dim_unmapped =
-          (rgb_indicators.flags & RGB_IND_FN_DIM_UNMAPPED) != 0U;
-      const bool active_pf_hl =
-          (rgb_indicators.flags & RGB_IND_ACTIVE_PROFILE) != 0U;
-      const uint8_t cur_profile = eeconfig->current_profile;
-
-      for (uint32_t k = 0U; k < RGB_LED_COUNT; k++) {
-        const uint8_t kc = CURRENT_PROFILE.keymap[active_layer][k];
-        if (rgb_is_key_mapped_on_layer(active_layer, (uint8_t)k)) {
-          if (active_pf_hl && kc >= SP_PF_MIN && kc <= SP_PF_MAX &&
-              (uint8_t)PF_GET_PROFILE(kc) == cur_profile) {
-            frame_buf[k] = (rgb_color_t){0xFFU, 0xFFU, 0xFFU};
-          } else if (smart_groups) {
-            frame_buf[k] = rgb_classify_fn_key(kc, layer_color);
-          } else {
-            frame_buf[k] = layer_color;
-          }
-        } else if (CURRENT_PROFILE.keymap[0][k] == trigger_kc) {
-          frame_buf[k] = layer_color;
-        } else if (dim_unmapped) {
-          frame_buf[k].r = (uint8_t)(frame_buf[k].r >> 3U);
-          frame_buf[k].g = (uint8_t)(frame_buf[k].g >> 3U);
-          frame_buf[k].b = (uint8_t)(frame_buf[k].b >> 3U);
+    /* 2.5. Indicator overlays */
+    if (rgb_render_ctx.fn_overlay_active) {
+      const uint8_t al = rgb_render_ctx.active_layer;
+      const uint8_t kc = CURRENT_PROFILE.keymap[al][i];
+      if (rgb_is_key_mapped_on_layer(al, (uint8_t)i)) {
+        if (rgb_render_ctx.fn_active_pf_hl && kc >= SP_PF_MIN &&
+            kc <= SP_PF_MAX &&
+            (uint8_t)PF_GET_PROFILE(kc) == rgb_render_ctx.cur_profile) {
+          c = (rgb_color_t){0xFFU, 0xFFU, 0xFFU};
+        } else if (rgb_render_ctx.fn_smart_groups) {
+          c = rgb_classify_fn_key(kc, rgb_render_ctx.fn_layer_color);
+        } else {
+          c = rgb_render_ctx.fn_layer_color;
         }
+      } else if (CURRENT_PROFILE.keymap[0][i] == rgb_render_ctx.fn_trigger_kc) {
+        c = rgb_render_ctx.fn_layer_color;
+      } else if (rgb_render_ctx.fn_dim_unmapped) {
+        c.r = (uint8_t)(c.r >> 3U);
+        c.g = (uint8_t)(c.g >> 3U);
+        c.b = (uint8_t)(c.b >> 3U);
       }
     }
 
-    if ((rgb_indicators.flags & RGB_IND_CAPS_EN) != 0U &&
-        (ind_host_leds & 0x02U) != 0U) {
-      bool found_caps = false;
-      for (uint32_t k = 0U; k < RGB_LED_COUNT; k++) {
-        if (CURRENT_PROFILE.keymap[0][k] == KC_CAPS_LOCK) {
-          found_caps = true;
-          if (!fn_overlay_active ||
-              !rgb_is_key_mapped_on_layer(active_layer, (uint8_t)k)) {
-            frame_buf[k] = rgb_indicators.caps_color;
-          }
-        }
-      }
-      if (!found_caps) {
-        const uint8_t fallback_k = 28U;
-        if (!fn_overlay_active ||
-            !rgb_is_key_mapped_on_layer(active_layer, fallback_k)) {
-          frame_buf[fallback_k] = rgb_indicators.caps_color;
-        }
+    if (rgb_render_ctx.caps_overlay_active) {
+      const bool is_caps_key =
+          (CURRENT_PROFILE.keymap[0][i] == KC_CAPS_LOCK) ||
+          (rgb_render_ctx.caps_fallback_key28 && i == 28U);
+      if (is_caps_key &&
+          (!rgb_render_ctx.fn_overlay_active ||
+           !rgb_is_key_mapped_on_layer(rgb_render_ctx.active_layer,
+                                       (uint8_t)i))) {
+        c = rgb_indicators.caps_color;
       }
     }
-  }
 
-  /* 3. Apply per-channel LUT gamma + post-gamma GCCR-compensated linear scale.
-   * Since target_gccr is derived from gamma(eff_brightness), total LED current
-   * matches v2.10's quadratic brightness curve exactly while cutting peak sink
-   * current pulses by 35-68% and preserving full 8-bit PWM color smoothness. */
-  for (uint32_t i = 0U; i < RGB_LED_COUNT; i++) {
-    frame_buf[i].r = scale8(rgb_gamma(frame_buf[i].r), pwm_brightness);
-    frame_buf[i].g = scale8(rgb_gamma(frame_buf[i].g), pwm_brightness);
-    frame_buf[i].b = scale8(rgb_gamma(frame_buf[i].b), pwm_brightness);
+    /* 3. Per-channel gamma + GCCR-compensated PWM scale */
+    frame_buf[i].r = scale8(rgb_gamma(c.r), pwm_brightness);
+    frame_buf[i].g = scale8(rgb_gamma(c.g), pwm_brightness);
+    frame_buf[i].b = scale8(rgb_gamma(c.b), pwm_brightness);
   }
 }
 
@@ -1213,6 +1302,7 @@ bool rgb_apply_preset(uint8_t preset_id) {
   if (rgb_state.tachyon_mode != 0U) {
     rgb_clear_reactive_state();
   }
+  rgb_sync_fast_caps();
   dirty = true;
   analog_refresh_scan_plan();
   rgb_schedule_save();
@@ -1281,16 +1371,101 @@ void rgb_init(void) {
   brownout_prev = false;
   brownout_step_ms = last_frame_ms;
   brownout_clear_ms = last_frame_ms;
+  rgb_render_ctx.active = false;
+  rgb_sync_fast_caps();
   analog_refresh_scan_plan();
+}
+
+static void rgb_apply_total_current_cap(void) {
+  /* P1-T8: Proportional total-frame current cap prevents all-white reactive
+   * flashes from sagging the 5V/3.3V Hall rail while preserving exact hue. */
+  uint32_t total_rgb = 0UL;
+  for (uint32_t i = 0U; i < RGB_LED_COUNT; i++) {
+    total_rgb +=
+        (uint32_t)frame_buf[i].r + (uint32_t)frame_buf[i].g + (uint32_t)frame_buf[i].b;
+  }
+  const uint32_t budget = rgb_state.brightness_unlock ? 32000UL : 24000UL;
+  if (total_rgb > budget) {
+    const uint32_t scale_q8 = (budget << 8U) / total_rgb;
+    for (uint32_t i = 0U; i < RGB_LED_COUNT; i++) {
+      frame_buf[i].r = (uint8_t)(((uint32_t)frame_buf[i].r * scale_q8) >> 8U);
+      frame_buf[i].g = (uint8_t)(((uint32_t)frame_buf[i].g * scale_q8) >> 8U);
+      frame_buf[i].b = (uint8_t)(((uint32_t)frame_buf[i].b * scale_q8) >> 8U);
+    }
+  }
+}
+
+static void rgb_commit_rendered_frame(void) {
+  rgb_apply_total_current_cap();
+  const bool all_zero = frame_is_all_zero(frame_buf);
+  const bool frame_changed =
+      force_flush ||
+      (memcmp(frame_buf, prev_frame_buf, sizeof(frame_buf)) != 0);
+
+  if (all_zero) {
+    // True Tachyon Mode: when all LEDs are zero and Tachyon indicators are off,
+    // power down AW20216S EN=LOW and gate SPI3 clock instead of chip-sleep.
+    const bool full_power_down =
+        (rgb_state.tachyon_mode != 0U) && !rgb_tachyon_indicators_enabled();
+    if (full_power_down) {
+      pending_chip_sleep = false;
+      pending_hw_off = true;
+      if (!rgb_hw_dma_in_flight()) {
+        if (rgb_hw_set_hw_power(false)) {
+          memset(prev_frame_buf, 0, sizeof(prev_frame_buf));
+          pwr_state = RGB_PWR_HW_OFF;
+          pending_hw_off = false;
+          force_flush = false;
+        }
+      }
+      dirty = false;
+    } else if (frame_changed) {
+      if (!rgb_hw_flush(frame_buf))
+        return;
+      memcpy(prev_frame_buf, frame_buf, sizeof(prev_frame_buf));
+      force_flush = false;
+      pending_chip_sleep = true;
+      dirty = false;
+    } else {
+      if (pwr_state == RGB_PWR_ACTIVE) {
+        pending_chip_sleep = true;
+      }
+      dirty = false;
+    }
+  } else {
+    pending_chip_sleep = false;
+    if (frame_changed || pwr_state == RGB_PWR_CHIP_SLEEP) {
+      if (pwr_state == RGB_PWR_CHIP_SLEEP) {
+        if (!rgb_hw_set_chip_enable(true))
+          return;
+        pwr_state = RGB_PWR_ACTIVE;
+      }
+      if (!rgb_hw_flush(frame_buf))
+        return;
+      memcpy(prev_frame_buf, frame_buf, sizeof(prev_frame_buf));
+      force_flush = false;
+    }
+    dirty = false;
+  }
+
+  const bool still_reactive =
+      (rgb_render_ctx.do_rt && matrix_has_active_travel_fast()) ||
+      (rgb_render_ctx.do_fade &&
+       (reactive_fade_active || reactive_latched_pending)) ||
+      (rgb_render_ctx.do_ripple &&
+       (reactive_ripple_active || reactive_latched_pending));
+  reactive_was_active = still_reactive;
+  rgb_render_ctx.active = false;
 }
 
 void rgb_task(void) {
   rgb_hw_poll_dma();
-  const uint32_t now_ms = timer_read();
+  const uint32_t now_ms = timer_read_fast();
   rgb_flush_save_if_due(now_ms);
 
   /* Turn off LEDs and cut hardware EN cleanly during USB suspend (PC sleep) */
   if (tud_suspended()) {
+    rgb_render_ctx.active = false;
     if (!suspended_active) {
       rgb_flush_pending_saves();
       suspended_active = true;
@@ -1352,6 +1527,19 @@ void rgb_task(void) {
         pwr_state = RGB_PWR_WAKING;
       }
     }
+  }
+
+  /* Continue an in-progress chunked frame render (16 LEDs/call -> <14 us) */
+  if (rgb_render_ctx.active) {
+    const uint32_t start = rgb_render_ctx.cursor;
+    const uint32_t end =
+        M_MIN(start + (uint32_t)RGB_RENDER_CHUNK_LEDS, (uint32_t)RGB_LED_COUNT);
+    render_frame_chunk(start, end);
+    rgb_render_ctx.cursor = (uint8_t)end;
+    if (end >= RGB_LED_COUNT) {
+      rgb_commit_rendered_frame();
+    }
+    return;
   }
 
   /* Update RAM-only brownout brightness throttle */
@@ -1486,64 +1674,14 @@ void rgb_task(void) {
       last_fade_ms = now_ms;
   }
 
-  render_frame(now_ms, pwm_brightness);
-
-  const bool all_zero = frame_is_all_zero(frame_buf);
-  const bool frame_changed =
-      force_flush ||
-      (memcmp(frame_buf, prev_frame_buf, sizeof(frame_buf)) != 0);
-
-  if (all_zero) {
-    // True Tachyon Mode: when all LEDs are zero and Tachyon indicators are off,
-    // power down AW20216S EN=LOW and gate SPI3 clock instead of chip-sleep.
-    const bool full_power_down =
-        (rgb_state.tachyon_mode != 0U) && !rgb_tachyon_indicators_enabled();
-    if (full_power_down) {
-      pending_chip_sleep = false;
-      pending_hw_off = true;
-      if (!rgb_hw_dma_in_flight()) {
-        if (rgb_hw_set_hw_power(false)) {
-          memset(prev_frame_buf, 0, sizeof(prev_frame_buf));
-          pwr_state = RGB_PWR_HW_OFF;
-          pending_hw_off = false;
-          force_flush = false;
-        }
-      }
-      dirty = false;
-    } else if (frame_changed) {
-      if (!rgb_hw_flush(frame_buf))
-        return;
-      memcpy(prev_frame_buf, frame_buf, sizeof(prev_frame_buf));
-      force_flush = false;
-      pending_chip_sleep = true;
-      dirty = false;
-    } else {
-      if (pwr_state == RGB_PWR_ACTIVE) {
-        pending_chip_sleep = true;
-      }
-      dirty = false;
-    }
-  } else {
-    pending_chip_sleep = false;
-    if (frame_changed || pwr_state == RGB_PWR_CHIP_SLEEP) {
-      if (pwr_state == RGB_PWR_CHIP_SLEEP) {
-        if (!rgb_hw_set_chip_enable(true))
-          return;
-        pwr_state = RGB_PWR_ACTIVE;
-      }
-      if (!rgb_hw_flush(frame_buf))
-        return;
-      memcpy(prev_frame_buf, frame_buf, sizeof(prev_frame_buf));
-      force_flush = false;
-    }
-    dirty = false;
+  render_frame_prepare(now_ms, pwm_brightness, do_rt, do_fade, do_ripple);
+  const uint32_t first_end =
+      M_MIN((uint32_t)RGB_RENDER_CHUNK_LEDS, (uint32_t)RGB_LED_COUNT);
+  render_frame_chunk(0U, first_end);
+  rgb_render_ctx.cursor = (uint8_t)first_end;
+  if (first_end >= RGB_LED_COUNT) {
+    rgb_commit_rendered_frame();
   }
-
-  const bool still_reactive =
-      (do_rt && matrix_has_active_travel()) ||
-      (do_fade && (reactive_fade_active || reactive_latched_pending)) ||
-      (do_ripple && (reactive_ripple_active || reactive_latched_pending));
-  reactive_was_active = still_reactive;
 }
 
 void rgb_get_state(rgb_global_state_t *out) {
@@ -1561,6 +1699,7 @@ bool rgb_set_state(const rgb_global_state_t *in) {
   if (next_tachyon && !prev_tachyon) {
     rgb_clear_reactive_state();
   }
+  rgb_sync_fast_caps();
   if (next_tachyon != prev_tachyon) {
     analog_refresh_scan_plan();
   }
@@ -1582,6 +1721,7 @@ bool rgb_set_layer(uint8_t idx, const rgb_layer_t *in) {
     return false;
   rgb_layers[idx] = *in;
   rgb_state.preset_id = 0xFFU;
+  rgb_sync_fast_caps();
   dirty = true;
   rgb_schedule_save();
   return true;

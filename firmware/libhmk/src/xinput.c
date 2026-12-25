@@ -16,69 +16,69 @@
 #include "xinput.h"
 
 #include "device/usbd_pvt.h"
+#include "distance.h"
 #include "eeconfig.h"
 #include "lib/usqrt.h"
 #include "matrix.h"
+#include "switch_types.h"
 #include "tusb.h"
 #include "usb_descriptors.h"
 
+#define XINPUT_ANALOG_MAX 4095U
+#define XINPUT_AXIS_HYST  32 /* ~0.1% deadband prevents xusb22.sys noise spam */
+
 /**
- * @brief Convert square joystick coordinates to circular coordinates
- *
- * @param x X coordinate
- * @param y Y coordinate
- *
- * @return X in circular coordinates
+ * @brief Convert square joystick coordinates [0..4095] to circular [0..4095]
  */
-static uint8_t square_to_circular(uint8_t x, uint8_t y) {
-  return (uint16_t)x * usqrt16(255 * 255 - (((uint16_t)y * y) >> 1)) / 255;
+static uint16_t square_to_circular_hd(uint32_t x, uint32_t y) {
+  const uint32_t max_sq = XINPUT_ANALOG_MAX * XINPUT_ANALOG_MAX;
+  const uint32_t y_half_sq = (y * y) >> 1U;
+  const uint32_t rad_sq = (max_sq > y_half_sq) ? (max_sq - y_half_sq) : 0U;
+  const uint32_t root = usqrt32(rad_sq);
+  const uint32_t res = (x * root) / XINPUT_ANALOG_MAX;
+  return (res > XINPUT_ANALOG_MAX) ? (uint16_t)XINPUT_ANALOG_MAX : (uint16_t)res;
 }
 
 /**
- * @brief Apply the analog curve to the analog value
- *
- * We assume that the X coordinates are strictly increasing, and still defend
- * against malformed/non-monotonic curves in flash.
- *
- * @param value Analog value
- * @param[out] is_key_end_deadzone Whether the analog value is in the key end
- * deadzone
- *
- * @return Processed analog value
+ * @brief Apply the 4-point analog curve at full 12-bit [0..4095] resolution
+ *        (16x smoother steering than legacy 8-bit 0..255!)
  */
-static uint8_t apply_analog_curve(uint8_t value, bool *is_key_end_deadzone) {
+static uint16_t apply_analog_curve_hd(uint16_t value,
+                                      bool *is_key_end_deadzone) {
   const uint8_t (*curve)[2] = CURRENT_PROFILE.gamepad_options.analog_curve;
+  const uint16_t x_end = (uint16_t)((uint32_t)curve[3][0] * 16U + (curve[3][0] >> 4U));
+  const uint16_t x_start = (uint16_t)((uint32_t)curve[0][0] * 16U);
 
-  *is_key_end_deadzone = (value > curve[3][0]);
+  *is_key_end_deadzone = (value > x_end);
   if (*is_key_end_deadzone)
-    // Key end deadzone
-    return 255;
+    return (uint16_t)XINPUT_ANALOG_MAX;
 
-  if (value <= curve[0][0])
-    // Key start deadzone
-    return 0;
+  if (value <= x_start)
+    return 0U;
 
-  // Find the segment in the curve where the value falls (i strictly in 0..2
-  // so curve[i + 1] can never read out of bounds).
   uint8_t i = 0;
   for (; i < 2; i++) {
-    if (curve[i + 1][0] >= value)
+    const uint16_t xi_next = (uint16_t)((uint32_t)curve[i + 1][0] * 16U);
+    if (xi_next >= value)
       break;
   }
 
-  const int16_t x1 = curve[i][0], y1 = curve[i][1];
-  const int16_t x2 = curve[i + 1][0], y2 = curve[i + 1][1];
+  const int32_t x1 = (int32_t)curve[i][0] * 16;
+  const int32_t y1 = (int32_t)curve[i][1] * 16 + (int32_t)(curve[i][1] >> 4);
+  const int32_t x2 = (int32_t)curve[i + 1][0] * 16 +
+                     ((i == 2) ? (int32_t)(curve[3][0] >> 4) : 0);
+  const int32_t y2 =
+      (int32_t)curve[i + 1][1] * 16 + (int32_t)(curve[i + 1][1] >> 4);
 
   if (x2 <= x1)
-    return (uint8_t)y2;
+    return (uint16_t)M_MIN((uint32_t)M_MAX(y2, 0), XINPUT_ANALOG_MAX);
 
-  int32_t res = (int32_t)y1 +
-                ((int32_t)(y2 - y1) * ((int32_t)value - x1)) / (x2 - x1);
+  int32_t res = y1 + ((y2 - y1) * ((int32_t)value - x1)) / (x2 - x1);
   if (res < 0)
     res = 0;
-  else if (res > 255)
-    res = 255;
-  return (uint8_t)res;
+  else if (res > (int32_t)XINPUT_ANALOG_MAX)
+    res = (int32_t)XINPUT_ANALOG_MAX;
+  return (uint16_t)res;
 }
 
 // Mapping for digital gamepad buttons to XInput button bitmasks
@@ -100,7 +100,6 @@ static const uint16_t keycode_to_bm[] = {
     [GP_BUTTON_RB] = XINPUT_BUTTON_RB,
 };
 
-// Negative and positive axes for joysticks
 static const uint8_t joystick_axes[][2] = {
     {GP_BUTTON_LS_LEFT, GP_BUTTON_LS_RIGHT}, // lx
     {GP_BUTTON_LS_DOWN, GP_BUTTON_LS_UP},    // ly
@@ -108,22 +107,15 @@ static const uint8_t joystick_axes[][2] = {
     {GP_BUTTON_RS_DOWN, GP_BUTTON_RS_UP},    // ry
 };
 
-// Endpoints for XInput communication
 static uint8_t endpoint_in;
 static uint8_t endpoint_out;
+volatile uint8_t xinput_active_fast;
 
-// Rebuilt from scratch every scan (just like `analog_states`), so multi-key
-// bindings to the same button, layer/profile switches, remaps, and toggling
-// `xinput_enabled` can never leave a digital button stuck pressed.
 static uint16_t pending_buttons;
-// Track maximum analog values for analog buttons
-// (2 joysticks * 4 directions + 2 triggers)
-static uint16_t analog_states[10];
+static uint16_t analog_states[10]; /* 12-bit [0..4095] per analog input */
 static bool analog_dirty;
-// Last stronger direction per axis (+1 positive, -1 negative, 0 centered)
 static int8_t last_axis_dir[4];
 
-// Access analog states using the button index
 #define ANALOG_STATE(button) analog_states[(button) - GP_BUTTON_LS_UP]
 
 CFG_TUSB_MEM_SECTION CFG_TUSB_MEM_ALIGN static xinput_report_t tx_report = {
@@ -138,7 +130,29 @@ static void xinput_reset_reports(void) {
   last_report.report_size = sizeof(xinput_report_t);
 }
 
+static bool xinput_report_meaningfully_changed(const xinput_report_t *next,
+                                               const xinput_report_t *prev) {
+  if (next->buttons != prev->buttons || next->lz != prev->lz ||
+      next->rz != prev->rz) {
+    return true;
+  }
+  for (uint32_t i = 0U; i < 4U; i++) {
+    const int32_t a = (int32_t)next->joysticks[i];
+    const int32_t b = (int32_t)prev->joysticks[i];
+    if (a == b)
+      continue;
+    /* Always emit exact center (0) and full-scale extremes immediately */
+    if (a == 0 || a == 32767 || a == -32767)
+      return true;
+    const int32_t d = (a > b) ? (a - b) : (b - a);
+    if (d >= XINPUT_AXIS_HYST)
+      return true;
+  }
+  return false;
+}
+
 void xinput_init(void) {
+  xinput_active_fast = (endpoint_in != 0U) ? 1U : 0U;
   pending_buttons = 0;
   analog_dirty = false;
   memset(analog_states, 0, sizeof(analog_states));
@@ -165,8 +179,9 @@ void xinput_process(uint8_t key) {
     break;
   }
   case GP_BUTTON_LS_UP ... GP_BUTTON_RT: {
-    // Update the maximum analog value for the analog button
-    ANALOG_STATE(keycode) = M_MAX(ANALOG_STATE(keycode), k->distance);
+    const uint16_t val12 =
+        matrix_um_to_4095(k->distance_um, switch_types_curve_idx(key));
+    ANALOG_STATE(keycode) = M_MAX(ANALOG_STATE(keycode), val12);
     analog_dirty = true;
     break;
   }
@@ -189,85 +204,71 @@ __attribute__((optimize("O2"))) void xinput_task(void) {
     return;
   }
 
-  // Assemble the next report in a stack-local buffer so an in-flight USB IN
-  // transfer from `tx_report` can never be torn by a subsequent scan.
   xinput_report_t next_report = {.report_size = sizeof(xinput_report_t)};
-
-  // Commit digital buttons accumulated during this scan
   next_report.buttons = pending_buttons;
   pending_buttons = 0;
 
   bool is_key_end_deadzone = false;
-  // Update trigger states in the report
-  next_report.lz =
-      apply_analog_curve(ANALOG_STATE(GP_BUTTON_LT), &is_key_end_deadzone);
-  next_report.rz =
-      apply_analog_curve(ANALOG_STATE(GP_BUTTON_RT), &is_key_end_deadzone);
+  next_report.lz = (uint8_t)(apply_analog_curve_hd(ANALOG_STATE(GP_BUTTON_LT),
+                                                   &is_key_end_deadzone) >>
+                             4U);
+  next_report.rz = (uint8_t)(apply_analog_curve_hd(ANALOG_STATE(GP_BUTTON_RT),
+                                                   &is_key_end_deadzone) >>
+                             4U);
 
-  // lx, ly, rx, ry
   uint16_t joystick_states[4] = {0};
 
-  // Combine joystick axes based on the configuration
   for (uint32_t i = 0; i < 4; i++) {
     const uint8_t neg_axis = joystick_axes[i][0];
     const uint8_t pos_axis = joystick_axes[i][1];
 
     if (CURRENT_PROFILE.gamepad_options.snappy_joystick)
-      // For snappy joystick, we use the maximum value of opposite axes.
       joystick_states[i] =
           M_MAX(ANALOG_STATE(neg_axis), ANALOG_STATE(pos_axis));
     else
-      // Otherwise, we combine the opposite axes.
       joystick_states[i] =
-          abs((int16_t)ANALOG_STATE(pos_axis) - ANALOG_STATE(neg_axis));
+          (uint16_t)abs((int32_t)ANALOG_STATE(pos_axis) -
+                        (int32_t)ANALOG_STATE(neg_axis));
   }
 
-  // Apply the analog curve to joystick states
   for (uint32_t i = 0; i < 2; i++) {
     uint16_t *state = &joystick_states[i * 2];
 
     uint32_t x = state[0], y = state[1];
     const uint32_t magnitude = usqrt32(x * x + y * y);
-    if (magnitude == 0)
-      // If magnitude is zero, skip analog curve processing
+    if (magnitude == 0U)
       continue;
 
-    // Calculate the maximum magnitude for the joystick vector
-    const uint32_t max_x = x > y ? 255 : x * 255 / y;
-    const uint32_t max_y = y > x ? 255 : y * 255 / x;
+    const uint32_t max_x =
+        (x > y) ? XINPUT_ANALOG_MAX : (x * XINPUT_ANALOG_MAX) / y;
+    const uint32_t max_y =
+        (y > x) ? XINPUT_ANALOG_MAX : (y * XINPUT_ANALOG_MAX) / x;
     const uint32_t max_magnitude = usqrt32(max_x * max_x + max_y * max_y);
-    // Apply the analog curve to the joystick magnitude. The magnitude is
-    // scaled to [0, 255] range.
-    const uint32_t new_magnitude = apply_analog_curve(
-        magnitude * 255 / max_magnitude, &is_key_end_deadzone);
+    const uint32_t norm_mag =
+        (max_magnitude > 0U)
+            ? M_MIN((magnitude * XINPUT_ANALOG_MAX) / max_magnitude,
+                    XINPUT_ANALOG_MAX)
+            : XINPUT_ANALOG_MAX;
+    const uint32_t new_magnitude =
+        apply_analog_curve_hd((uint16_t)norm_mag, &is_key_end_deadzone);
 
     if (is_key_end_deadzone) {
-      // If the joystick is in the key end deadzone, we snap the axes to
-      // maximum analog value.
-      x = x == 0 ? 0 : 255;
-      y = y == 0 ? 0 : 255;
+      x = (x == 0U) ? 0U : XINPUT_ANALOG_MAX;
+      y = (y == 0U) ? 0U : XINPUT_ANALOG_MAX;
     } else {
-      // Otherwise, scale the joystick states to the new magnitude
-      // We scale the maximum vector instead of the joystick vector to
-      // prevent the analog values from exceeding the maximum range due to
-      // approximation errors.
-      x = max_x * new_magnitude / 255;
-      y = max_y * new_magnitude / 255;
+      x = (max_x * new_magnitude) / XINPUT_ANALOG_MAX;
+      y = (max_y * new_magnitude) / XINPUT_ANALOG_MAX;
     }
 
     if (!CURRENT_PROFILE.gamepad_options.square_joystick) {
-      // Convert square joystick coordinates to circular coordinates
-      state[0] = square_to_circular(x, y);
-      state[1] = square_to_circular(y, x);
+      state[0] = square_to_circular_hd(x, y);
+      state[1] = square_to_circular_hd(y, x);
     } else {
-      // Otherwise, use the original values
-      state[0] = x;
-      state[1] = y;
+      state[0] = (uint16_t)x;
+      state[1] = (uint16_t)y;
     }
   }
 
-  // Update joystick states in the report with symmetric linear scaling and
-  // last-stronger direction tie-breaking when opposite keys tie non-zero.
   for (uint32_t i = 0; i < 4; i++) {
     const uint8_t neg_axis = joystick_axes[i][0];
     const uint8_t pos_axis = joystick_axes[i][1];
@@ -283,7 +284,8 @@ __attribute__((optimize("O2"))) void xinput_task(void) {
     }
 
     const int32_t scaled =
-        (int32_t)(((uint32_t)joystick_states[i] * 32767U) / 255U);
+        (int32_t)(((uint32_t)joystick_states[i] * 32767U + 2047U) /
+                  XINPUT_ANALOG_MAX);
     if (joystick_states[i] == 0U) {
       next_report.joysticks[i] = 0;
     } else if (last_axis_dir[i] >= 0) {
@@ -295,13 +297,11 @@ __attribute__((optimize("O2"))) void xinput_task(void) {
 
   if (tud_ready() && endpoint_in != 0 &&
       !usbd_edpt_busy(BOARD_TUD_RHPORT, endpoint_in) &&
-      // Only send report if it has changed
-      memcmp(&next_report, &last_report, sizeof(xinput_report_t)) != 0) {
+      xinput_report_meaningfully_changed(&next_report, &last_report)) {
     if (usbd_edpt_claim(BOARD_TUD_RHPORT, endpoint_in)) {
       tx_report = next_report;
       if (usbd_edpt_xfer(BOARD_TUD_RHPORT, endpoint_in, (uint8_t *)&tx_report,
                          sizeof(xinput_report_t))) {
-        // Update the last report only after the transfer is queued
         last_report = next_report;
       } else {
         (void)usbd_edpt_release(BOARD_TUD_RHPORT, endpoint_in);
@@ -309,7 +309,6 @@ __attribute__((optimize("O2"))) void xinput_task(void) {
     }
   }
 
-  // Reset analog states for the next scan
   if (analog_dirty) {
     analog_dirty = false;
     memset(analog_states, 0, sizeof(analog_states));
@@ -326,6 +325,7 @@ static void xinput_driver_reset(uint8_t rhport) {
   (void)rhport;
   endpoint_in = 0;
   endpoint_out = 0;
+  xinput_active_fast = 0U;
   pending_buttons = 0;
   analog_dirty = false;
   memset(analog_states, 0, sizeof(analog_states));
@@ -344,6 +344,7 @@ static uint16_t xinput_driver_open(uint8_t rhport,
                                   desc_intf->bNumEndpoints, TUSB_XFER_INTERRUPT,
                                   &endpoint_out, &endpoint_in),
               0);
+    xinput_active_fast = (endpoint_in != 0U) ? 1U : 0U;
 
     return XINPUT_DESC_LEN;
   }

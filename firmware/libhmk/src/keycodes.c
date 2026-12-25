@@ -17,7 +17,11 @@
 
 #include "tusb.h"
 
+#if defined(__arm__)
+HMK_RAMDATA uint16_t keycode_to_hid[256] = {
+#else
 const uint16_t keycode_to_hid[256] = {
+#endif
     [KC_NO] = 0,
     [KC_TRANSPARENT] = 0,
 

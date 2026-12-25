@@ -13,6 +13,7 @@
  * this program. If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include "actuation_hd.h"
 #include "advanced_keys.h"
 #include "commands.h"
 #include "crc32.h"
@@ -29,6 +30,205 @@
 #include "wear_leveling.h"
 #include "xinput.h"
 
+HMK_RAMFUNC static __attribute__((noreturn, noinline)) void
+main_loop(uint32_t boot_loop_start) {
+  (void)boot_loop_start;
+
+#if defined(MAD60HE_V2_SAFE_BOOT) &&                                           \
+    defined(MAD60HE_BRINGUP_USB_ONLY) && MAD60HE_BRINGUP_USB_ONLY &&           \
+    defined(MAD60HE_BRINGUP_AUTO_FALLBACK_MS)
+  bool boot_ever_mounted = false;
+#endif
+#if defined(MAD60HE_V2_SAFE_BOOT) &&                                           \
+    !(defined(MAD60HE_BRINGUP_USB_ONLY) && MAD60HE_BRINGUP_USB_ONLY)
+  bool boot_healthy = false;
+#endif
+#if !(defined(MAD60HE_BRINGUP_USB_ONLY) && MAD60HE_BRINGUP_USB_ONLY)
+  bool was_suspended = false;
+  bool was_suspend_off = false;
+#endif
+#if defined(__arm__) && defined(MAD60HE_V2_SAFE_BOOT)
+  // Stay wide awake (0 ns wake-up delay) for 10 ms after any USB event,
+  // HID report, command, or active key travel before entering idle __WFI();
+  // enter zero-shift 1 kHz deep-idle after 2,000 ms untouched.
+  uint32_t last_active_ms = timer_read_fast();
+#endif
+#if defined(MAD60HE_V2_SAFE_BOOT)
+  uint32_t last_wdt_ms = timer_read_fast();
+#endif
+
+  while (1) {
+#if defined(MAD60HE_V2_SAFE_BOOT)
+    {
+      const uint32_t loop_ms = timer_read_fast();
+      if (__builtin_expect(loop_ms != last_wdt_ms, 0)) {
+        last_wdt_ms = loop_ms;
+        board_watchdog_feed();
+      }
+    }
+#if !(defined(MAD60HE_BRINGUP_USB_ONLY) && MAD60HE_BRINGUP_USB_ONLY)
+    // In Stage 2+ daily-driver builds, USB mount confirms boot health once.
+    if (__builtin_expect(!boot_healthy, 0)) {
+      if (tud_mounted()) {
+        board_mark_boot_healthy();
+        boot_healthy = true;
+      }
+    }
+#else
+    if (tud_mounted()) {
+#if defined(MAD60HE_BRINGUP_AUTO_FALLBACK_MS)
+      boot_ever_mounted = true;
+#endif
+    }
+#if defined(MAD60HE_BRINGUP_AUTO_FALLBACK_MS)
+    else if (!boot_ever_mounted &&
+             timer_elapsed(boot_loop_start) >=
+                 MAD60HE_BRINGUP_AUTO_FALLBACK_MS) {
+      board_enter_bootloader();
+    }
+#endif
+#if defined(MAD60HE_BRINGUP_HID_CONFIRM_TIMEOUT_MS)
+    // In Stage 1 Bring-Up, keep MAD60_CRASH_COOKIE armed and auto-reboot to
+    // DuckBread IAP after 45 s unless Raw HID command processing confirms health.
+    if (!board_is_boot_healthy() &&
+        timer_elapsed(boot_loop_start) >=
+            MAD60HE_BRINGUP_HID_CONFIRM_TIMEOUT_MS) {
+      board_enter_bootloader();
+    }
+#endif
+#endif
+#endif
+
+    if (tud_task_event_ready()) {
+#if defined(__arm__) && defined(MAD60HE_V2_SAFE_BOOT)
+      last_active_ms = timer_read_fast();
+#if !(defined(MAD60HE_BRINGUP_USB_ONLY) && MAD60HE_BRINGUP_USB_ONLY)
+      analog_set_deep_idle(false);
+#endif
+#endif
+      tud_task();
+    }
+#if !(defined(MAD60HE_BRINGUP_USB_ONLY) && MAD60HE_BRINGUP_USB_ONLY)
+    {
+      const bool is_suspended = tud_suspended();
+      if (__builtin_expect(is_suspended != was_suspended, 0)) {
+        was_suspended = is_suspended;
+        if (was_suspended) {
+          const bool rw_en = board_usb_remote_wakeup_enabled();
+          was_suspend_off = !rw_en;
+          analog_set_deep_idle(false);
+          actuation_hd_flush_pending_saves();
+          perf_config_flush_pending_saves();
+          wear_leveling_flush_pending();
+          analog_set_suspended(true, rw_en);
+        } else {
+          analog_set_suspended(false, false);
+          if (was_suspend_off) {
+            was_suspend_off = false;
+            matrix_request_wake_resync();
+          }
+#if defined(__arm__) && defined(MAD60HE_V2_SAFE_BOOT)
+          last_active_ms = timer_read_fast();
+#endif
+        }
+      }
+    }
+#endif
+    hid_task();
+
+    if (__builtin_expect(command_has_pending(), 0)) {
+#if defined(__arm__) && defined(MAD60HE_V2_SAFE_BOOT)
+      last_active_ms = timer_read_fast();
+#if !(defined(MAD60HE_BRINGUP_USB_ONLY) && MAD60HE_BRINGUP_USB_ONLY)
+      analog_set_deep_idle(false);
+#endif
+#endif
+      command_task();
+    }
+#if !(defined(MAD60HE_BRINGUP_USB_ONLY) && MAD60HE_BRINGUP_USB_ONLY)
+#if !defined(__arm__)
+    analog_task();
+#endif
+#if defined(__arm__) && defined(MAD60HE_V2_SAFE_BOOT)
+    if (__builtin_expect(analog_consume_deep_idle_wake_fast(), 0)) {
+      last_active_ms = timer_read_fast();
+    }
+#endif
+    if (matrix_scan()) {
+      layout_task();
+      if (__builtin_expect(xinput_is_active_fast(), 0)) {
+        xinput_task();
+      }
+#if defined(__arm__) && defined(MAD60HE_V2_SAFE_BOOT)
+      if (matrix_has_active_travel_fast() || hid_has_pending_reports()) {
+        last_active_ms = timer_read_fast();
+        analog_set_deep_idle(false);
+      }
+#endif
+    }
+    // Immediate USB turnaround after scan so incoming 8 kHz Raw HID commands
+    // never wait behind rgb_task() or main-loop wraparound.
+    if (tud_task_event_ready()) {
+#if defined(__arm__) && defined(MAD60HE_V2_SAFE_BOOT)
+      last_active_ms = timer_read_fast();
+      analog_set_deep_idle(false);
+#endif
+      tud_task();
+      hid_task();
+      if (__builtin_expect(command_has_pending(), 0)) {
+        command_task();
+      }
+    }
+#if defined(MAD60HE_V2_RGB_ENABLED) && MAD60HE_V2_RGB_ENABLED
+    if (!rgb_idle_skip()) {
+      rgb_task();
+    }
+#endif
+    if (__builtin_expect(perf_config_has_pending_save_fast(), 0)) {
+      perf_config_flush_if_due();
+    }
+    if (__builtin_expect(actuation_hd_has_pending_save_fast(), 0)) {
+      actuation_hd_flush_if_due();
+    }
+    if (__builtin_expect(wear_leveling_is_dirty_fast(), 0)) {
+      wear_leveling_flush_if_due();
+    }
+#endif
+
+#if defined(__arm__) && defined(MAD60HE_V2_SAFE_BOOT)
+    const uint32_t idle_ms = timer_elapsed(last_active_ms);
+#if !(defined(MAD60HE_BRINGUP_USB_ONLY) && MAD60HE_BRINGUP_USB_ONLY)
+    if (!was_suspended && idle_ms >= 2000U &&
+        !matrix_has_active_travel_fast() && !hid_has_pending_reports() &&
+        !command_has_pending()) {
+      analog_set_deep_idle(true);
+    }
+    const bool allow_idle_sleep = was_suspended || (idle_ms >= 10U);
+#else
+    const bool allow_idle_sleep = tud_suspended() || (idle_ms >= 10U);
+#endif
+    if (allow_idle_sleep) {
+      __asm__ volatile("cpsid i" ::: "memory");
+      const bool can_sleep =
+          !tud_task_event_ready() &&
+          !command_has_pending() &&
+          !hid_has_pending_reports()
+#if !(defined(MAD60HE_BRINGUP_USB_ONLY) && MAD60HE_BRINGUP_USB_ONLY)
+          && !analog_has_ready_data_fast()
+#if defined(MAD60HE_V2_RGB_ENABLED) && MAD60HE_V2_RGB_ENABLED
+          && !rgb_needs_immediate_poll()
+#endif
+#endif
+          ;
+      if (can_sleep) {
+        board_sleep_wfi();
+      }
+      __asm__ volatile("cpsie i" ::: "memory");
+    }
+#endif
+  }
+}
+
 int main(void) {
   // Initialize the hardware
   board_init();
@@ -44,6 +244,7 @@ int main(void) {
   eeconfig_init();
   switch_types_init();
   perf_config_init();
+  actuation_hd_init();
 #if defined(MAD60HE_V2_SAFE_BOOT)
   board_watchdog_feed();
 #endif
@@ -86,145 +287,7 @@ int main(void) {
 
 #if defined(MAD60HE_V2_SAFE_BOOT)
   board_watchdog_feed();
-#if defined(MAD60HE_BRINGUP_USB_ONLY) && MAD60HE_BRINGUP_USB_ONLY
-  const uint32_t boot_loop_start = timer_read();
-#if defined(MAD60HE_BRINGUP_AUTO_FALLBACK_MS)
-  bool boot_ever_mounted = false;
-#endif
-#endif
 #endif
 
-#if !(defined(MAD60HE_BRINGUP_USB_ONLY) && MAD60HE_BRINGUP_USB_ONLY)
-  bool was_suspended = false;
-#endif
-#if defined(__arm__) && defined(MAD60HE_V2_SAFE_BOOT)
-  // Stay wide awake (0 ns wake-up delay) for 10 ms after any USB event,
-  // HID report, command, or active key travel before entering idle __WFI().
-  uint32_t last_active_ms = timer_read();
-#endif
-#if defined(MAD60HE_V2_SAFE_BOOT)
-  uint32_t last_wdt_ms = timer_read();
-#endif
-
-  while (1) {
-#if defined(MAD60HE_V2_SAFE_BOOT)
-    {
-      const uint32_t loop_ms = timer_read();
-      if (loop_ms != last_wdt_ms) {
-        last_wdt_ms = loop_ms;
-        board_watchdog_feed();
-      }
-    }
-    if (tud_mounted()) {
-#if defined(MAD60HE_BRINGUP_USB_ONLY) && MAD60HE_BRINGUP_USB_ONLY &&           \
-    defined(MAD60HE_BRINGUP_AUTO_FALLBACK_MS)
-      boot_ever_mounted = true;
-#endif
-#if !(defined(MAD60HE_BRINGUP_USB_ONLY) && MAD60HE_BRINGUP_USB_ONLY)
-      // In Stage 2+ daily-driver builds, USB mount confirms boot health.
-      if (!board_is_boot_healthy()) {
-        board_mark_boot_healthy();
-      }
-#endif
-    }
-#if defined(MAD60HE_BRINGUP_USB_ONLY) && MAD60HE_BRINGUP_USB_ONLY &&           \
-    defined(MAD60HE_BRINGUP_AUTO_FALLBACK_MS)
-    else if (!boot_ever_mounted &&
-             timer_elapsed(boot_loop_start) >=
-                 MAD60HE_BRINGUP_AUTO_FALLBACK_MS) {
-      board_enter_bootloader();
-    }
-#endif
-#if defined(MAD60HE_BRINGUP_USB_ONLY) && MAD60HE_BRINGUP_USB_ONLY &&           \
-    defined(MAD60HE_BRINGUP_HID_CONFIRM_TIMEOUT_MS)
-    // In Stage 1 Bring-Up, keep MAD60_CRASH_COOKIE armed and auto-reboot to
-    // DuckBread IAP after 45 s unless Raw HID command processing confirms health.
-    if (!board_is_boot_healthy() &&
-        timer_elapsed(boot_loop_start) >=
-            MAD60HE_BRINGUP_HID_CONFIRM_TIMEOUT_MS) {
-      board_enter_bootloader();
-    }
-#endif
-#endif
-
-#if defined(__arm__) && defined(MAD60HE_V2_SAFE_BOOT)
-    if (tud_task_event_ready()) {
-      last_active_ms = timer_read();
-    }
-#endif
-    tud_task();
-#if !(defined(MAD60HE_BRINGUP_USB_ONLY) && MAD60HE_BRINGUP_USB_ONLY)
-    {
-      const bool is_suspended = tud_suspended();
-      if (is_suspended != was_suspended) {
-        was_suspended = is_suspended;
-        if (was_suspended) {
-          perf_config_flush_pending_saves();
-        }
-        analog_set_suspended(was_suspended, board_usb_remote_wakeup_enabled());
-#if defined(__arm__) && defined(MAD60HE_V2_SAFE_BOOT)
-        if (!was_suspended) {
-          last_active_ms = timer_read();
-        }
-#endif
-      }
-    }
-#endif
-    hid_task();
-
-    command_task();
-#if !(defined(MAD60HE_BRINGUP_USB_ONLY) && MAD60HE_BRINGUP_USB_ONLY)
-    analog_task();
-    if (matrix_scan()) {
-      layout_task();
-      xinput_task();
-#if defined(__arm__) && defined(MAD60HE_V2_SAFE_BOOT)
-      if (matrix_has_active_travel() || hid_has_pending_reports()) {
-        last_active_ms = timer_read();
-      }
-#endif
-    }
-    // Immediate USB turnaround after scan so incoming 8 kHz Raw HID commands
-    // never wait behind rgb_task() or main-loop wraparound.
-    if (tud_task_event_ready()) {
-#if defined(__arm__) && defined(MAD60HE_V2_SAFE_BOOT)
-      last_active_ms = timer_read();
-#endif
-      tud_task();
-      hid_task();
-      command_task();
-    }
-#if defined(MAD60HE_V2_RGB_ENABLED) && MAD60HE_V2_RGB_ENABLED
-    if (!rgb_idle_skip()) {
-      rgb_task();
-    }
-#endif
-    perf_config_flush_if_due();
-#endif
-
-#if defined(__arm__) && defined(MAD60HE_V2_SAFE_BOOT)
-    const bool allow_idle_sleep =
-        tud_suspended() || (timer_elapsed(last_active_ms) >= 10U);
-    if (allow_idle_sleep) {
-      __asm__ volatile("cpsid i" ::: "memory");
-      const bool can_sleep =
-          !tud_task_event_ready() &&
-          !command_has_pending() &&
-          !hid_has_pending_reports()
-#if !(defined(MAD60HE_BRINGUP_USB_ONLY) && MAD60HE_BRINGUP_USB_ONLY)
-          && !matrix_has_new_frame()
-#if defined(MAD60HE_V2_RGB_ENABLED) && MAD60HE_V2_RGB_ENABLED
-          && !rgb_needs_immediate_poll()
-#endif
-#endif
-          ;
-      if (can_sleep) {
-        board_sleep_wfi();
-      }
-      __asm__ volatile("cpsie i" ::: "memory");
-    }
-#endif
-  }
-
-  return 0;
+  main_loop(timer_read());
 }

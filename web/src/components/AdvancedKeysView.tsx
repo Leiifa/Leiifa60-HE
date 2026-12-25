@@ -593,6 +593,14 @@ export function AdvancedKeysView() {
               Add advanced key
             </CardTitle>
 
+            {draft.perfConfig?.tournamentSafe && (
+              <InfoBox tone="warn" icon="warning" title="Tournament Safe Mode is ON">
+                SOCD Null-Bind, Macros &amp; multi-action DKS are bypassed in hardware for CS2 /
+                Vanguard / FACEIT 1:1 compliance. Disable Tournament Safe Mode in Quick Settings or
+                Actuation to re-enable them.
+              </InfoBox>
+            )}
+
             {isFull && (
               <InfoBox tone="warn" icon="warning" title="All 32 slots are in use">
                 Delete an existing binding on the right before adding a new advanced key.
@@ -761,6 +769,13 @@ export function AdvancedKeysView() {
                         );
                       })}
                     </div>
+                    {editor.socdBehavior !== 3 && (
+                      <p className="text-[11.5px] leading-snug text-muted">
+                        Note: Valve CS2 &amp; FACEIT disallow automated SOCD counter-strafing. Turn
+                        on <strong className="text-ink">Tournament Safe Mode</strong> in Quick
+                        Settings for 1-click 1:1 compliance without deleting your binds.
+                      </p>
+                    )}
                   </div>
                 )}
 

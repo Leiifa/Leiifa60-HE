@@ -7,14 +7,18 @@
  */
 
 import {
+  ACT2_LIMITS,
+  KEY_TO_MUX,
   LIBHMK_CMD,
   LIBHMK_LIMITS,
   PERF_CONFIG_WIRE_LEN,
   PERF_FLAGS,
   PERF_MAX_PRIORITY_KEYS,
+  PERF_MAX_PRIORITY_MUXES,
 } from './constants';
 import type {
   LibhmkActuation,
+  LibhmkActuationHd,
   LibhmkAdvancedKey,
   LibhmkGamepadOptions,
   LibhmkMacroNode,
@@ -274,26 +278,230 @@ export function encodeSwitchTypesRequest(types: readonly number[]): Uint8Array {
   return req;
 }
 
+/** Converts physical millimeters (`0..maxTravelMm`) to ACT2 `0.005 mm` (5 um) units (`0..800`). */
+export function mmToFiveUm(mm: number, maxTravelMm = 4.0): number {
+  const maxMm = Math.min(4.0, Math.max(0.1, Number.isFinite(maxTravelMm) ? maxTravelMm : 4.0));
+  const clamped = Math.min(maxMm, Math.max(0, Number.isFinite(mm) ? mm : 0));
+  return Math.min(ACT2_LIMITS.MAX_UNITS, Math.max(0, Math.round(clamped / ACT2_LIMITS.UNIT_MM)));
+}
+
+/** Converts ACT2 `0.005 mm` (5 um) units (`0..800`) back to physical millimeters. */
+export function fiveUmToMm(u5: number): number {
+  const clamped = Math.min(ACT2_LIMITS.MAX_UNITS, Math.max(0, Math.trunc(u5)));
+  return (clamped * ACT2_LIMITS.UNIT_UM) / 1000;
+}
+
+/** Returns true if an `actuation_hd_packed_t` `u32` has bit 31 (`valid`) set. */
+export function isActuationHdPackedValid(raw: number): boolean {
+  return ((raw >>> 31) & 1) === 1;
+}
+
+/**
+ * Packs a `LibhmkActuationHd` into the `u32` LE `actuation_hd_packed_t` layout:
+ *   bits  0..9  : act_5um     (2..800)
+ *   bits 10..19 : rt_down_5um (0..800, 0 = RT disabled)
+ *   bits 20..29 : rt_up_5um   (0..800, 0 = mirror rt_down)
+ *   bit  30     : continuous  (0/1)
+ *   bit  31     : valid       (always 1)
+ */
+export function packActuationHd(act: LibhmkActuationHd): number {
+  const actU = Math.max(
+    ACT2_LIMITS.MIN_ACT_UNITS,
+    Math.min(ACT2_LIMITS.MAX_UNITS, Math.round(act.act5um)),
+  );
+  const rtDownU = Math.max(0, Math.min(ACT2_LIMITS.MAX_UNITS, Math.round(act.rtDown5um)));
+  const rtUpU =
+    rtDownU === 0
+      ? 0
+      : Math.max(0, Math.min(ACT2_LIMITS.MAX_UNITS, Math.round(act.rtUp5um)));
+  const contBit = act.continuous ? 1 << 30 : 0;
+  return (
+    ((1 << 31) | contBit | ((rtUpU & 0x3ff) << 20) | ((rtDownU & 0x3ff) << 10) | (actU & 0x3ff)) >>>
+    0
+  );
+}
+
+/** Unpacks a `u32` LE `actuation_hd_packed_t` into `LibhmkActuationHd`. */
+export function unpackActuationHd(raw: number): LibhmkActuationHd {
+  const u = raw >>> 0;
+  const act5um = Math.max(
+    ACT2_LIMITS.MIN_ACT_UNITS,
+    Math.min(ACT2_LIMITS.MAX_UNITS, u & 0x3ff),
+  );
+  const rtDown5um = Math.min(ACT2_LIMITS.MAX_UNITS, (u >>> 10) & 0x3ff);
+  const rtUp5um = Math.min(ACT2_LIMITS.MAX_UNITS, (u >>> 20) & 0x3ff);
+  const continuous = ((u >>> 30) & 1) !== 0;
+  return { act5um, rtDown5um, rtUp5um, continuous };
+}
+
+/**
+ * Projects a legacy `0..255` `LibhmkActuation` into exact `0.005 mm` ACT2 units
+ * matching `loop2_dsp_spec.md` §4.5 (`u5 = floor((d * max_um + 637) / 1275)`).
+ */
+export function actuationHdFromLegacy(
+  leg: LibhmkActuation,
+  travelMm: number,
+): LibhmkActuationHd {
+  const maxUm = Math.round(Math.max(0.1, Math.min(4.0, travelMm)) * 1000);
+  const proj = (d: number) =>
+    Math.min(
+      ACT2_LIMITS.MAX_UNITS,
+      Math.floor((Math.max(0, Math.min(255, Math.trunc(d))) * maxUm + 637) / 1275),
+    );
+  const act5um = Math.max(ACT2_LIMITS.MIN_ACT_UNITS, proj(leg.actuationPoint));
+  const rtDown5um = leg.rtDown === 0 ? 0 : Math.max(1, proj(leg.rtDown));
+  const rtUp5um =
+    leg.rtDown === 0 ? 0 : leg.rtUp === 0 ? 0 : Math.max(1, proj(leg.rtUp));
+  return {
+    act5um,
+    rtDown5um,
+    rtUp5um,
+    continuous: Boolean(leg.continuous),
+  };
+}
+
+/**
+ * Projects an ACT2 `0.005 mm` entry back to the closest legacy `0..255` `LibhmkActuation`.
+ * Non-zero `rtDown5um`/`rtUp5um` always clamp to `>= 1` so ultra-fine RT never rounds to 0 (disabled).
+ */
+export function actuationHdToLegacy(
+  hd: LibhmkActuationHd,
+  travelMm: number,
+): LibhmkActuation {
+  const maxF = Math.max(0.1, travelMm);
+  const toU8 = (u5: number) =>
+    Math.min(255, Math.max(0, Math.round((fiveUmToMm(u5) / maxF) * 255)));
+  const actuationPoint = Math.max(1, toU8(hd.act5um));
+  const rtDown = hd.rtDown5um === 0 ? 0 : Math.max(1, toU8(hd.rtDown5um));
+  const rtUp =
+    hd.rtDown5um === 0 ? 0 : hd.rtUp5um === 0 ? 0 : Math.max(1, toU8(hd.rtUp5um));
+  return {
+    actuationPoint,
+    rtDown,
+    rtUp,
+    continuous: Boolean(hd.continuous),
+  };
+}
+
+/**
+ * Encodes a `0xF2` (`CMD_SET_ACTUATION_HD`) Raw HID packet (`<= 64 B`, 1..15 keys).
+ * Layout: `[0xF2, profile, offset, len, len * u32 LE actuation_hd_packed_t]`.
+ */
+export function encodeSetActuationHdRange(
+  profile: number,
+  offset: number,
+  slice: readonly LibhmkActuationHd[],
+): Uint8Array {
+  if (!Number.isInteger(profile) || profile < 0 || profile >= LIBHMK_LIMITS.NUM_PROFILES) {
+    throw new Error(`set_actuation_hd_range profile ${profile} out of range (0..${LIBHMK_LIMITS.NUM_PROFILES})`);
+  }
+  if (
+    slice.length === 0 ||
+    slice.length > ACT2_LIMITS.KEYS_PER_PACKET ||
+    offset < 0 ||
+    offset + slice.length > LIBHMK_LIMITS.NUM_KEYS
+  ) {
+    throw new Error(
+      `set_actuation_hd_range(off=${offset}, len=${slice.length}) out of range`,
+    );
+  }
+  const req = new Uint8Array(4 + slice.length * 4);
+  req[0] = LIBHMK_CMD.SET_ACTUATION_HD;
+  req[1] = profile & 0xff;
+  req[2] = offset & 0xff;
+  req[3] = slice.length & 0xff;
+  for (let i = 0; i < slice.length; i++) {
+    const packed = packActuationHd(slice[i]);
+    const b = 4 + i * 4;
+    req[b] = packed & 0xff;
+    req[b + 1] = (packed >>> 8) & 0xff;
+    req[b + 2] = (packed >>> 16) & 0xff;
+    req[b + 3] = (packed >>> 24) & 0xff;
+  }
+  return req;
+}
+
+/** Returns sorted unique hardware mux channel indices (`0..7`) spanned by `keys`. */
+export function distinctPriorityMuxes(keys: readonly number[]): number[] {
+  const muxes = new Set<number>();
+  for (const k of keys) {
+    if (Number.isInteger(k) && k >= 0 && k < KEY_TO_MUX.length) {
+      muxes.add(KEY_TO_MUX[k]);
+    }
+  }
+  return Array.from(muxes).sort((a, b) => a - b);
+}
+
+/** Counts distinct hardware mux channels spanned by `keys`. */
+export function countPriorityMuxes(keys: readonly number[]): number {
+  return distinctPriorityMuxes(keys).length;
+}
+
+/**
+ * Returns true if `keyIdx` can be added to `keys` without exceeding `PERF_MAX_PRIORITY_KEYS` (8)
+ * or `PERF_MAX_PRIORITY_MUXES` (4 distinct hardware mux channels).
+ */
+export function canAddPriorityKey(keys: readonly number[], keyIdx: number): boolean {
+  if (!Number.isInteger(keyIdx) || keyIdx < 0 || keyIdx >= LIBHMK_LIMITS.NUM_KEYS) {
+    return false;
+  }
+  const clean = sanitizePriorityKeys(keys, false);
+  if (clean.includes(keyIdx)) return true;
+  if (clean.length >= PERF_MAX_PRIORITY_KEYS) return false;
+  const muxes = new Set<number>(clean.map((k) => KEY_TO_MUX[k]));
+  muxes.add(KEY_TO_MUX[keyIdx]);
+  return muxes.size <= PERF_MAX_PRIORITY_MUXES;
+}
+
+/**
+ * Trims `keys` deterministically so it spans at most `PERF_MAX_PRIORITY_MUXES` (4)
+ * distinct hardware muxes and at most `PERF_MAX_PRIORITY_KEYS` (8) keys.
+ */
+export function trimPriorityKeysToMaxMuxes(keys: readonly number[]): number[] {
+  const seenKeys = new Set<number>();
+  const seenMuxes = new Set<number>();
+  const kept: number[] = [];
+  for (const k of keys) {
+    if (!Number.isInteger(k) || k < 0 || k >= LIBHMK_LIMITS.NUM_KEYS) continue;
+    if (seenKeys.has(k)) continue;
+    if (kept.length >= PERF_MAX_PRIORITY_KEYS) break;
+    const m = KEY_TO_MUX[k];
+    if (!seenMuxes.has(m) && seenMuxes.size >= PERF_MAX_PRIORITY_MUXES) {
+      continue;
+    }
+    seenKeys.add(k);
+    seenMuxes.add(m);
+    kept.push(k);
+  }
+  return kept.sort((a, b) => a - b);
+}
+
 /**
  * Sanitizes Hyper-Tachyon priority key indices: unique integers in `0..60`,
- * sorted ascending, capped at `PERF_MAX_PRIORITY_KEYS` (8).
+ * sorted ascending, capped at `PERF_MAX_PRIORITY_KEYS` (8) and (when
+ * `enforceMaxMuxes` is true) at most `PERF_MAX_PRIORITY_MUXES` (4) distinct muxes.
  */
-export function sanitizePriorityKeys(keys: readonly number[]): number[] {
+export function sanitizePriorityKeys(
+  keys: readonly number[],
+  enforceMaxMuxes = true,
+): number[] {
   const seen = new Set<number>();
   for (const k of keys) {
     if (Number.isInteger(k) && k >= 0 && k < LIBHMK_LIMITS.NUM_KEYS) {
       seen.add(k);
     }
   }
-  return Array.from(seen)
-    .sort((a, b) => a - b)
-    .slice(0, PERF_MAX_PRIORITY_KEYS);
+  const sorted = Array.from(seen).sort((a, b) => a - b);
+  if (!enforceMaxMuxes) {
+    return sorted.slice(0, PERF_MAX_PRIORITY_KEYS);
+  }
+  return trimPriorityKeysToMaxMuxes(sorted);
 }
 
 /** Converts priority key indices (`0..60`) to a lossless `u64` `bigint` bitmask. */
 export function keysToPriorityMaskBigInt(keys: readonly number[]): bigint {
   let mask = 0n;
-  for (const k of sanitizePriorityKeys(keys)) {
+  for (const k of sanitizePriorityKeys(keys, false)) {
     mask |= 1n << BigInt(k);
   }
   return mask;
@@ -312,17 +520,25 @@ export function priorityMaskBigIntToKeys(mask: bigint): number[] {
 
 /**
  * Encodes the 16-byte `perf_config_t` wire payload (bytes 1..16 after opcode):
- *   byte 0: `flags` (`u8`, mask `0x03`)
+ *   byte 0: `flags` (`u8`, mask `0x07`: ANTI_TOUCH | HYPER_TACHYON | TOURNAMENT_SAFE)
  *   bytes 1..7: `reserved` (7 zero bytes)
- *   bytes 8..15: `priority_key_mask` (`u64` little-endian bitmask)
+ *   bytes 8..15: `priority_key_mask` (`u64` little-endian bitmask, <= 8 keys & <= 4 distinct muxes)
  */
 export function encodePerfConfigPayload(cfg: LibhmkPerfConfig): Uint8Array {
+  const cleanKeys = sanitizePriorityKeys(cfg.priorityKeys, false);
+  const muxCount = countPriorityMuxes(cleanKeys);
+  if (muxCount > PERF_MAX_PRIORITY_MUXES) {
+    throw new Error(
+      `Priority keys span ${muxCount} distinct hardware muxes (maximum ${PERF_MAX_PRIORITY_MUXES})`,
+    );
+  }
   const out = new Uint8Array(PERF_CONFIG_WIRE_LEN);
   let flags = 0;
   if (cfg.antiTouch) flags |= PERF_FLAGS.ANTI_TOUCH;
   if (cfg.hyperTachyon) flags |= PERF_FLAGS.HYPER_TACHYON;
+  if (cfg.tournamentSafe) flags |= PERF_FLAGS.TOURNAMENT_SAFE;
   out[0] = flags & PERF_FLAGS.MASK;
-  const mask = keysToPriorityMaskBigInt(cfg.priorityKeys);
+  const mask = keysToPriorityMaskBigInt(cleanKeys);
   for (let i = 0; i < 8; i++) {
     out[8 + i] = Number((mask >> BigInt(i * 8)) & 0xffn);
   }
@@ -585,6 +801,7 @@ export interface LibhmkWriteTarget {
   duplicateProfile(dst: number, src: number): Promise<void>;
   setKeymapRange(profile: number, layer: number, offset: number, slice: readonly number[]): Promise<void>;
   setActuationRange(profile: number, offset: number, slice: readonly LibhmkActuation[]): Promise<void>;
+  setActuationHdRange?(profile: number, offset: number, slice: readonly LibhmkActuationHd[]): Promise<void>;
   setAdvancedKeysRange(profile: number, startSlot: number, slots: readonly LibhmkAdvancedKey[]): Promise<void>;
   setMacrosRange(profile: number, startNode: number, nodes: readonly LibhmkMacroNode[]): Promise<void>;
   setGamepadButtonsRange(profile: number, offset: number, slice: readonly number[]): Promise<void>;

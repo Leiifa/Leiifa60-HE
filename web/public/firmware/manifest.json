@@ -11,12 +11,12 @@
     "dfuPid": "0xDF11"
   },
   "custom": {
-    "version": "v2.14",
+    "version": "v2.15",
     "file": "/firmware/mad60he-v2-stage4-rgb-iap.bin",
-    "size": 59626,
-    "pages": 30,
-    "sha256": "5220D116C90D10D6B4B568DD53B6AE57248B55A9E6355B21E57A5C0FBB2624A8",
-    "releaseNotes": "LeiifaMLv2 v2.14 moves the Hall-effect scan loop and DMA ISR into SRAM for zero-jitter timing, uses 16 µs full-fidelity mux settling (97.9–99.9% true full travel on every key at ~4.55 kHz full-board), adds a 3-sample median rest spike killer with silent idle __WFI() sleep, adds toggleable False-Touch Prevention (smooth rest shield vs true 0.10 mm gaming response), and introduces Hyper-Tachyon Priority Keys (12–21 kHz interleaved scanning on up to 8 chosen keys automatically while Tachyon Mode is ON — keeping Static RGB lit for dark rooms)."
+    "size": 78878,
+    "pages": 39,
+    "sha256": "B8ADA195503D3B8142F7E2B72B6375C5476F0750B462A1EF2607AAE7A72C4089",
+    "releaseNotes": "LeiifaMLv2 v2.15 Endgame Edition: true 0.01 mm (0.005 mm wire) high-resolution actuation & Rapid Trigger (zero-wipe ACT2 sidecar + 6-switch SRAM micron LUTs), Endgame DSP v3 (mux-safe drift & crosstalk shield, IQR common-mode rail canceller, NdFeB -0.12%/°C thermal span feedforward, hovered-finger immunity & MagSafe recovery, micron-velocity rebound/top-out guards), zero-IRQ TMR2 USB HS 8 kHz SOF phase-lock with atomic JIT HID coalescing, full 28.5-cycle 28 MHz ADC + 0-WS SRAM TinyUSB/DMA hot path, 3-region Cortex-M4 Hardware MPU, 4x faster Page-0 nibble CRC32 Safe-Boot, 2.9 V PVM Flash brown-out guard, and Tournament-Safe mode."
   },
   "stock": {
     "version": "HE 1.01",

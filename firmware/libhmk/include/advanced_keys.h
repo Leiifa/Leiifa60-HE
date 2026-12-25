@@ -98,6 +98,8 @@ typedef struct {
   uint32_t since;
   // Ticks to wait for an in-progress deferred tap
   uint16_t deferred_tap_ticks;
+  // Total steps executed in current activation (cycle / infinite-loop cap <= 128)
+  uint16_t steps_run;
   // Current macro node
   macro_node_id_t current_node;
   // Number of active keycodes

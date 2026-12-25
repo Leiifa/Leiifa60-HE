@@ -5,7 +5,7 @@
  * accent color, and board finish travel cleanly with backups.
  */
 
-import { LIBHMK_LIMITS } from './constants';
+import { ACT2_LIMITS, LIBHMK_LIMITS, PERF_MAX_PRIORITY_MUXES } from './constants';
 import {
   cloneLibhmkStatus,
   computeDraftDiff,
@@ -16,7 +16,10 @@ import {
   detectCustomReleaseVersion,
   getLibhmkMetadata,
   RGB_BASE_MODES,
+  supportsActuationHd,
+  supportsTournamentSafe,
   type LibhmkActuation,
+  type LibhmkActuationHd,
   type LibhmkAdvancedKey,
   type LibhmkClient,
   type LibhmkGamepadOptions,
@@ -30,8 +33,10 @@ import {
 } from './libhmk';
 import {
   LIBHMK_KC_SP_BOOT,
+  actuationHdFromLegacy,
   changedRanges,
   computeRgbIndicatorsFlags,
+  countPriorityMuxes,
   keysToPriorityMaskBigInt,
   priorityMaskBigIntToKeys,
   sanitizePriorityKeys,
@@ -50,6 +55,14 @@ export interface LibhmkBackupActuation {
   actuation_point: number;
   rt_down: number;
   rt_up: number;
+  continuous: boolean;
+}
+
+/** v2.15+ ACT2 0.005 mm high-resolution actuation backup entry (matching `ActuationHd` in `src/libhmk.rs`). */
+export interface LibhmkBackupActuationHd {
+  act_5um: number;
+  rt_down_5um: number;
+  rt_up_5um: number;
   continuous: boolean;
 }
 
@@ -122,6 +135,7 @@ export interface LibhmkBackupRgbIndicators {
 
 export interface LibhmkProfileBackup {
   actuation: LibhmkBackupActuation[];
+  actuation_hd?: LibhmkBackupActuationHd[] | null;
   keymaps: number[][];
   advanced_keys: LibhmkBackupAdvancedKey[];
   gamepad_buttons: number[];
@@ -132,7 +146,8 @@ export interface LibhmkProfileBackup {
 export interface LibhmkBackupPerfConfig {
   anti_touch: boolean;
   hyper_tachyon: boolean;
-  /** Lossless sorted priority key indices (`0..60`, max 8). */
+  tournament_safe?: boolean;
+  /** Lossless sorted priority key indices (`0..60`, max 8, <= 4 distinct muxes). */
   priority_keys?: number[];
   /** Optional `u64` bitmask (decimal/hex string or integer) for desktop-app interoperability. */
   priority_key_mask?: number | string;
@@ -183,6 +198,27 @@ function fromBackupActuation(a: LibhmkBackupActuation): LibhmkActuation {
     actuationPoint: a.actuation_point,
     rtDown: a.rt_down,
     rtUp: a.rt_up,
+    continuous: Boolean(a.continuous),
+  };
+}
+
+function toBackupActuationHd(a: LibhmkActuationHd): LibhmkBackupActuationHd {
+  return {
+    act_5um: a.act5um,
+    rt_down_5um: a.rtDown5um,
+    rt_up_5um: a.rtUp5um,
+    continuous: Boolean(a.continuous),
+  };
+}
+
+function fromBackupActuationHd(a: LibhmkBackupActuationHd): LibhmkActuationHd {
+  return {
+    act5um: Math.max(
+      ACT2_LIMITS.MIN_ACT_UNITS,
+      Math.min(ACT2_LIMITS.MAX_UNITS, Math.round(a.act_5um)),
+    ),
+    rtDown5um: Math.max(0, Math.min(ACT2_LIMITS.MAX_UNITS, Math.round(a.rt_down_5um))),
+    rtUp5um: Math.max(0, Math.min(ACT2_LIMITS.MAX_UNITS, Math.round(a.rt_up_5um))),
     continuous: Boolean(a.continuous),
   };
 }
@@ -316,11 +352,12 @@ function fromBackupGamepadOptions(g: LibhmkBackupGamepadOptions): LibhmkGamepadO
 }
 
 function toBackupPerfConfig(p: LibhmkPerfConfig): LibhmkBackupPerfConfig {
-  const keys = sanitizePriorityKeys(p.priorityKeys);
+  const keys = sanitizePriorityKeys(p.priorityKeys, true);
   const mask = keysToPriorityMaskBigInt(keys);
   return {
     anti_touch: Boolean(p.antiTouch),
     hyper_tachyon: Boolean(p.hyperTachyon),
+    tournament_safe: Boolean(p.tournamentSafe),
     priority_keys: keys,
     priority_key_mask: mask <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(mask) : mask.toString(10),
   };
@@ -329,10 +366,10 @@ function toBackupPerfConfig(p: LibhmkPerfConfig): LibhmkBackupPerfConfig {
 function fromBackupPerfConfig(p: LibhmkBackupPerfConfig): LibhmkPerfConfig {
   let keys: number[] = [];
   if (Array.isArray(p.priority_keys)) {
-    keys = sanitizePriorityKeys(p.priority_keys);
+    keys = sanitizePriorityKeys(p.priority_keys, true);
   } else if (typeof p.priority_key_mask === 'string' && p.priority_key_mask.trim()) {
     try {
-      keys = priorityMaskBigIntToKeys(BigInt(p.priority_key_mask.trim()));
+      keys = sanitizePriorityKeys(priorityMaskBigIntToKeys(BigInt(p.priority_key_mask.trim())), true);
     } catch {
       keys = [];
     }
@@ -341,11 +378,12 @@ function fromBackupPerfConfig(p: LibhmkBackupPerfConfig): LibhmkPerfConfig {
     Number.isFinite(p.priority_key_mask) &&
     p.priority_key_mask >= 0
   ) {
-    keys = priorityMaskBigIntToKeys(BigInt(Math.trunc(p.priority_key_mask)));
+    keys = sanitizePriorityKeys(priorityMaskBigIntToKeys(BigInt(Math.trunc(p.priority_key_mask))), true);
   }
   return {
     antiTouch: Boolean(p.anti_touch),
     hyperTachyon: Boolean(p.hyper_tachyon),
+    tournamentSafe: Boolean(p.tournament_safe),
     priorityKeys: keys,
   };
 }
@@ -473,6 +511,9 @@ export function buildLibhmkBackupFromProfiles(
   const active = profilesStatus[activeProfile] ?? profilesStatus[0];
   const profiles: LibhmkProfileBackup[] = profilesStatus.map((st) => ({
     actuation: st.actuation.map(toBackupActuation),
+    ...(supportsActuationHd(st)
+      ? { actuation_hd: st.actuationHd!.map(toBackupActuationHd) }
+      : {}),
     keymaps: st.keymaps.map((l) => [...l]),
     advanced_keys: st.advancedKeys.map(toBackupAdvancedKey),
     gamepad_buttons: [...st.gamepadButtons],
@@ -565,6 +606,16 @@ export function parseAndValidateLibhmkBackup(input: string | unknown): LibhmkBac
       if (!Array.isArray(prof?.actuation) || prof.actuation.length !== LIBHMK_LIMITS.NUM_KEYS) {
         errors.push(`profile ${pn} actuation length invalid (expected ${LIBHMK_LIMITS.NUM_KEYS})`);
       }
+      if (prof?.actuation_hd !== undefined && prof?.actuation_hd !== null) {
+        if (
+          !Array.isArray(prof.actuation_hd) ||
+          prof.actuation_hd.length !== LIBHMK_LIMITS.NUM_KEYS
+        ) {
+          errors.push(
+            `profile ${pn} actuation_hd length invalid (expected ${LIBHMK_LIMITS.NUM_KEYS})`,
+          );
+        }
+      }
       if (!Array.isArray(prof?.keymaps) || prof.keymaps.length !== LIBHMK_LIMITS.NUM_LAYERS) {
         errors.push(`profile ${pn} keymaps layer count invalid (expected ${LIBHMK_LIMITS.NUM_LAYERS})`);
       } else {
@@ -636,6 +687,15 @@ export function parseAndValidateLibhmkBackup(input: string | unknown): LibhmkBac
     }
   }
 
+  if (b.perf_config && Array.isArray(b.perf_config.priority_keys)) {
+    const rawMuxCount = countPriorityMuxes(b.perf_config.priority_keys);
+    if (rawMuxCount > PERF_MAX_PRIORITY_MUXES) {
+      warnings.push(
+        `Backup Tachyon 2.0 priority keys span ${rawMuxCount} muxes; restoring will automatically trim to the v2.15 ${PERF_MAX_PRIORITY_MUXES}-mux cap.`,
+      );
+    }
+  }
+
   if (errors.length > 0) {
     return { ok: false, errors, warnings, summary: '', backup: null };
   }
@@ -685,7 +745,8 @@ export function summarizeLibhmkBackup(backup: LibhmkBackup): string {
     rgbDesc = activeFx > 0 ? `${base} + ${activeFx} FX${tachyon}` : `${base}${tachyon}`;
   }
 
-  return `Profile P${backup.active_profile + 1} active (${backup.profiles.length} profiles) · ${rtStr} · ${advStr} · ${macroStr} · RGB: ${rgbDesc}`;
+  const tourneyTag = backup.perf_config?.tournament_safe ? ' · Tournament Safe' : '';
+  return `Profile P${backup.active_profile + 1} active (${backup.profiles.length} profiles) · ${rtStr} · ${advStr} · ${macroStr} · RGB: ${rgbDesc}${tourneyTag}`;
 }
 
 /**
@@ -707,18 +768,40 @@ export function backupProfileToStatus(
   const switchTypes = fallbackStatus?.switchTypes ? [...fallbackStatus.switchTypes] : null;
   const health = fallbackStatus?.health ? { ...fallbackStatus.health } : null;
   const measuredScanHz = fallbackStatus?.measuredScanHz ?? null;
+  const targetSupportsTournament = !fallbackStatus || supportsTournamentSafe(fallbackStatus);
   const perfConfig =
     fallbackStatus?.perfConfig === null
       ? null
       : backup.perf_config
-        ? fromBackupPerfConfig(backup.perf_config)
+        ? (() => {
+            const parsed = fromBackupPerfConfig(backup.perf_config);
+            return {
+              ...parsed,
+              tournamentSafe: targetSupportsTournament ? Boolean(parsed.tournamentSafe) : false,
+            };
+          })()
         : fallbackStatus?.perfConfig
           ? {
               antiTouch: fallbackStatus.perfConfig.antiTouch,
               hyperTachyon: fallbackStatus.perfConfig.hyperTachyon,
+              tournamentSafe: targetSupportsTournament
+                ? Boolean(fallbackStatus.perfConfig.tournamentSafe)
+                : false,
               priorityKeys: [...fallbackStatus.perfConfig.priorityKeys],
             }
           : null;
+  const legacyActuation = prof.actuation.map(fromBackupActuation);
+  let actuationHd: LibhmkActuationHd[] | null | undefined = undefined;
+  if (fallbackStatus?.actuationHd === null) {
+    actuationHd = null;
+  } else if (
+    Array.isArray(prof.actuation_hd) &&
+    prof.actuation_hd.length === LIBHMK_LIMITS.NUM_KEYS
+  ) {
+    actuationHd = prof.actuation_hd.map(fromBackupActuationHd);
+  } else if (supportsActuationHd(fallbackStatus)) {
+    actuationHd = legacyActuation.map((leg) => actuationHdFromLegacy(leg, 3.5));
+  }
   const detected = detectCustomReleaseVersion({
     version,
     rgb,
@@ -727,6 +810,7 @@ export function backupProfileToStatus(
     switchTypes,
     health,
     perfConfig,
+    actuationHd,
   });
   return {
     version,
@@ -736,7 +820,8 @@ export function backupProfileToStatus(
     metadata: getLibhmkMetadata(),
     options: fromBackupOptions(backup.options),
     keymaps: prof.keymaps.map((l) => [...l]),
-    actuation: prof.actuation.map(fromBackupActuation),
+    actuation: legacyActuation,
+    ...(actuationHd !== undefined ? { actuationHd } : {}),
     advancedKeys: prof.advanced_keys.map(fromBackupAdvancedKey),
     macros: (prof.macros ?? backup.macros).map((m) => ({ ...m })),
     gamepadButtons: [...prof.gamepad_buttons],
@@ -794,6 +879,7 @@ export async function readFullBackup(
         keymaps.push(await client.getKeymap(p, l));
       }
       const actuation = await client.getActuationMap(p);
+      const actuationHd = await client.getActuationHdMap(p);
       const advancedKeys = await client.getAdvancedKeys(p);
       const macros = await client.getMacros(p);
       const gamepadButtons = await client.getGamepadButtons(p);
@@ -806,6 +892,7 @@ export async function readFullBackup(
         indicators,
         switchTypes,
         perfConfig,
+        actuationHd,
       });
       profilesStatus.push({
         version: firmwareVersion,
@@ -816,6 +903,7 @@ export async function readFullBackup(
         options: { ...usbOpts },
         keymaps,
         actuation,
+        actuationHd,
         advancedKeys,
         macros,
         gamepadButtons,
@@ -830,6 +918,7 @@ export async function readFullBackup(
           ? {
               antiTouch: perfConfig.antiTouch,
               hyperTachyon: perfConfig.hyperTachyon,
+              tournamentSafe: Boolean(perfConfig.tournamentSafe),
               priorityKeys: [...perfConfig.priorityKeys],
             }
           : null,
@@ -884,6 +973,8 @@ export async function restoreFullBackup(
         for (let l = 0; l < LIBHMK_LIMITS.NUM_LAYERS; l++) {
           keymaps.push(await client.getKeymap(p, l));
         }
+        const actuation = await client.getActuationMap(p);
+        const actuationHd = await client.getActuationHdMap(p);
         const detected = detectCustomReleaseVersion({
           version: firmwareVersion,
           rgb,
@@ -892,6 +983,7 @@ export async function restoreFullBackup(
           switchTypes,
           health,
           perfConfig,
+          actuationHd,
         });
         profiles.push({
           version: firmwareVersion,
@@ -901,7 +993,8 @@ export async function restoreFullBackup(
           metadata: getLibhmkMetadata(),
           options: { ...usbOpts },
           keymaps,
-          actuation: await client.getActuationMap(p),
+          actuation,
+          actuationHd,
           advancedKeys: await client.getAdvancedKeys(p),
           macros: await client.getMacros(p),
           gamepadButtons: await client.getGamepadButtons(p),
@@ -918,6 +1011,7 @@ export async function restoreFullBackup(
             ? {
                 antiTouch: perfConfig.antiTouch,
                 hyperTachyon: perfConfig.hyperTachyon,
+                tournamentSafe: Boolean(perfConfig.tournamentSafe),
                 priorityKeys: [...perfConfig.priorityKeys],
               }
             : null,
@@ -962,6 +1056,7 @@ export async function restoreFullBackup(
           ? {
               antiTouch: curSt.perfConfig.antiTouch,
               hyperTachyon: curSt.perfConfig.hyperTachyon,
+              tournamentSafe: Boolean(curSt.perfConfig.tournamentSafe),
               priorityKeys: [...curSt.perfConfig.priorityKeys],
             }
           : curSt.perfConfig;
@@ -978,6 +1073,9 @@ export async function restoreFullBackup(
             break;
           case 'set_actuation_range':
             await client.setActuationRange(op.profile, op.offset, op.slice);
+            break;
+          case 'set_actuation_hd_range':
+            await client.setActuationHdRange(op.profile, op.offset, op.slice);
             break;
           case 'set_keymap_range':
             await client.setKeymapRange(op.profile, op.layer, op.offset, op.slice);

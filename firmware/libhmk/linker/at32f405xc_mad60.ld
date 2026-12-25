@@ -54,6 +54,7 @@ SECTIONS
     . = ALIGN(4);
     *(.text.Reset_Handler)
     *(.text.mad60_boot_safe*)
+    *(.rodata.mad60_boot_safe*)
     *(.text.SystemInit)
     . = ALIGN(4);
     _page0_boot_end = .;
@@ -62,6 +63,63 @@ SECTIONS
   /* Hard compile-time guarantee that all recovery code fits inside Page 0 (2048 B) */
   ASSERT((_page0_boot_end - _app_start) <= 2048,
          "ERROR: Page-0 boot/fault/CRC32 recovery code exceeded 2 KB Page 0!")
+
+  _siramfunc = LOADADDR(.ramfunc);
+
+  .ramfunc :
+  {
+    . = ALIGN(4);
+    _sramfunc = .;
+    *(.ramfunc)
+    *(.ramfunc*)
+    /* TinyUSB DWC2 + USBD + HID + FIFO hot TX/RX/IRQ path in 0-WS SRAM (zero .pio/libdeps edits!) */
+    *(.text.dcd_int_handler*)
+    *(.text.handle_ep_irq*)
+    *(.text.handle_epin_slave*)
+    *(.text.handle_epout_slave*)
+    *(.text.handle_rxflvl_irq*)
+    *(.text.edpt_schedule_packets*)
+    *(.text.epin_write_tx_fifo*)
+    *(.text.dfifo_write_packet*)
+    *(.text.dfifo_read_packet*)
+    *(.text.dcd_edpt_xfer*)
+    *(.text.tud_int_handler*)
+    *(.text.tud_task_ext*)
+    *(.text.tud_task_event_ready*)
+    *(.text.tud_mounted*)
+    *(.text.tud_suspended*)
+    *(.text.dcd_event_handler*)
+    *(.text.dcd_event_xfer_complete*)
+    *(.text.tud_event_hook_cb*)
+    *(.text.usbd_spin_lock*)
+    *(.text.usbd_spin_unlock*)
+    *(.text.usbd_edpt_busy*)
+    *(.text.usbd_edpt_claim*)
+    *(.text.tu_edpt_claim*)
+    *(.text.usbd_edpt_xfer*)
+    *(.text.tud_hid_n_ready*)
+    *(.text.tud_hid_n_report*)
+    *(.text.hidd_xfer_cb*)
+    *(.text.tud_hid_report_complete_cb*)
+    *(.text.tud_hid_report_failed_cb*)
+    *(.text.tud_hid_set_report_cb*)
+    *(.text.tu_fifo_write*)
+    *(.text.tu_fifo_read*)
+    *(.text.tu_fifo_empty*)
+    *(.text._tu_fifo_write_n*)
+    *(.text._tu_fifo_read_n*)
+    *(.text._tu_fifo_peek*)
+    *(.text._ff_push*)
+    *(.text._ff_pull*)
+    *(.text.memcpy)
+    . = ALIGN(4);
+    _eramfunc = .;
+    . = ALIGN(4096);
+    _eramfunc_mpu = .;
+  } >RAM AT> FLASH
+
+  ASSERT((_eramfunc_mpu - _sramfunc) <= 32768,
+         "ERROR: .ramfunc exceeded 32 KB Cortex-M4 MPU Region 1!")
 
   .text :
   {
@@ -117,18 +175,6 @@ SECTIONS
     PROVIDE_HIDDEN (__fini_array_end = .);
   } >FLASH
 
-  _siramfunc = LOADADDR(.ramfunc);
-
-  .ramfunc :
-  {
-    . = ALIGN(4);
-    _sramfunc = .;
-    *(.ramfunc)
-    *(.ramfunc*)
-    . = ALIGN(4);
-    _eramfunc = .;
-  } >RAM AT> FLASH
-
   _sidata = LOADADDR(.data);
 
   .data :
@@ -152,6 +198,9 @@ SECTIONS
     . = ALIGN(4);
     _ebss = .;
     __bss_end__ = _ebss;
+    . = ALIGN(32);
+    _stack_guard_start = .;
+    . = . + 32;
   } >RAM
 
   ._user_heap_stack :

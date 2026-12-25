@@ -9,7 +9,7 @@
  * - `'bootloader'` — DuckBread IAP Bootloader (373B:210D) recovery preview
  */
 
-import { LIBHMK_LIMITS, RGB_IND_FLAGS, type ConnectableMode } from './constants';
+import { HEALTH_FEAT_FLAGS, LIBHMK_LIMITS, RGB_IND_FLAGS, type ConnectableMode } from './constants';
 import {
   backupProfileToStatus,
   buildLibhmkBackupFromProfiles,
@@ -19,13 +19,14 @@ import {
 import { cloneAdvancedKey, cloneLibhmkStatus } from './draft';
 import {
   detectCustomReleaseVersion,
-  distToMmFor,
   getLibhmkMetadata,
   mmToDistFor,
   type AnalogKeySample,
   type BoardHealth,
+  type BoardHealthExt,
   type BoardHealthMeasurement,
   type LibhmkActuation,
+  type LibhmkActuationHd,
   type LibhmkAdvancedKey,
   type LibhmkGamepadOptions,
   type LibhmkKeyCalInfo,
@@ -39,7 +40,11 @@ import {
   type RgbColor,
 } from './libhmk';
 import {
+  actuationHdFromLegacy,
+  actuationHdToLegacy,
   computeRgbIndicatorsFlags,
+  countPriorityMuxes,
+  mmToFiveUm,
   rgbPresetConfig,
   sanitizePriorityKeys,
   sanitizeSwitchType,
@@ -270,7 +275,38 @@ function makeEmptyMacros(): LibhmkMacroNode[] {
   }));
 }
 
-function makeDefaultDemoHealth(frameSeq = 124_800): BoardHealth {
+function makeDefaultDemoHealthExt(
+  activePrioMuxes = 3,
+  tournamentActive = false,
+): BoardHealthExt {
+  let flags =
+    HEALTH_FEAT_FLAGS.ACT2_HD |
+    HEALTH_FEAT_FLAGS.SOF_PHASE_LOCK |
+    HEALTH_FEAT_FLAGS.PVM_2V9_GUARD |
+    HEALTH_FEAT_FLAGS.TOURNAMENT_SAFE_AVAIL |
+    HEALTH_FEAT_FLAGS.MUX_BLEED_SHIELD |
+    HEALTH_FEAT_FLAGS.WL_DEBOUNCE |
+    HEALTH_FEAT_FLAGS.SOF_LOCKED_NOW;
+  if (tournamentActive) flags |= HEALTH_FEAT_FLAGS.TOURNAMENT_ACTIVE;
+  return {
+    scanToUsbUs: 18,
+    sofJitterUsX10: 6,
+    minVddaMv: 3294,
+    wlEraseCount: 42,
+    pvmBrownoutCount: 0,
+    fwFeatureFlags: flags,
+    activePrioMuxes,
+    vddaScaleQ15: 32768,
+    thermalSpanPpm: -240,
+    reservedExt: 0,
+  };
+}
+
+function makeDefaultDemoHealth(
+  frameSeq = 124_800,
+  activePrioMuxes = 3,
+  tournamentActive = false,
+): BoardHealth {
   return {
     vddaMv: 3308,
     pb0Adc: 2485,
@@ -278,22 +314,45 @@ function makeDefaultDemoHealth(frameSeq = 124_800): BoardHealth {
     tempDeciC: 358,
     sysclkMhz: 168,
     brownoutActive: false,
-    fwMinor: 14,
+    fwMinor: 15,
     frameSeq,
+    ext: makeDefaultDemoHealthExt(activePrioMuxes, tournamentActive),
   };
+}
+
+function makeDemoActPair(
+  actMm: number,
+  rtDownMm: number,
+  rtUpMm: number,
+  continuous: boolean,
+  travelMm = 3.5,
+): { leg: LibhmkActuation; hd: LibhmkActuationHd } {
+  const hd: LibhmkActuationHd = {
+    act5um: Math.max(2, mmToFiveUm(actMm, travelMm)),
+    rtDown5um: rtDownMm > 0 ? Math.max(1, mmToFiveUm(rtDownMm, travelMm)) : 0,
+    rtUp5um: rtDownMm > 0 && rtUpMm > 0 ? Math.max(1, mmToFiveUm(rtUpMm, travelMm)) : 0,
+    continuous,
+  };
+  return { leg: actuationHdToLegacy(hd, travelMm), hd };
 }
 
 function buildDemoProfileStatus(profileIndex: number): LibhmkStatus {
   const profile = Math.max(0, Math.min(3, profileIndex));
-  // Real Custom v2.11 hardware reports libhmk HID protocol 0x0108 ('v1.08') on CMD 0x00
+  // Real Custom v2.15 hardware reports libhmk HID protocol 0x0108 ('v1.08') on CMD 0x00
   const version = 0x0108;
   const DEFAULT_TRAVEL_MM = 3.5;
+  const defaultPair = makeDemoActPair(1.6, 0, 0, false, DEFAULT_TRAVEL_MM);
   const actuation: LibhmkActuation[] = Array.from({ length: LIBHMK_LIMITS.NUM_KEYS }, () => ({
-    actuationPoint: mmToDistFor(1.6, DEFAULT_TRAVEL_MM),
-    rtDown: 0,
-    rtUp: 0,
-    continuous: false,
+    ...defaultPair.leg,
   }));
+  const actuationHd: LibhmkActuationHd[] = Array.from({ length: LIBHMK_LIMITS.NUM_KEYS }, () => ({
+    ...defaultPair.hd,
+  }));
+  const setActMm = (k: number, actMm: number, rtDownMm: number, rtUpMm: number, continuous: boolean) => {
+    const pair = makeDemoActPair(actMm, rtDownMm, rtUpMm, continuous, DEFAULT_TRAVEL_MM);
+    actuation[k] = pair.leg;
+    actuationHd[k] = pair.hd;
+  };
   const advancedKeys = makeEmptyAdvancedKeys();
   const macros = makeEmptyMacros();
   const gamepadButtons = new Array<number>(LIBHMK_LIMITS.NUM_KEYS).fill(0);
@@ -350,12 +409,7 @@ function buildDemoProfileStatus(profileIndex: number): LibhmkStatus {
   if (profile === 0) {
     // P1: Esports FPS (Rapid Trigger + Rappy Snappy)
     for (const k of fpsKeys) {
-      actuation[k] = {
-        actuationPoint: mmToDistFor(0.4, DEFAULT_TRAVEL_MM),
-        rtDown: mmToDistFor(0.15, DEFAULT_TRAVEL_MM),
-        rtUp: mmToDistFor(0.15, DEFAULT_TRAVEL_MM),
-        continuous: true,
-      };
+      setActMm(k, 0.4, 0.15, 0.15, true);
       rgbPerKey[k] = { r: 0xf3, g: 0xd6, b: 0x60 };
     }
     advancedKeys[0] = {
@@ -366,12 +420,7 @@ function buildDemoProfileStatus(profileIndex: number): LibhmkStatus {
   } else if (profile === 1) {
     // P2: Tachyon Tournament
     for (const k of fpsKeys) {
-      actuation[k] = {
-        actuationPoint: mmToDistFor(0.3, DEFAULT_TRAVEL_MM),
-        rtDown: mmToDistFor(0.1, DEFAULT_TRAVEL_MM),
-        rtUp: mmToDistFor(0.1, DEFAULT_TRAVEL_MM),
-        continuous: true,
-      };
+      setActMm(k, 0.3, 0.1, 0.1, true);
     }
     rgb = {
       brightness: 140,
@@ -392,12 +441,7 @@ function buildDemoProfileStatus(profileIndex: number): LibhmkStatus {
   } else if (profile === 2) {
     // P3: Typing Studio
     for (let k = 0; k < LIBHMK_LIMITS.NUM_KEYS; k++) {
-      actuation[k] = {
-        actuationPoint: mmToDistFor(2.0, DEFAULT_TRAVEL_MM),
-        rtDown: 0,
-        rtUp: 0,
-        continuous: false,
-      };
+      setActMm(k, 2.0, 0, 0, false);
     }
     highPollingRateEnabled = false;
     rgb = {
@@ -429,12 +473,7 @@ function buildDemoProfileStatus(profileIndex: number): LibhmkStatus {
     // P4: Analog Racing / XInput
     xinputEnabled = true;
     for (const k of wasdKeys) {
-      actuation[k] = {
-        actuationPoint: mmToDistFor(0.8, DEFAULT_TRAVEL_MM),
-        rtDown: mmToDistFor(0.2, DEFAULT_TRAVEL_MM),
-        rtUp: mmToDistFor(0.2, DEFAULT_TRAVEL_MM),
-        continuous: false,
-      };
+      setActMm(k, 0.8, 0.2, 0.2, false);
     }
     gamepadButtons[16] = 16; // W -> L-Stick Up
     gamepadButtons[30] = 17; // S -> L-Stick Down
@@ -467,15 +506,19 @@ function buildDemoProfileStatus(profileIndex: number): LibhmkStatus {
   const indicators = defaultIndicators();
   const keyCal = makeDefaultKeyCal();
   const switchTypes = new Array<number>(LIBHMK_LIMITS.NUM_KEYS).fill(LIBHMK_LIMITS.SWITCH_TYPE_DEFAULT);
-  const health = makeDefaultDemoHealth();
   const perfConfig: LibhmkPerfConfig =
     profile === 0
-      ? { antiTouch: false, hyperTachyon: true, priorityKeys: [16, 29, 30, 31] }
+      ? { antiTouch: false, hyperTachyon: true, tournamentSafe: false, priorityKeys: [16, 29, 30, 31] }
       : profile === 1
-        ? { antiTouch: false, hyperTachyon: true, priorityKeys: [37, 39] }
+        ? { antiTouch: false, hyperTachyon: true, tournamentSafe: false, priorityKeys: [37, 39] }
         : profile === 2
-          ? { antiTouch: true, hyperTachyon: false, priorityKeys: [] }
-          : { antiTouch: false, hyperTachyon: false, priorityKeys: [16, 29, 30, 31] };
+          ? { antiTouch: true, hyperTachyon: false, tournamentSafe: false, priorityKeys: [] }
+          : { antiTouch: false, hyperTachyon: false, tournamentSafe: false, priorityKeys: [16, 29, 30, 31] };
+  const health = makeDefaultDemoHealth(
+    124_800,
+    perfConfig.hyperTachyon ? countPriorityMuxes(perfConfig.priorityKeys) : 0,
+    Boolean(perfConfig.tournamentSafe),
+  );
   const detected = detectCustomReleaseVersion({
     version,
     rgb,
@@ -484,6 +527,7 @@ function buildDemoProfileStatus(profileIndex: number): LibhmkStatus {
     switchTypes,
     health,
     perfConfig,
+    actuationHd,
   });
 
   return {
@@ -499,6 +543,7 @@ function buildDemoProfileStatus(profileIndex: number): LibhmkStatus {
     },
     keymaps: makeDefaultKeymaps(),
     actuation,
+    actuationHd,
     advancedKeys,
     macros,
     gamepadButtons,
@@ -510,7 +555,7 @@ function buildDemoProfileStatus(profileIndex: number): LibhmkStatus {
     keyCal,
     switchTypes,
     health,
-    measuredScanHz: 8028,
+    measuredScanHz: 5245,
     perfConfig,
   };
 }
@@ -592,7 +637,7 @@ export class DemoController implements LibhmkWriteTarget {
   getState(): DemoModeState {
     const productName =
       this.mode === 'custom'
-        ? 'MAD60 HE V2 · LeiifaMLv2 v2.14 (Demo)'
+        ? 'MAD60 HE V2 · LeiifaMLv2 v2.15 (Demo)'
         : this.mode === 'stock'
           ? 'MAD60 HE V2 · Stock HE 1.01 (Demo)'
           : 'DuckBread IAP Bootloader 373B:210D (Demo)';
@@ -662,12 +707,15 @@ export class DemoController implements LibhmkWriteTarget {
         : null;
       p.keyCal = cur.keyCal ? cur.keyCal.map((c) => ({ ...c })) : null;
       p.switchTypes = cur.switchTypes ? [...cur.switchTypes] : null;
-      p.health = cur.health ? { ...cur.health } : null;
+      p.health = cur.health
+        ? { ...cur.health, ...(cur.health.ext ? { ext: { ...cur.health.ext } } : {}) }
+        : null;
       p.measuredScanHz = cur.measuredScanHz ?? null;
       p.perfConfig = cur.perfConfig
         ? {
             antiTouch: cur.perfConfig.antiTouch,
             hyperTachyon: cur.perfConfig.hyperTachyon,
+            tournamentSafe: Boolean(cur.perfConfig.tournamentSafe),
             priorityKeys: [...cur.perfConfig.priorityKeys],
           }
         : null;
@@ -696,13 +744,19 @@ export class DemoController implements LibhmkWriteTarget {
       ? [...this.profiles[this.customProfile].switchTypes!]
       : null;
     fresh.health = this.profiles[this.customProfile].health
-      ? { ...this.profiles[this.customProfile].health! }
+      ? {
+          ...this.profiles[this.customProfile].health!,
+          ...(this.profiles[this.customProfile].health!.ext
+            ? { ext: { ...this.profiles[this.customProfile].health!.ext! } }
+            : {}),
+        }
       : null;
     fresh.measuredScanHz = this.profiles[this.customProfile].measuredScanHz ?? null;
     fresh.perfConfig = this.profiles[this.customProfile].perfConfig
       ? {
           antiTouch: this.profiles[this.customProfile].perfConfig!.antiTouch,
           hyperTachyon: this.profiles[this.customProfile].perfConfig!.hyperTachyon,
+          tournamentSafe: Boolean(this.profiles[this.customProfile].perfConfig!.tournamentSafe),
           priorityKeys: [...this.profiles[this.customProfile].perfConfig!.priorityKeys],
         }
       : null;
@@ -749,6 +803,26 @@ export class DemoController implements LibhmkWriteTarget {
     if (!p) return;
     for (let i = 0; i < slice.length; i++) {
       p.actuation[offset + i] = { ...slice[i] };
+      if (p.actuationHd) {
+        p.actuationHd[offset + i] = actuationHdFromLegacy(slice[i], 3.5);
+      }
+    }
+    this.emitState();
+  }
+
+  async setActuationHdRange(
+    profile: number,
+    offset: number,
+    slice: readonly LibhmkActuationHd[],
+  ): Promise<void> {
+    const p = this.profiles[profile];
+    if (!p) return;
+    if (!p.actuationHd) {
+      p.actuationHd = p.actuation.map((a) => actuationHdFromLegacy(a, 3.5));
+    }
+    for (let i = 0; i < slice.length; i++) {
+      p.actuationHd[offset + i] = { ...slice[i] };
+      p.actuation[offset + i] = actuationHdToLegacy(slice[i], 3.5);
     }
     this.emitState();
   }
@@ -876,17 +950,30 @@ export class DemoController implements LibhmkWriteTarget {
       ? {
           antiTouch: cur.antiTouch,
           hyperTachyon: cur.hyperTachyon,
+          tournamentSafe: Boolean(cur.tournamentSafe),
           priorityKeys: [...cur.priorityKeys],
         }
       : null;
   }
 
   async setPerfConfig(cfg: LibhmkPerfConfig): Promise<void> {
+    const cleanKeys = sanitizePriorityKeys(cfg.priorityKeys, true);
+    const tourney = Boolean(cfg.tournamentSafe);
     this.profiles[this.customProfile].perfConfig = {
       antiTouch: Boolean(cfg.antiTouch),
       hyperTachyon: Boolean(cfg.hyperTachyon),
-      priorityKeys: sanitizePriorityKeys(cfg.priorityKeys),
+      tournamentSafe: tourney,
+      priorityKeys: cleanKeys,
     };
+    const h = this.profiles[this.customProfile].health;
+    if (h?.ext) {
+      h.ext.activePrioMuxes = cfg.hyperTachyon ? countPriorityMuxes(cleanKeys) : 0;
+      if (tourney) {
+        h.ext.fwFeatureFlags |= HEALTH_FEAT_FLAGS.TOURNAMENT_ACTIVE;
+      } else {
+        h.ext.fwFeatureFlags &= ~HEALTH_FEAT_FLAGS.TOURNAMENT_ACTIVE;
+      }
+    }
     this.syncGlobalAcrossProfiles();
     this.emitState();
   }
@@ -894,7 +981,7 @@ export class DemoController implements LibhmkWriteTarget {
   /** Simulates `0xEE` (`CMD_GET_HEALTH`) single-shot telemetry read in Demo Mode. */
   async getHealth(): Promise<BoardHealth | null> {
     const cur = this.profiles[this.customProfile].health;
-    return cur ? { ...cur } : null;
+    return cur ? { ...cur, ...(cur.ext ? { ext: { ...cur.ext } } : {}) } : null;
   }
 
   /** Simulates `0xEE` 2-sample Board Health & live scan Hz measurement in Demo Mode. */
@@ -902,12 +989,19 @@ export class DemoController implements LibhmkWriteTarget {
     const clampedMs = Math.max(50, Math.min(2000, Math.round(windowMs)));
     await new Promise<void>((resolve) => setTimeout(resolve, Math.min(clampedMs, 180)));
     this.demoHealthTick += 1;
-    const prev = this.profiles[this.customProfile].health ?? makeDefaultDemoHealth();
-    // Subtle deterministic oscillation around 35.8 °C, 3308 mV, ~3015 Hz
+    const curProfile = this.profiles[this.customProfile];
+    const prev = curProfile.health ?? makeDefaultDemoHealth();
+    const perf = curProfile.perfConfig;
     const tempOffset = [0, 1, 2, 1, 0, -1][this.demoHealthTick % 6];
     const mvOffset = [0, -2, 2, 4, -3, 1][this.demoHealthTick % 6];
     const hzOffset = [0, 4, -3, 6, -5, 2][this.demoHealthTick % 6];
-    const scanHz = 8028 + hzOffset;
+    const scanHz = 5245 + hzOffset;
+    const activeMuxes = perf?.hyperTachyon ? countPriorityMuxes(perf.priorityKeys) : 0;
+    const nextExt = makeDefaultDemoHealthExt(activeMuxes, Boolean(perf?.tournamentSafe));
+    nextExt.scanToUsbUs = 18 + (this.demoHealthTick % 3);
+    nextExt.sofJitterUsX10 = 5 + (this.demoHealthTick % 3);
+    nextExt.minVddaMv = Math.min(prev.ext?.minVddaMv ?? 3294, 3308 + mvOffset);
+    nextExt.wlEraseCount = prev.ext?.wlEraseCount ?? 42;
     const nextHealth: BoardHealth = {
       vddaMv: 3308 + mvOffset,
       pb0Adc: 2485,
@@ -915,14 +1009,15 @@ export class DemoController implements LibhmkWriteTarget {
       tempDeciC: 358 + tempOffset,
       sysclkMhz: 168,
       brownoutActive: false,
-      fwMinor: 14,
+      fwMinor: 15,
       frameSeq: (prev.frameSeq + Math.round(scanHz * (clampedMs / 1000))) >>> 0,
+      ext: nextExt,
     };
-    this.profiles[this.customProfile].health = nextHealth;
-    this.profiles[this.customProfile].measuredScanHz = scanHz;
+    curProfile.health = nextHealth;
+    curProfile.measuredScanHz = scanHz;
     this.syncGlobalAcrossProfiles();
     this.emitState();
-    return { health: { ...nextHealth }, scanHz };
+    return { health: { ...nextHealth, ext: { ...nextExt } }, scanHz };
   }
 
   async applyRgbPreset(presetId: number): Promise<void> {
@@ -1081,11 +1176,12 @@ export class DemoController implements LibhmkWriteTarget {
     this.targetDepthMm.fill(0);
   }
 
-  /** Returns the current 61-key analog sample frame immediately. */
+  /** Returns the current 61-key analog sample frame immediately (with v2.15 1 um `distanceUm`). */
   getAnalogSnapshot(travelMm = 3.5): AnalogKeySample[] {
     const samples: AnalogKeySample[] = new Array(LIBHMK_LIMITS.NUM_KEYS);
     for (let i = 0; i < LIBHMK_LIMITS.NUM_KEYS; i++) {
       const mm = Math.min(travelMm, Math.max(0, this.currentDepthMm[i]));
+      const distanceUm = Math.round(mm * 1000);
       const distance = mmToDistFor(mm, travelMm);
       // Realistic Hall sensor curve: resting ~2100 ADC, bottomed ~880 ADC
       const adc = Math.round(2100 - (distance / 255) * 1220);
@@ -1093,7 +1189,8 @@ export class DemoController implements LibhmkWriteTarget {
         keyIndex: i,
         adc,
         distance,
-        mm: distToMmFor(distance, travelMm),
+        mm: distanceUm / 1000,
+        distanceUm,
       };
     }
     return samples;

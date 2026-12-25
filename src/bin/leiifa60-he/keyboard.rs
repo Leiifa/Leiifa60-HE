@@ -470,6 +470,9 @@ fn key(
     adv_hl: bool,
     cx: &mut Context<Leiifa>,
 ) -> impl IntoElement {
+    let is_libhmk = app.conn.usb_mode == madctl::iap::UsbMode::CustomLibhmk;
+    let prio_key_on = is_libhmk
+        && app.libhmk.as_ref().and_then(|st| st.perf_config).is_some_and(|pc| pc.has_priority_key(led_idx));
     let sel = app.selected.contains(&i) || adv_hl;
     let kb_focused = app.focus_area == Some(crate::FocusArea::Keyboard) && app.kb_focus_key == Some(i);
     let mut side: Hsla = rgb(look.key_side).into();
@@ -487,23 +490,23 @@ fn key(
     let main_fs = keycap_font_size(&main_lbl, main_remapped, k.width);
     let mut center: AnyElement = div().text_size(px(main_fs * scale)).child(main_lbl.clone()).into_any_element();
     let d = app.draft();
-    let is_libhmk = app.conn.usb_mode == madctl::iap::UsbMode::CustomLibhmk;
 
     if is_libhmk && app.page != Page::Lighting {
         let li = led_idx;
         if app.page == Page::Quick {
             quick_corner = true;
             if let Some(st) = app.libhmk.as_ref() {
-                if let Some(a) = st.actuation.get(li).copied() {
-                    corner = Some(format!("{:.2}", madctl::libhmk::display_mm_for(a.actuation_point, app.libhmk_key_travel(li))));
-                    if a.rt_down > 0 {
-                        let tint = if a.continuous {
+                if li < madctl::libhmk::NUM_KEYS {
+                    corner = Some(format!("{:.2}", st.key_actuation_mm(li, app.libhmk_key_travel(li))));
+                    if st.key_rt_enabled(li) {
+                        let cont = st.key_rt_continuous(li);
+                        let tint = if cont {
                             if app.white { 0x14b8a626 } else { 0x14b8a638 }
                         } else {
                             accent_alpha(if app.white { 0x22 } else { 0x32 })
                         };
                         top = top.blend(rgba(tint).into());
-                        rt_bar_color = Some(if a.continuous { 0x14b8a6 } else { accent() });
+                        rt_bar_color = Some(if cont { 0x14b8a6 } else { accent() });
                         rt_corner_bold = true;
                     }
                 }
@@ -521,9 +524,18 @@ fn key(
                         AdvancedKeyData::None => "",
                     })
                 }).filter(|s| !s.is_empty());
+                if prio_key_on && st.perf_config.is_some_and(|pc| pc.hyper_tachyon) {
+                    if adv_badge.is_none() {
+                        adv_badge = Some("T2");
+                    }
+                    if rt_bar_color.is_none() {
+                        rt_bar_color = Some(OK);
+                    }
+                }
             }
-            if let Some(raw_d) = app.live.as_ref().and_then(|l| l.get(i)).map(|k| k.status).filter(|d| *d > 5) {
-                let frac = (raw_d as f32 / 255.0).clamp(0.0, 1.0);
+            let depth_mm = app.libhmk_live_mm(li, i);
+            if depth_mm > 0.05 {
+                let frac = (depth_mm / app.libhmk_key_travel(li).max(0.5)).clamp(0.0, 1.0);
                 live_press = Some(frac);
                 let mut c: Hsla = rgb(accent()).into();
                 c.a = if app.white { 0.18 + 0.42 * frac } else { 0.16 + 0.32 * frac };
@@ -533,10 +545,10 @@ fn key(
                 center = div().pt(px(4.5 * scale)).text_size(px(main_fs * scale)).when(main_remapped, |e| e.font_weight(FontWeight::SEMIBOLD)).child(main_lbl.clone()).into_any_element();
             }
         } else if app.page == Page::Rapid {
-            if let Some(a) = app.libhmk.as_ref().and_then(|st| st.actuation.get(li).copied()) {
-                if a.rt_down > 0 {
+            if let Some(st) = app.libhmk.as_ref() && li < madctl::libhmk::NUM_KEYS {
+                if st.key_rt_enabled(li) {
                     top = top.blend(rgba(accent_alpha(if app.white { 0x30 } else { 0x42 })).into());
-                    rt_bar_color = Some(if a.continuous { 0x14b8a6 } else { accent() });
+                    rt_bar_color = Some(if st.key_rt_continuous(li) { 0x14b8a6 } else { accent() });
                     rt_corner_bold = true;
                     corner = crate::libhmk_ui::keyboard_key_badge(app, li);
                 } else {
@@ -578,12 +590,18 @@ fn key(
                 corner = Some(badge);
             }
         }
-        if app.page == Page::Actuation
-            && let Some(raw_d) = app.live.as_ref().and_then(|l| l.get(i)).map(|k| k.status).filter(|d| *d > 5)
-        {
-            let mut c: Hsla = rgb(accent()).into();
-            c.a = (raw_d as f32 / 255.0).clamp(0.25, 0.9);
-            top = top.blend(c);
+        if app.page == Page::Actuation {
+            if prio_key_on {
+                top = top.blend(rgba(accent_alpha(if app.white { 0x1e } else { 0x2c })).into());
+                rt_bar_color = Some(if app.libhmk.as_ref().and_then(|st| st.perf_config).is_some_and(|pc| pc.hyper_tachyon) { OK } else { accent() });
+                adv_badge = Some("T2");
+            }
+            let depth_mm = app.libhmk_live_mm(li, i);
+            if depth_mm > 0.05 {
+                let mut c: Hsla = rgb(accent()).into();
+                c.a = (depth_mm / app.libhmk_key_travel(li).max(0.5)).clamp(0.25, 0.9);
+                top = top.blend(c);
+            }
         }
         if app.page == Page::Switch {
             if let Some(c) = switch_tint(app.libhmk_key_switch_type(li)) {

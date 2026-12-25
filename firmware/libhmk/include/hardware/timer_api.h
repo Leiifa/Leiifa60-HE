@@ -35,6 +35,18 @@ void timer_init(void);
  */
 uint32_t timer_read(void);
 
+#if defined(__arm__)
+extern volatile uint32_t timer_ms_counter;
+
+__attribute__((always_inline)) static inline uint32_t timer_read_fast(void) {
+  return timer_ms_counter;
+}
+#else
+__attribute__((always_inline)) static inline uint32_t timer_read_fast(void) {
+  return timer_read();
+}
+#endif
+
 /**
  * @brief Get the elapsed time since a given time
  *
@@ -44,7 +56,7 @@ uint32_t timer_read(void);
  */
 __attribute__((always_inline)) static inline uint32_t
 timer_elapsed(uint32_t since) {
-  return timer_read() - since;
+  return timer_read_fast() - since;
 }
 
 /**

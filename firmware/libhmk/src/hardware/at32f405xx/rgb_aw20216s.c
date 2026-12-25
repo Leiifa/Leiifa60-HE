@@ -361,7 +361,10 @@ bool rgb_hw_is_busy(void) {
   return dma_busy || (wake_state != AW_WAKE_IDLE);
 }
 
-bool rgb_hw_dma_in_flight(void) {
+HMK_RAMFUNC bool rgb_hw_dma_in_flight(void) {
+  if (__builtin_expect(!dma_busy && wake_state == AW_WAKE_IDLE, 1)) {
+    return false;
+  }
   rgb_hw_poll_dma();
   return dma_busy;
 }

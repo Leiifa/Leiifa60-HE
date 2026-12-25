@@ -1,19 +1,30 @@
 import { useMemo } from 'react';
 import { KEYS_61, KEY_COUNT } from '@/layout/keys61';
 import {
+  PERF_MAX_PRIORITY_MUXES,
   RGB_BASE_MODES,
   RGB_PRESET_NAMES,
-  displayMmFor,
+  actuationHdToLegacy,
+  canAddPriorityKey,
   estimateHyperTachyonRates,
+  getKeyActuationMm,
+  getKeyRtDownMm,
+  getKeyRtUpMm,
+  isKeyRtContinuous,
+  isKeyRtEnabled,
   mmToDistFor,
+  mmToFiveUm,
+  supportsTournamentSafe,
   type LibhmkStatus,
 } from '@/hid';
+import { HELP_POPOVERS } from '@/data/helpContent';
 import { useStudio, useTelemetry } from '@/state/studioStore';
 import { Keyboard61, type KeyVisualMeta } from './Keyboard61';
 import {
   Button,
   CapsLabel,
   Card,
+  HelpDot,
   InfoBox,
   SpecRow,
   StatusPill,
@@ -30,6 +41,34 @@ interface QuickPreset {
   matches: (draft: LibhmkStatus, travelByKey: readonly number[]) => boolean;
 }
 
+function setKeyActSpec(
+  d: LibhmkStatus,
+  index: number,
+  travel: number,
+  actMm: number,
+  rtMm: number,
+  continuous: boolean,
+): void {
+  if (d.actuationHd) {
+    const rt5 = rtMm > 0 ? Math.max(1, mmToFiveUm(rtMm, travel)) : 0;
+    d.actuationHd[index] = {
+      act5um: Math.max(2, mmToFiveUm(actMm, travel)),
+      rtDown5um: rt5,
+      rtUp5um: rt5,
+      continuous: rt5 > 0 && continuous,
+    };
+    d.actuation[index] = actuationHdToLegacy(d.actuationHd[index], travel);
+  } else {
+    const rt = rtMm > 0 ? mmToDistFor(rtMm, travel) : 0;
+    d.actuation[index] = {
+      actuationPoint: mmToDistFor(actMm, travel),
+      rtDown: rt,
+      rtUp: rt,
+      continuous: rt > 0 && continuous,
+    };
+  }
+}
+
 function keyMatchesSpec(
   draft: LibhmkStatus,
   index: number,
@@ -38,6 +77,17 @@ function keyMatchesSpec(
   rtMm: number,
   continuous: boolean,
 ): boolean {
+  if (draft.actuationHd?.[index]) {
+    const hd = draft.actuationHd[index];
+    const expectedAct = Math.max(2, mmToFiveUm(actMm, travel));
+    const expectedRt = rtMm > 0 ? Math.max(1, mmToFiveUm(rtMm, travel)) : 0;
+    return (
+      Math.abs(hd.act5um - expectedAct) <= 1 &&
+      Math.abs(hd.rtDown5um - expectedRt) <= 1 &&
+      Math.abs(hd.rtUp5um - expectedRt) <= 1 &&
+      hd.continuous === continuous
+    );
+  }
   const a = draft.actuation[index];
   if (!a) return false;
   const expectedAct = mmToDistFor(actMm, travel);
@@ -59,20 +109,9 @@ const QUICK_PRESETS: readonly QuickPreset[] = [
       for (let i = 0; i < KEY_COUNT; i++) {
         const t = travel[i] ?? 3.5;
         if (WASD_SET.has(i)) {
-          const rt = mmToDistFor(0.15, t);
-          d.actuation[i] = {
-            actuationPoint: mmToDistFor(0.4, t),
-            rtDown: rt,
-            rtUp: rt,
-            continuous: true,
-          };
+          setKeyActSpec(d, i, t, 0.4, 0.15, true);
         } else {
-          d.actuation[i] = {
-            actuationPoint: mmToDistFor(1.2, t),
-            rtDown: 0,
-            rtUp: 0,
-            continuous: false,
-          };
+          setKeyActSpec(d, i, t, 1.2, 0, false);
         }
       }
     },
@@ -93,14 +132,7 @@ const QUICK_PRESETS: readonly QuickPreset[] = [
     spec: 'All 61 · 0.50 mm · CRT 0.20 mm',
     apply: (d, travel) => {
       for (let i = 0; i < KEY_COUNT; i++) {
-        const t = travel[i] ?? 3.5;
-        const rt = mmToDistFor(0.2, t);
-        d.actuation[i] = {
-          actuationPoint: mmToDistFor(0.5, t),
-          rtDown: rt,
-          rtUp: rt,
-          continuous: true,
-        };
+        setKeyActSpec(d, i, travel[i] ?? 3.5, 0.5, 0.2, true);
       }
     },
     matches: (d, travel) => {
@@ -116,13 +148,7 @@ const QUICK_PRESETS: readonly QuickPreset[] = [
     spec: 'All 61 · 1.60 mm · RT Off',
     apply: (d, travel) => {
       for (let i = 0; i < KEY_COUNT; i++) {
-        const t = travel[i] ?? 3.5;
-        d.actuation[i] = {
-          actuationPoint: mmToDistFor(1.6, t),
-          rtDown: 0,
-          rtUp: 0,
-          continuous: false,
-        };
+        setKeyActSpec(d, i, travel[i] ?? 3.5, 1.6, 0, false);
       }
     },
     matches: (d, travel) => {
@@ -138,13 +164,7 @@ const QUICK_PRESETS: readonly QuickPreset[] = [
     spec: 'All 61 · 2.20 mm · RT Off',
     apply: (d, travel) => {
       for (let i = 0; i < KEY_COUNT; i++) {
-        const t = travel[i] ?? 3.5;
-        d.actuation[i] = {
-          actuationPoint: mmToDistFor(2.2, t),
-          rtDown: 0,
-          rtUp: 0,
-          continuous: false,
-        };
+        setKeyActSpec(d, i, travel[i] ?? 3.5, 2.2, 0, false);
       }
     },
     matches: (d, travel) => {
@@ -215,12 +235,18 @@ export function QuickSettingsView() {
           : baseColor && draft.rgb && draft.rgb.baseMode > 0
           ? [baseColor.r, baseColor.g, baseColor.b]
           : undefined;
+      const isT2 =
+        Boolean(draft.perfConfig?.hyperTachyon) &&
+        Boolean(draft.perfConfig?.priorityKeys.includes(k.index));
+      const rtOn = isKeyRtEnabled(draft, k.index);
       return {
-        actuationMm: act ? displayMmFor(act.actuationPoint, travel) : undefined,
-        rtDownMm: act && act.rtDown > 0 ? displayMmFor(act.rtDown, travel) : 0,
-        rtUpMm: act && act.rtUp > 0 ? displayMmFor(act.rtUp, travel) : 0,
-        continuousRt: act?.continuous ?? false,
-        advBadge: advBadgeForKey(draft, k.index),
+        actuationMm: getKeyActuationMm(draft, k.index, travel),
+        rtDownMm: rtOn ? getKeyRtDownMm(draft, k.index, travel) : 0,
+        rtUpMm: rtOn ? getKeyRtUpMm(draft, k.index, travel) : 0,
+        continuousRt: isKeyRtContinuous(draft, k.index),
+        highlighted: isT2,
+        tintColor: isT2 ? '#22C55E' : undefined,
+        advBadge: advBadgeForKey(draft, k.index) ?? (isT2 ? 'T2' : undefined),
         rgb,
       };
     });
@@ -235,13 +261,12 @@ export function QuickSettingsView() {
     let rtCount = 0;
     let crtCount = 0;
     for (let i = 0; i < KEY_COUNT; i++) {
-      const a = draft.actuation[i];
-      const mm = displayMmFor(a.actuationPoint, getTravelMm(i));
+      const mm = getKeyActuationMm(draft, i, getTravelMm(i));
       if (mm < minAct) minAct = mm;
       if (mm > maxAct) maxAct = mm;
-      if (a.rtDown > 0) {
+      if (isKeyRtEnabled(draft, i)) {
         rtCount++;
-        if (a.continuous) crtCount++;
+        if (isKeyRtContinuous(draft, i)) crtCount++;
       }
     }
     const advCount = draft.advancedKeys.filter((k) => k.data.kind !== 'none').length;
@@ -341,6 +366,12 @@ export function QuickSettingsView() {
             <span className="inline-flex items-center rounded-full border border-line-subtle bg-[#12161E] px-3 py-0.5 text-muted tabular-nums">
               Adv · {boardStats.advCount}/32
             </span>
+            {draft.perfConfig?.tournamentSafe && (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-[#1E3A2F] bg-[#0F241C] px-3 py-0.5 font-semibold text-[#4ADE80]">
+                <span className="h-1.5 w-1.5 rounded-full bg-[#4ADE80]" />
+                Tournament Safe
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-3">
@@ -475,9 +506,124 @@ export function QuickSettingsView() {
           </div>
 
           <p className="text-[12.5px] leading-relaxed text-muted">
-            Tachyon Mode pauses animated LED updates (keeping static RGB lit for dark rooms) and
-            activates Hyper-Tachyon priority scanning.
+            Pauses RGB animations for minimum jitter while keeping static RGB lit.
           </p>
+
+          {draft.perfConfig && (() => {
+            const pc = draft.perfConfig;
+            const selTargets = Array.from(selectedKeys).sort((a, b) => a - b);
+            const hasSel = selTargets.length > 0;
+            const selInT2 = selTargets.filter(
+              (k) => pc.hyperTachyon && pc.priorityKeys.includes(k),
+            ).length;
+            const t2AllOn = hasSel && selInT2 === selTargets.length;
+            const summary = (() => {
+              if (!pc.hyperTachyon || pc.priorityKeys.length === 0) return 'Off';
+              const r = estimateHyperTachyonRates(pc.priorityKeys);
+              return tachyonOn
+                ? `${pc.priorityKeys.length} keys · ~${r.priorityKhz} kHz`
+                : `Standby (${pc.priorityKeys.length} keys)`;
+            })();
+            return (
+              <div
+                className={`flex items-center justify-between gap-2 rounded-lg border border-line-subtle bg-field px-3 py-2 ${!hasSel ? 'opacity-60' : ''}`}
+              >
+                <div className="min-w-0">
+                  <div className="text-[12.5px] font-semibold text-ink">Tachyon 2.0</div>
+                  <div className="font-mono text-[11px] text-muted truncate">{summary}</div>
+                </div>
+                <Switch
+                  label="Enable Tachyon 2.0 for selected keys"
+                  checked={t2AllOn}
+                  disabled={!hasSel}
+                  onChange={() => {
+                    if (!hasSel) return;
+                    let blockedKeys = false;
+                    let blockedMuxes = false;
+                    mutateDraft((d) => {
+                      if (!d.perfConfig) return;
+                      if (t2AllOn) {
+                        d.perfConfig.priorityKeys = d.perfConfig.priorityKeys.filter(
+                          (k) => !selectedKeys.has(k),
+                        );
+                        if (d.perfConfig.priorityKeys.length === 0) {
+                          d.perfConfig.hyperTachyon = false;
+                        }
+                      } else {
+                        const merged = [...d.perfConfig.priorityKeys];
+                        for (const k of selTargets) {
+                          if (!merged.includes(k)) {
+                            if (merged.length >= 8) {
+                              blockedKeys = true;
+                            } else if (!canAddPriorityKey(merged, k)) {
+                              blockedMuxes = true;
+                            } else {
+                              merged.push(k);
+                            }
+                          }
+                        }
+                        d.perfConfig.priorityKeys = merged.sort((a, b) => a - b);
+                        if (d.perfConfig.priorityKeys.length > 0) {
+                          d.perfConfig.hyperTachyon = true;
+                        }
+                      }
+                    }, t2AllOn ? 'Remove selected from Tachyon 2.0' : 'Add selected to Tachyon 2.0');
+                    if (blockedMuxes) {
+                      addToast(
+                        'warn',
+                        `Maximum ${PERF_MAX_PRIORITY_MUXES} distinct hardware muxes`,
+                        'Tachyon 2.0 caps priority keys at 4 mux channels for peak scan speed.',
+                      );
+                    } else if (blockedKeys) {
+                      addToast(
+                        'warn',
+                        'Maximum 8 Tachyon 2.0 keys',
+                        'Remove a key first to add another.',
+                      );
+                    }
+                  }}
+                />
+              </div>
+            );
+          })()}
+
+          {draft.perfConfig && (() => {
+            const avail = supportsTournamentSafe(draft);
+            const active = Boolean(draft.perfConfig.tournamentSafe);
+            return (
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-line-subtle bg-field px-3 py-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[12.5px] font-semibold text-ink">
+                      Tournament Safe Mode
+                    </span>
+                    <HelpDot title={HELP_POPOVERS.tournamentSafe.paragraphs.join(' ')} />
+                    {!avail && (
+                      <StatusPill tone="warn" dot={false}>
+                        v2.15+
+                      </StatusPill>
+                    )}
+                  </div>
+                  <div className="text-[11px] text-muted leading-snug">
+                    CS2 / Vanguard / FACEIT 1:1 — disables SOCD, Macros &amp; DKS; keeps RT, 8K &amp; Tachyon 2.0.
+                  </div>
+                </div>
+                <Switch
+                  label="Enable Tournament Safe Mode"
+                  checked={active}
+                  disabled={!avail}
+                  onChange={() => {
+                    if (!avail) return;
+                    const next = !active;
+                    mutateDraft((d) => {
+                      if (!d.perfConfig) return;
+                      d.perfConfig.tournamentSafe = next;
+                    }, `Tournament Safe Mode ${next ? 'ON' : 'OFF'}`);
+                  }}
+                />
+              </div>
+            );
+          })()}
 
           <div className="mt-auto pt-1 border-t border-line-subtle">
             <SpecRow
@@ -486,27 +632,14 @@ export function QuickSettingsView() {
               mono
             />
             <SpecRow
-              label="False-touch shield"
+              label="Anti-accidental touch"
               value={
                 draft.perfConfig
                   ? draft.perfConfig.antiTouch
-                    ? 'On (rest shield)'
-                    : 'Off (0.10 mm)'
+                    ? 'Rest shield'
+                    : '0.10 mm'
                   : 'v2.14+'
               }
-            />
-            <SpecRow
-              label="Hyper-Tachyon"
-              value={(() => {
-                const pc = draft.perfConfig;
-                if (!pc) return 'v2.14+';
-                if (!pc.hyperTachyon || pc.priorityKeys.length === 0) return 'Off';
-                const r = estimateHyperTachyonRates(pc.priorityKeys.length);
-                return tachyonOn
-                  ? `${pc.priorityKeys.length} keys · ~${r.priorityKhz} kHz`
-                  : `Standby (${pc.priorityKeys.length} keys)`;
-              })()}
-              mono
               last
             />
           </div>

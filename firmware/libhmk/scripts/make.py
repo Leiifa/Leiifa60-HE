@@ -154,3 +154,10 @@ if kb_json.actuation is not None:
 
 # Add source build flags
 env.Append(BUILD_FLAGS=build_flags.get_flags())
+
+# Upgrade global optimization from framework default (-Os + -save-temps=obj)
+# to -O2 so TinyUSB DWC2/USBD/HID hot functions linked into .ramfunc run at
+# full speed (Page-0 boot/fault/CRC32 recovery stays pinned at optimize("Os")).
+if keyboard == "mad60he-v2":
+    env.Append(BUILD_UNFLAGS=["-Os", "-save-temps=obj"])
+    env.Append(BUILD_FLAGS=["-O2"])

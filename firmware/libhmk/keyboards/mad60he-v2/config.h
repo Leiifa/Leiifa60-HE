@@ -36,11 +36,10 @@
 #define MAD60HE_V2_RGB_ENABLED 1
 
 /* 168 MHz @ 1.2V, true in-spec 28.0 MHz ADC (ADC_DIV_6 applied after adc_reset):
- * 28.5-cycle sample time (1.018 us) + active-only 61-key per-mux sequences +
- * 16 us hardware TMR3_TRGOUT RC settling (gives 16.35 us on Rank 0 to match
- * the 512 Hall sensor's tau ~ 3.1-4.24 us falling edge, reaching 97.9-99.9%
- * full travel on every key) -> ~4.55 kHz full-board scan and 12-21 kHz
- * Hyper-Tachyon priority scanning with 3-sample median rest spike rejection. */
+ * Full 28.5-cycle sample time (1.018 us = 17.2 tau_SH) on all 9 mux channels
+ * + 16 us hardware TMR3 RC settling (proven 0-bleed on real PCB A0/PA7 even
+ * under Hyper-Tachyon T2 priority interleaving) + same-mux 12 ns instant
+ * re-trigger. */
 #define ADC_NUM_SAMPLE_CYCLES ADC_SAMPLETIME_28_5
 
 /* Adaptive Q4 EMA thresholds (ADC counts) & rest/bottom-out stability tuning:

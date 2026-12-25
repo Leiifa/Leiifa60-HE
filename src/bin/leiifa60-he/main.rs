@@ -36,7 +36,7 @@ use madctl::features::lighting::{self, Effect, Rgb};
 use madctl::features::performance::{self as perf, TravelLimits};
 use madctl::iap::{self, FirmwareCandidate, FirmwareSlot, ParsedIap, ReleaseCheck, UsbMode};
 use madctl::libhmk::{
-    Actuation, AdvancedKey, AdvancedKeyData, BoardHealth, GamepadOptions, LibhmkBackup, LibhmkDevice, LibhmkOptions,
+    Actuation, ActuationHd, AdvancedKey, AdvancedKeyData, BoardHealth, GamepadOptions, LibhmkBackup, LibhmkDevice, LibhmkOptions,
     LibhmkStatus, MacroNode, NUM_ADVANCED_KEYS, NUM_KEYS, NUM_LAYERS, PerfConfig, RGB_LED_COUNT, RGB_MAX_LAYERS, RgbColor,
     RgbGlobalState, RgbIndicators, RgbLayer,
 };
@@ -1307,8 +1307,18 @@ impl Leiifa {
             }
             if let Some(c) = &mut self.calib { c.progress.update(&l); }
             if let Some((targets, pressed)) = &mut self.libhmk_cal {
-                for (i, k) in l.iter().enumerate() {
-                    if targets.contains(&i) && k.status >= 235 { pressed.insert(i); }
+                let hd_analog = self.libhmk.as_ref().is_some_and(|s| s.supports_actuation_hd());
+                for (led_idx, pk) in LAYOUT.iter().enumerate().take(NUM_KEYS) {
+                    let i = proto::key_index(pk.row as usize, pk.col as usize);
+                    if targets.contains(&i) && let Some(k) = l.get(i) {
+                        let reached = if hd_analog {
+                            let travel = madctl::switches::get(self.libhmk_switch_types[led_idx]).map_or(3.5, |s| s.travel_max);
+                            k.depth >= travel * 0.90
+                        } else {
+                            k.status >= 235
+                        };
+                        if reached { pressed.insert(i); }
+                    }
                 }
             }
             self.live = Some(l);
@@ -1673,12 +1683,23 @@ impl Leiifa {
     pub fn libhmk_change_summary(&self) -> Vec<String> {
         let (Some(s), Some(d)) = (&self.libhmk_stored, &self.libhmk) else { return Vec::new() };
         let mut lines = Vec::new();
-        let act_n = (0..NUM_KEYS).filter(|&k| s.actuation[k].actuation_point != d.actuation[k].actuation_point).count();
+        let (act_n, rt_n) = match (&s.actuation_hd, &d.actuation_hd) {
+            (Some(sh), Some(dh)) => (
+                (0..NUM_KEYS).filter(|&k| sh[k].act_5um != dh[k].act_5um).count(),
+                (0..NUM_KEYS).filter(|&k| {
+                    let (a, b) = (sh[k], dh[k]);
+                    a.rt_down_5um != b.rt_down_5um || a.rt_up_5um != b.rt_up_5um || a.continuous != b.continuous
+                }).count(),
+            ),
+            _ => (
+                (0..NUM_KEYS).filter(|&k| s.actuation[k].actuation_point != d.actuation[k].actuation_point).count(),
+                (0..NUM_KEYS).filter(|&k| {
+                    let (a, b) = (s.actuation[k], d.actuation[k]);
+                    a.rt_down != b.rt_down || a.rt_up != b.rt_up || a.continuous != b.continuous
+                }).count(),
+            ),
+        };
         if act_n > 0 { lines.push(format!("Actuation point changed on {act_n} {}", if act_n == 1 { "key" } else { "keys" })); }
-        let rt_n = (0..NUM_KEYS).filter(|&k| {
-            let (a, b) = (s.actuation[k], d.actuation[k]);
-            a.rt_down != b.rt_down || a.rt_up != b.rt_up || a.continuous != b.continuous
-        }).count();
         if rt_n > 0 { lines.push(format!("Rapid Trigger changed on {rt_n} {}", if rt_n == 1 { "key" } else { "keys" })); }
         if s.rgb.map(|r| r.tachyon_mode) != d.rgb.map(|r| r.tachyon_mode) {
             lines.push(format!("Tachyon Mode {}", if d.rgb.is_some_and(|r| r.tachyon_mode) { "enabled" } else { "disabled" }));
@@ -1688,11 +1709,15 @@ impl Leiifa {
                 lines.push(format!("Anti-accidental touch {}", if b.anti_touch { "enabled" } else { "disabled" }));
             }
             if a.hyper_tachyon != b.hyper_tachyon {
-                lines.push(format!("Hyper-Tachyon Priority Keys {}", if b.hyper_tachyon { "enabled" } else { "disabled" }));
+                lines.push(format!("Tachyon 2.0 {}", if b.hyper_tachyon { "enabled" } else { "disabled" }));
+            }
+            if a.tournament_safe != b.tournament_safe {
+                lines.push(format!("Tournament Safe Mode {}", if b.tournament_safe { "enabled (1:1 compliance)" } else { "disabled" }));
             }
             if a.priority_key_mask != b.priority_key_mask {
                 let n = b.priority_key_count();
-                lines.push(format!("Priority keys updated ({n} / 8 selected)"));
+                let m = b.priority_mux_count();
+                lines.push(format!("Priority keys updated ({n} / 8 keys, {m} / 4 muxes)"));
             }
         }
         if Self::libhmk_rgb_non_tachyon_dirty(s, d) { lines.push("RGB lighting settings modified".into()); }
@@ -1715,13 +1740,28 @@ impl Leiifa {
     pub fn page_is_dirty(&self, page: Page) -> bool {
         if self.conn.usb_mode == UsbMode::CustomLibhmk {
             let (Some(s), Some(d)) = (&self.libhmk_stored, &self.libhmk) else { return false };
-            match page {
-                Page::Quick => s.actuation != d.actuation || s.rgb.map(|r| r.tachyon_mode) != d.rgb.map(|r| r.tachyon_mode) || s.perf_config != d.perf_config,
-                Page::Actuation => (0..NUM_KEYS).any(|k| s.actuation[k].actuation_point != d.actuation[k].actuation_point) || s.perf_config != d.perf_config,
-                Page::Rapid => (0..NUM_KEYS).any(|k| {
+            let act_any_dirty = match (&s.actuation_hd, &d.actuation_hd) {
+                (Some(sh), Some(dh)) => sh != dh,
+                _ => s.actuation != d.actuation,
+            };
+            let act_pt_dirty = match (&s.actuation_hd, &d.actuation_hd) {
+                (Some(sh), Some(dh)) => (0..NUM_KEYS).any(|k| sh[k].act_5um != dh[k].act_5um),
+                _ => (0..NUM_KEYS).any(|k| s.actuation[k].actuation_point != d.actuation[k].actuation_point),
+            };
+            let rt_dirty = match (&s.actuation_hd, &d.actuation_hd) {
+                (Some(sh), Some(dh)) => (0..NUM_KEYS).any(|k| {
+                    let (a, b) = (sh[k], dh[k]);
+                    a.rt_down_5um != b.rt_down_5um || a.rt_up_5um != b.rt_up_5um || a.continuous != b.continuous
+                }),
+                _ => (0..NUM_KEYS).any(|k| {
                     let (a, b) = (s.actuation[k], d.actuation[k]);
                     a.rt_down != b.rt_down || a.rt_up != b.rt_up || a.continuous != b.continuous
                 }),
+            };
+            match page {
+                Page::Quick => act_any_dirty || s.rgb.map(|r| r.tachyon_mode) != d.rgb.map(|r| r.tachyon_mode) || s.perf_config != d.perf_config,
+                Page::Actuation => act_pt_dirty || s.perf_config != d.perf_config,
+                Page::Rapid => rt_dirty,
                 Page::Lighting => Self::libhmk_rgb_non_tachyon_dirty(s, d) || s.indicators != d.indicators,
                 Page::Remap => s.keymaps != d.keymaps || s.gamepad_buttons != d.gamepad_buttons || s.gamepad_options != d.gamepad_options || Self::libhmk_macros_dirty(s, d),
                 Page::Advanced => Self::libhmk_advanced_non_macro_dirty(s, d),
@@ -1804,12 +1844,24 @@ impl Leiifa {
         let layer = self.libhmk_layer.min(3);
         let mark = |out: &mut BTreeSet<usize>, k: usize| { if let Some(m) = led_to_matrix(k) { out.insert(m); } };
         match self.page {
-            Page::Actuation => (0..NUM_KEYS).filter(|&k| s.actuation[k].actuation_point != d.actuation[k].actuation_point).for_each(|k| mark(&mut out, k)),
-            Page::Rapid => (0..NUM_KEYS).filter(|&k| {
-                let (a, b) = (s.actuation[k], d.actuation[k]);
-                a.rt_down != b.rt_down || a.rt_up != b.rt_up || a.continuous != b.continuous
-            }).for_each(|k| mark(&mut out, k)),
-            Page::Quick => (0..NUM_KEYS).filter(|&k| s.actuation[k] != d.actuation[k]).for_each(|k| mark(&mut out, k)),
+            Page::Actuation => match (&s.actuation_hd, &d.actuation_hd) {
+                (Some(sh), Some(dh)) => (0..NUM_KEYS).filter(|&k| sh[k].act_5um != dh[k].act_5um).for_each(|k| mark(&mut out, k)),
+                _ => (0..NUM_KEYS).filter(|&k| s.actuation[k].actuation_point != d.actuation[k].actuation_point).for_each(|k| mark(&mut out, k)),
+            },
+            Page::Rapid => match (&s.actuation_hd, &d.actuation_hd) {
+                (Some(sh), Some(dh)) => (0..NUM_KEYS).filter(|&k| {
+                    let (a, b) = (sh[k], dh[k]);
+                    a.rt_down_5um != b.rt_down_5um || a.rt_up_5um != b.rt_up_5um || a.continuous != b.continuous
+                }).for_each(|k| mark(&mut out, k)),
+                _ => (0..NUM_KEYS).filter(|&k| {
+                    let (a, b) = (s.actuation[k], d.actuation[k]);
+                    a.rt_down != b.rt_down || a.rt_up != b.rt_up || a.continuous != b.continuous
+                }).for_each(|k| mark(&mut out, k)),
+            },
+            Page::Quick => match (&s.actuation_hd, &d.actuation_hd) {
+                (Some(sh), Some(dh)) => (0..NUM_KEYS).filter(|&k| sh[k] != dh[k]).for_each(|k| mark(&mut out, k)),
+                _ => (0..NUM_KEYS).filter(|&k| s.actuation[k] != d.actuation[k]).for_each(|k| mark(&mut out, k)),
+            },
             Page::Lighting => (0..RGB_LED_COUNT).filter(|&k| s.per_key[k] != d.per_key[k]).for_each(|k| mark(&mut out, k)),
             Page::Remap => match self.libhmk_remap_subtab {
                 1 => (0..NUM_KEYS).filter(|&k| s.gamepad_buttons[k] != d.gamepad_buttons[k]).for_each(|k| mark(&mut out, k)),
@@ -1948,7 +2000,18 @@ impl Leiifa {
     }
 
     pub fn libhmk_live_mm(&self, led_idx: usize, m_idx: usize) -> f32 {
-        self.live.as_ref().and_then(|l| l.get(m_idx)).map(|k| madctl::libhmk::dist_to_mm_for(k.status, self.libhmk_key_travel(led_idx))).unwrap_or(0.0)
+        let hd_analog = self.libhmk.as_ref().is_some_and(|s| s.supports_actuation_hd());
+        self.live
+            .as_ref()
+            .and_then(|l| l.get(m_idx))
+            .map(|k| {
+                if hd_analog {
+                    k.depth
+                } else {
+                    madctl::libhmk::dist_to_mm_for(k.status, self.libhmk_key_travel(led_idx))
+                }
+            })
+            .unwrap_or(0.0)
     }
 
     pub fn libhmk_flagged_keys(&self) -> BTreeSet<usize> {
@@ -2086,8 +2149,19 @@ impl Leiifa {
         cx.notify();
     }
 
-    pub fn libhmk_set_actuation(&mut self, _profile: u8, map: [Actuation; NUM_KEYS], cx: &mut Context<Self>) {
-        self.libhmk_edit(|st| st.actuation = map);
+    pub fn libhmk_set_actuation(
+        &mut self,
+        _profile: u8,
+        map: [Actuation; NUM_KEYS],
+        hd_map: Option<[ActuationHd; NUM_KEYS]>,
+        cx: &mut Context<Self>,
+    ) {
+        self.libhmk_edit(|st| {
+            st.actuation = map;
+            if let Some(hd) = hd_map {
+                st.actuation_hd = Some(hd);
+            }
+        });
         cx.notify();
     }
 
@@ -2182,13 +2256,14 @@ impl Leiifa {
     pub fn libhmk_target_keys(&self) -> Vec<usize> { self.selected_libhmk_keys().into_iter().map(|k| k as usize).collect() }
 
     pub fn libhmk_range(&self, f: LibhmkField) -> (f32, f32, f32) {
+        let hd = self.libhmk.as_ref().is_some_and(|s| s.supports_actuation_hd());
         match f {
             LibhmkField::Actuation => {
                 let targets = self.libhmk_target_keys();
                 let min_t = if targets.is_empty() { 3.5 } else { targets.into_iter().map(|k| self.libhmk_key_travel(k)).fold(4.0f32, f32::min) };
-                (0.10, (min_t - 0.05).max(0.20), 0.05)
+                (0.10, (min_t - 0.05).max(0.20), 0.01)
             }
-            LibhmkField::RtDown | LibhmkField::RtUp => (0.05, 2.00, 0.05),
+            LibhmkField::RtDown | LibhmkField::RtUp => (if hd { 0.01 } else { 0.05 }, 2.00, 0.01),
             LibhmkField::RgbBrightness => (0.0, if self.libhmk.as_ref().and_then(|s| s.rgb).is_some_and(|r| r.brightness_unlock) { 100.0 } else { 70.0 }, 1.0),
             LibhmkField::LayerOpacity | LibhmkField::LayerSpeed => (0.0, 100.0, 1.0),
             LibhmkField::LayerWidth => (1.0, 100.0, 1.0),
@@ -2202,10 +2277,7 @@ impl Leiifa {
 
     pub fn libhmk_rt_is_split(&self) -> bool {
         self.libhmk_rt_split || self.libhmk.as_ref().is_some_and(|st| {
-            self.libhmk_target_keys().iter().any(|&k| {
-                let a = st.actuation[k];
-                a.rt_down > 0 && a.rt_up > 0 && a.rt_up != a.rt_down
-            })
+            self.libhmk_target_keys().iter().any(|&k| st.key_rt_is_split(k))
         })
     }
 
@@ -2221,20 +2293,17 @@ impl Leiifa {
             LibhmkField::Actuation => {
                 let t = self.libhmk_target_keys();
                 if t.is_empty() { return Val::None; }
-                fold_mm_val(t.into_iter().map(|k| madctl::libhmk::display_mm_for(st.actuation[k].actuation_point, self.libhmk_key_travel(k))), Val::None)
+                fold_mm_val(t.into_iter().map(|k| st.key_actuation_mm(k, self.libhmk_key_travel(k))), Val::None)
             }
             LibhmkField::RtDown => {
                 let t = self.libhmk_target_keys();
                 if t.is_empty() { return Val::None; }
-                fold_mm_val(t.into_iter().filter_map(|k| { let d = st.actuation[k].rt_down; (d > 0).then(|| madctl::libhmk::display_mm_for(d, self.libhmk_key_travel(k))) }), Val::Same(0.15))
+                fold_mm_val(t.into_iter().filter_map(|k| st.key_rt_down_mm(k, self.libhmk_key_travel(k))), Val::Same(0.10))
             }
             LibhmkField::RtUp => {
                 let t = self.libhmk_target_keys();
                 if t.is_empty() { return Val::None; }
-                fold_mm_val(t.into_iter().filter_map(|k| {
-                    let a = st.actuation[k];
-                    (a.rt_down > 0).then(|| madctl::libhmk::display_mm_for(if a.rt_up > 0 { a.rt_up } else { a.rt_down }, self.libhmk_key_travel(k)))
-                }), Val::Same(0.15))
+                fold_mm_val(t.into_iter().filter_map(|k| st.key_rt_up_mm(k, self.libhmk_key_travel(k))), Val::Same(0.10))
             }
             LibhmkField::RgbBrightness => st.rgb.map_or(Val::None, |r| {
                 let cap = if r.brightness_unlock { 255u8 } else { madctl::libhmk::RGB_SOFT_CAP };
@@ -2267,16 +2336,30 @@ impl Leiifa {
         match f {
             LibhmkField::Actuation => {
                 let snapped = ((v * 100.0).round() / 100.0).clamp(lo, hi);
+                let u5 = ActuationHd::mm_to_5um(snapped).clamp(madctl::libhmk::ACT2_MIN_ACT_UNITS, madctl::libhmk::ACT2_MAX_UNITS);
                 for (&k, &t_mm) in targets.iter().zip(travels.iter()) {
-                    st.actuation[k].actuation_point = madctl::libhmk::mm_to_dist_for(snapped, t_mm).clamp(4, 254);
+                    if let Some(hd) = st.actuation_hd.as_mut() {
+                        hd[k].act_5um = u5.min(ActuationHd::mm_to_5um(t_mm));
+                        st.actuation[k] = hd[k].to_legacy(t_mm);
+                    } else {
+                        st.actuation[k].actuation_point = madctl::libhmk::mm_to_dist_for(snapped, t_mm).clamp(4, 254);
+                    }
                 }
                 true
             }
             LibhmkField::RtDown => {
                 let snapped = ((v * 100.0).round() / 100.0).clamp(lo, hi);
+                let u5 = ActuationHd::mm_to_5um(snapped).clamp(1, madctl::libhmk::ACT2_MAX_UNITS);
                 let mut touched = false;
                 for (&k, &t_mm) in targets.iter().zip(travels.iter()) {
-                    if st.actuation[k].rt_down > 0 {
+                    if let Some(hd) = st.actuation_hd.as_mut() {
+                        if hd[k].rt_down_5um > 0 {
+                            hd[k].rt_down_5um = u5;
+                            if !split || hd[k].rt_up_5um == 0 { hd[k].rt_up_5um = u5; }
+                            st.actuation[k] = hd[k].to_legacy(t_mm);
+                            touched = true;
+                        }
+                    } else if st.actuation[k].rt_down > 0 {
                         let dist = madctl::libhmk::mm_to_dist_for(snapped, t_mm).max(3);
                         st.actuation[k].rt_down = dist;
                         if !split || st.actuation[k].rt_up == 0 { st.actuation[k].rt_up = dist; }
@@ -2287,9 +2370,16 @@ impl Leiifa {
             }
             LibhmkField::RtUp => {
                 let snapped = ((v * 100.0).round() / 100.0).clamp(lo, hi);
+                let u5 = ActuationHd::mm_to_5um(snapped).clamp(1, madctl::libhmk::ACT2_MAX_UNITS);
                 let mut touched = false;
                 for (&k, &t_mm) in targets.iter().zip(travels.iter()) {
-                    if st.actuation[k].rt_down > 0 {
+                    if let Some(hd) = st.actuation_hd.as_mut() {
+                        if hd[k].rt_down_5um > 0 {
+                            hd[k].rt_up_5um = u5;
+                            st.actuation[k] = hd[k].to_legacy(t_mm);
+                            touched = true;
+                        }
+                    } else if st.actuation[k].rt_down > 0 {
                         st.actuation[k].rt_up = madctl::libhmk::mm_to_dist_for(snapped, t_mm).max(3);
                         touched = true;
                     }
@@ -2340,7 +2430,7 @@ impl Leiifa {
         {
             let targets = self.libhmk_target_keys();
             let split = self.libhmk_rt_is_split();
-            if !targets.is_empty() && let Some(st) = self.libhmk.as_mut() {
+            if !targets.is_empty() && let Some(st) = self.libhmk.as_mut() && st.actuation_hd.is_none() {
                 let bump = |old: u8, lo_b: u8, hi_b: u8| if dir > 0.0 { old.saturating_add(1).min(hi_b) } else { old.saturating_sub(1).max(lo_b) };
                 for &k in &targets {
                     match f {

@@ -60,6 +60,8 @@ typedef union __attribute__((packed)) {
 _Static_assert(sizeof(eeconfig_options_t) == sizeof(uint16_t),
                "Invalid eeconfig_options_t size");
 
+#define EECONFIG_OPTIONS_VALID_MASK 0x0005U /* bit 0 = xinput, bit 2 = 8 kHz */
+
 // Keyboard profile configuration
 typedef struct __attribute__((packed)) {
   uint8_t keymap[NUM_LAYERS][NUM_KEYS];
@@ -206,3 +208,10 @@ bool eeconfig_reset_profile(uint8_t profile);
  */
 #define EECONFIG_WRITE_N(field, value, len)                                    \
   wear_leveling_write(offsetof(eeconfig_t, field), value, len)
+
+#define EECONFIG_WRITE_DEFERRED(field, value)                                  \
+  wear_leveling_write_deferred(offsetof(eeconfig_t, field), value,             \
+                               sizeof(((eeconfig_t *)0)->field))
+
+#define EECONFIG_WRITE_N_DEFERRED(field, value, len)                           \
+  wear_leveling_write_deferred(offsetof(eeconfig_t, field), value, len)

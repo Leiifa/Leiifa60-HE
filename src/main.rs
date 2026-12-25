@@ -1262,6 +1262,41 @@ fn print_health_block(product: &str, h: &libhmk::BoardHealth, scan_hz: Option<f6
         format_scan_hz(scan_hz)
     );
     println!("Raw PCB Monitor Pins: PB0={}, PA4={}", h.pb0_adc, h.pa4_adc);
+    if let Some(ext) = h.ext {
+        let sof_state = if ext.sof_locked_now() {
+            format!(
+                "Locked ({} µs scan->USB, {:.1} µs jitter)",
+                ext.scan_to_usb_us,
+                ext.sof_jitter_us()
+            )
+        } else {
+            format!("Unlocked ({:.1} µs jitter)", ext.sof_jitter_us())
+        };
+        println!("USB 8K SOF Lock:      {sof_state}");
+        println!(
+            "Session Min 3.3V:     {:.3} V ({} mV) · PVM trips: {} · VDDA gain: {:.4}x",
+            ext.min_vdda_v(),
+            ext.min_vdda_mv,
+            ext.pvm_brownout_count,
+            ext.vdda_scale()
+        );
+        println!(
+            "Wear-Leveling / Temp: {} erases · NdFeB span comp: {:+} ppm · Active T2 muxes: {}/{}",
+            ext.wl_erase_count,
+            ext.thermal_span_ppm,
+            ext.active_prio_muxes,
+            libhmk::PERF_MAX_PRIORITY_MUXES
+        );
+        if ext.tournament_active() {
+            println!("Compliance Mode:      Tournament Safe ACTIVE (1:1 input enforced)");
+        }
+        if ext.magnetic_anomaly() {
+            println!("WARNING:              Magnetic anomaly detected during boot calibration!");
+        }
+        if ext.wl_ram_fallback() {
+            println!("WARNING:              Wear-leveling in RAM-only fallback (low-voltage protection)");
+        }
+    }
 }
 
 fn health(watch: bool) -> Result<()> {

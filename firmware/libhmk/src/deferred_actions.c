@@ -24,7 +24,8 @@ static bool queue_lock;
 
 // Compact deferred action queue (in-place compaction prevents non-contiguous
 // ready entries from corrupting queue indices)
-static uint32_t queue_size;
+uint32_t deferred_action_pending_count;
+#define queue_size deferred_action_pending_count
 static deferred_action_t queue[MAX_DEFERRED_ACTIONS];
 
 static void deferred_action_execute(const deferred_action_t *action) {
@@ -61,7 +62,7 @@ void deferred_action_init(void) {
   queue_size = 0;
 }
 
-bool deferred_action_push(const deferred_action_t *action) {
+HMK_RAMFUNC bool deferred_action_push(const deferred_action_t *action) {
   if (queue_lock || queue_size >= MAX_DEFERRED_ACTIONS)
     return false;
 
@@ -69,15 +70,18 @@ bool deferred_action_push(const deferred_action_t *action) {
 
   deferred_action_t *slot = &queue[queue_size++];
   *slot = *action;
-  slot->wait_ms = (uint16_t)M_MAX(1U, (uint32_t)CURRENT_PROFILE.tick_rate);
-  slot->enqueued_ms = timer_read();
+  slot->wait_ms = (action->type == DEFERRED_ACTION_TYPE_PRESS)
+                      ? 1U
+                      : (uint16_t)M_MAX(1U, (uint32_t)CURRENT_PROFILE.tick_rate);
+  slot->enqueued_ms = timer_read_fast();
 
   queue_lock = false;
 
   return true;
 }
 
-bool deferred_action_cancel(uint8_t key, uint8_t keycode, uint8_t type) {
+HMK_RAMFUNC bool deferred_action_cancel(uint8_t key, uint8_t keycode,
+                                        uint8_t type) {
   if (queue_lock || queue_size == 0)
     return false;
 
@@ -87,9 +91,8 @@ bool deferred_action_cancel(uint8_t key, uint8_t keycode, uint8_t type) {
   for (uint32_t i = 0; i < queue_size; i++) {
     if (queue[i].key == key && queue[i].keycode == keycode &&
         queue[i].type == type) {
-      if (i + 1 < queue_size) {
-        memmove(&queue[i], &queue[i + 1],
-                sizeof(deferred_action_t) * (queue_size - i - 1));
+      for (uint32_t j = i; j + 1U < queue_size; j++) {
+        queue[j] = queue[j + 1U];
       }
       queue_size--;
       cancelled = true;
@@ -101,13 +104,13 @@ bool deferred_action_cancel(uint8_t key, uint8_t keycode, uint8_t type) {
   return cancelled;
 }
 
-void deferred_action_process(void) {
+HMK_RAMFUNC void deferred_action_process(void) {
   static deferred_action_t buffer[MAX_DEFERRED_ACTIONS];
 
   if (queue_lock || queue_size == 0)
     return;
 
-  const uint32_t now = timer_read();
+  const uint32_t now = timer_read_fast();
 
   queue_lock = true;
 

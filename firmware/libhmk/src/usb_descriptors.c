@@ -247,12 +247,22 @@ static void generate_desc_configuration(uint8_t *dst, bool high_speed) {
     total_length -= XINPUT_DESC_LEN;
   }
 
-  uint8_t polling_interval = 1;
+  // P1-T9: Per-interface USB HS bInterval discipline cuts total periodic xHCI
+  // polling slots from 32,000/s to 14,000/s (-56% shared-hub contention) while
+  // keeping Keyboard at true 8,000 Hz (125 us)!
+  uint8_t kb_interval = 1;
+  uint8_t raw_hid_interval = 1;
+  uint8_t aux_hid_interval = 1;
+  uint8_t xinput_interval = 1;
 #if defined(BOARD_USB_HS)
-  if (high_speed && !eeconfig->options.high_polling_rate_enabled)
-    // On USB HS, bInterval=4 gives 2^(4-1) = 8 microframes = 1 ms (1 kHz).
-    // On USB FS, bInterval is in 1 ms frames so 1 = 1 kHz (never 4 ms / 250 Hz).
-    polling_interval = 4;
+  if (high_speed) {
+    // On USB HS: bInterval=1 -> 125 us (8 kHz), 2 -> 250 us (4 kHz), 4 -> 1 ms (1 kHz).
+    // On USB FS: bInterval is in 1 ms frames so 1 = 1 kHz for all endpoints.
+    kb_interval = eeconfig->options.high_polling_rate_enabled ? 1 : 4;
+    raw_hid_interval = eeconfig->options.high_polling_rate_enabled ? 2 : 4;
+    aux_hid_interval = 4;
+    xinput_interval = 4;
+  }
 #else
   (void)high_speed;
 #endif
@@ -261,22 +271,22 @@ static void generate_desc_configuration(uint8_t *dst, bool high_speed) {
       // Configuration descriptor header. Request maximum 500mA for the device
       TUD_CONFIG_DESCRIPTOR(1, num_interfaces, 0, total_length,
                             TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, 500),
-      // Keyboard interface descriptor
+      // Keyboard interface descriptor (8 kHz when enabled)
       TUD_HID_DESCRIPTOR(USB_ITF_KEYBOARD, 0, HID_ITF_PROTOCOL_KEYBOARD,
                          sizeof(desc_keyboard_report), EP_IN_ADDR_KEYBOARD,
-                         CFG_TUD_HID_EP_BUFSIZE, polling_interval),
-      // HID interface descriptor
+                         CFG_TUD_HID_EP_BUFSIZE, kb_interval),
+      // HID interface descriptor (Media/System/Mouse: 1 kHz)
       TUD_HID_DESCRIPTOR(USB_ITF_HID, 0, HID_ITF_PROTOCOL_NONE,
                          sizeof(desc_hid_report), EP_IN_ADDR_HID,
-                         CFG_TUD_HID_EP_BUFSIZE, polling_interval),
-      // Raw HID interface descriptor
+                         CFG_TUD_HID_EP_BUFSIZE, aux_hid_interval),
+      // Raw HID interface descriptor (4 kHz when 8K enabled, 1 kHz otherwise)
       TUD_HID_INOUT_DESCRIPTOR(USB_ITF_RAW_HID, 0, HID_ITF_PROTOCOL_NONE,
                                sizeof(desc_raw_hid_report), EP_OUT_ADDR_RAW_HID,
                                EP_IN_ADDR_RAW_HID, RAW_HID_EP_SIZE,
-                               polling_interval),
-      // XInput interface descriptor
+                               raw_hid_interval),
+      // XInput interface descriptor (1 kHz)
       XINPUT_DESCRIPTOR(USB_ITF_XINPUT, 0, EP_OUT_ADDR_XINPUT,
-                        EP_IN_ADDR_XINPUT, polling_interval),
+                        EP_IN_ADDR_XINPUT, xinput_interval),
   };
 
   _Static_assert(sizeof(src) == CONFIG_TOTAL_LEN,

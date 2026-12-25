@@ -105,6 +105,18 @@ void xinput_process(uint8_t key);
  */
 bool xinput_is_active(void);
 
+#if defined(__arm__)
+extern volatile uint8_t xinput_active_fast;
+
+__attribute__((always_inline)) static inline bool xinput_is_active_fast(void) {
+  return xinput_active_fast != 0U;
+}
+#else
+__attribute__((always_inline)) static inline bool xinput_is_active_fast(void) {
+  return xinput_is_active();
+}
+#endif
+
 /**
  * @brief XInput task
  *

@@ -1,14 +1,20 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
+  ACT2_LIMITS,
   ALL_MAD60_HID_FILTERS,
   BLOCKED_V1_PIDS,
   BOOT_PID,
   BlockedV1DeviceError,
+  CMD_ANALOG_INFO_HD,
+  CMD_GET_ACTUATION_HD,
   CMD_GET_HEALTH,
   CMD_GET_PERF_CONFIG,
+  CMD_SET_ACTUATION_HD,
   CMD_SET_PERF_CONFIG,
   DEMO_PROFILES,
   DemoController,
+  HEALTH_EXT_WIRE_LEN,
+  HEALTH_FEAT_FLAGS,
   HID_ENDPOINTS,
   HYPER_TACHYON_PRESETS,
   HidCommandQueue,
@@ -27,6 +33,7 @@ import {
   PERF_CONFIG_WIRE_LEN,
   PERF_FLAGS,
   PERF_MAX_PRIORITY_KEYS,
+  PERF_MAX_PRIORITY_MUXES,
   RGB_IND_FLAGS,
   STOCK_PACKET_SIZE,
   STOCK_PID,
@@ -35,14 +42,20 @@ import {
   VID,
   WebHidTransport,
   acquireWakeLock,
+  actuationHdFromLegacy,
+  actuationHdToLegacy,
+  canAddPriorityKey,
   checkBatteryForFlash,
   classifyHidDevice,
   cloneLibhmkStatus,
   computeDraftDiff,
+  countPriorityMuxes,
   createDefaultLocalPrefs,
   decodeActuation,
+  decodeActuationHdChunk,
   decodeAdvancedKey,
   decodeAnalogChunk,
+  decodeAnalogHdChunk,
   decodeFirmwareVersion,
   decodeGamepadOptions,
   decodeHealthReply,
@@ -57,7 +70,14 @@ import {
   detectCustomReleaseVersion,
   displayMmFor,
   encodePerfConfigPayload,
+  encodeSetActuationHdRange,
   encodeSetPerfConfigRequest,
+  fiveUmToMm,
+  isActuationHdPackedValid,
+  mmToFiveUm,
+  packActuationHd,
+  trimPriorityKeysToMaxMuxes,
+  unpackActuationHd,
   encodeSwitchTypesRequest,
   estimateHyperTachyonRates,
   formatLibhmkVersion,
@@ -824,22 +844,30 @@ describe('Browser guards & DemoController', () => {
     const demo = new DemoController('custom');
     expect(DEMO_PROFILES).toHaveLength(4);
     expect(demo.getState().mode).toBe('custom');
-    expect(demo.getStatus().versionString).toBe('v2.14');
+    expect(demo.getStatus().versionString).toBe('v2.15');
     expect(demo.getStatus().switchTypes).toHaveLength(61);
     expect(demo.getStatus().switchTypes?.[0]).toBe(4);
+    expect(demo.getStatus().actuationHd).toHaveLength(61);
     expect(demo.getStatus().health).toMatchObject({
       vddaMv: 3308,
       tempDeciC: 358,
       sysclkMhz: 168,
       brownoutActive: false,
-      fwMinor: 14,
+      fwMinor: 15,
+    });
+    expect(demo.getStatus().health?.ext).toMatchObject({
+      scanToUsbUs: 18,
+      minVddaMv: 3294,
+      pvmBrownoutCount: 0,
+      vddaScaleQ15: 32768,
     });
     expect(demo.getStatus().perfConfig).toEqual({
       antiTouch: false,
       hyperTachyon: true,
+      tournamentSafe: false,
       priorityKeys: [16, 29, 30, 31],
     });
-    expect(demo.getStatus().measuredScanHz).toBe(8028);
+    expect(demo.getStatus().measuredScanHz).toBe(5245);
     // Factory default 3.5 mm actuation gives crisp exact 0.40 mm on WASD (index 16)
     expect(displayMmFor(demo.getStatus().actuation[16].actuationPoint, 3.5).toFixed(2)).toBe('0.40');
     expect(displayMmFor(demo.getStatus().actuation[0].actuationPoint, 3.5).toFixed(2)).toBe('1.60');
@@ -869,7 +897,7 @@ describe('Browser guards & DemoController', () => {
     demo.switchMode('custom');
     expect(demo.getStatus().version).toBe(0x0108);
     expect(demo.getStatus().protocolVersion).toBe('v1.08');
-    expect(demo.getStatus().versionString).toBe('v2.14');
+    expect(demo.getStatus().versionString).toBe('v2.15');
     demo.start({ attachKeyboard: false, intervalMs: 10 });
     expect(demo.setKeyPressedByCode('KeyW', true)).toBe(16);
     await new Promise((r) => setTimeout(r, 45));
@@ -1317,20 +1345,33 @@ describe('Browser guards & DemoController', () => {
       'osu! Z + X',
       '4K D F J K',
     ]);
-    expect(estimateHyperTachyonRates(2).priorityKhz).toBe(21);
-    expect(estimateHyperTachyonRates(4).priorityKhz).toBe(12);
+    // Exact Loop 1/2 mux-aware scan rates (normal = 5.25 kHz, 1-key Z = 27.1 kHz, A+D = 26.5 kHz, L+' = 19.2 kHz, WASD = 14.7 kHz)
+    expect(estimateHyperTachyonRates([]).priorityKhz).toBeCloseTo(5.25, 2);
+    expect(estimateHyperTachyonRates([42]).priorityKhz).toBeCloseTo(27.1, 1);
+    expect(estimateHyperTachyonRates([29, 31]).priorityKhz).toBeCloseTo(26.5, 1);
+    expect(estimateHyperTachyonRates([37, 39]).priorityKhz).toBeCloseTo(19.2, 1);
+    expect(estimateHyperTachyonRates([16, 29, 30, 31]).priorityKhz).toBeCloseTo(14.7, 1);
 
-    // Sanitization deduplicates, sorts, bounds-checks 0..60, caps at 8
-    expect(sanitizePriorityKeys([61, -1, 42, 16, 42, 60, 0, 1, 2, 3, 4, 5, 6])).toEqual([
+    // Sanitization deduplicates, sorts, bounds-checks 0..60, caps at 8 keys & <= 4 distinct muxes
+    expect(sanitizePriorityKeys([61, -1, 42, 16, 42, 60, 0, 1, 2, 3, 4, 5, 6], false)).toEqual([
       0, 1, 2, 3, 4, 5, 6, 16,
     ]);
+    expect(countPriorityMuxes(sanitizePriorityKeys([16, 29, 30, 31, 56, 60]))).toBeLessThanOrEqual(
+      PERF_MAX_PRIORITY_MUXES,
+    );
 
-    // Full 61-bit precision check including keys > 52 (Space=56, Fn=60)
-    const highKeys = [16, 29, 30, 31, 56, 60];
+    // Full 61-bit precision check including keys > 52 (Space=56, Fn=60) within 4 distinct muxes {0, 5, 3, 1}
+    const highKeys = [29, 30, 31, 56, 60];
+    expect(countPriorityMuxes(highKeys)).toBe(4);
     const mask = keysToPriorityMaskBigInt(highKeys);
     expect(priorityMaskBigIntToKeys(mask)).toEqual(highKeys);
 
-    const cfg = { antiTouch: true, hyperTachyon: true, priorityKeys: highKeys };
+    const cfg = {
+      antiTouch: true,
+      hyperTachyon: true,
+      tournamentSafe: false,
+      priorityKeys: highKeys,
+    };
     const payload = encodePerfConfigPayload(cfg);
     expect(payload.byteLength).toBe(16);
     expect(payload[0]).toBe(0x03);
@@ -1380,6 +1421,250 @@ describe('Browser guards & DemoController', () => {
     };
     const oldClient = new LibhmkClient(oldTransport);
     expect(await oldClient.getPerfConfig()).toBeNull();
+  });
+
+  it('round-trips ACT2 (0xF1 / 0xF2 / 0xF3), enforces 0.01 mm monotonicity across all 6 switch curves, and falls back on pre-v2.15', async () => {
+    expect(CMD_GET_ACTUATION_HD).toBe(0xf1);
+    expect(CMD_SET_ACTUATION_HD).toBe(0xf2);
+    expect(CMD_ANALOG_INFO_HD).toBe(0xf3);
+    expect(ACT2_LIMITS.UNIT_UM).toBe(5);
+    expect(ACT2_LIMITS.MAX_UNITS).toBe(800);
+
+    // Packed u32 LE unsigned bit-31 valid flag + 10-bit fields roundtrip
+    const sample = { act5um: 70, rtDown5um: 14, rtUp5um: 22, continuous: true };
+    const packed = packActuationHd(sample);
+    expect(isActuationHdPackedValid(packed)).toBe(true);
+    expect(packed >>> 31).toBe(1);
+    expect(unpackActuationHd(packed)).toEqual(sample);
+
+    // 0.01 mm quantization monotonicity & lossless round-trip across ALL 6 switch curves (Types 3..8)
+    const switchCurves: readonly { typeId: number; travelMm: number }[] = [
+      { typeId: 3, travelMm: 3.4 },
+      { typeId: 4, travelMm: 3.5 },
+      { typeId: 5, travelMm: 4.0 },
+      { typeId: 6, travelMm: 3.5 },
+      { typeId: 7, travelMm: 3.4 },
+      { typeId: 8, travelMm: 3.5 },
+    ];
+    for (const { travelMm } of switchCurves) {
+      let prevU5 = 0;
+      const maxSteps = Math.round(travelMm * 100);
+      for (let step = 10; step <= maxSteps; step++) {
+        const mm = step / 100;
+        const u5 = mmToFiveUm(mm, travelMm);
+        expect(u5).toBeGreaterThan(prevU5);
+        expect(fiveUmToMm(u5)).toBeCloseTo(mm, 4);
+        prevU5 = u5;
+      }
+      // Ultra-fine 0.005 mm RT (1 unit) must never project to legacy u8 = 0 (RT disabled)
+      const leg = actuationHdToLegacy(
+        { act5um: 20, rtDown5um: 1, rtUp5um: 1, continuous: true },
+        travelMm,
+      );
+      expect(leg.rtDown).toBeGreaterThanOrEqual(1);
+      expect(leg.rtUp).toBeGreaterThanOrEqual(1);
+      // Legacy -> ACT2 projection preserves monotonic ordering
+      const back = actuationHdFromLegacy(leg, travelMm);
+      expect(back.rtDown5um).toBeGreaterThanOrEqual(1);
+    }
+
+    // Wire 0xF2 encode + 0xF1 decode + 0xF3 1 um live travel over MockHidTransport
+    const store = Array.from({ length: 61 }, () => ({
+      act5um: 320,
+      rtDown5um: 0,
+      rtUp5um: 0,
+      continuous: false,
+    }));
+    const transport = new MockHidTransport(64);
+    transport.onSend = (_rid, data, t) => {
+      const cmd = data[0];
+      queueMicrotask(() => {
+        const rep = new Uint8Array(64);
+        if (cmd === LIBHMK_CMD.SET_ACTUATION_HD) {
+          const offset = data[2];
+          const len = data[3];
+          for (let i = 0; i < len; i++) {
+            const b = 4 + i * 4;
+            const raw = (data[b] | (data[b + 1] << 8) | (data[b + 2] << 16) | (data[b + 3] << 24)) >>> 0;
+            store[offset + i] = unpackActuationHd(raw);
+          }
+          rep[0] = LIBHMK_CMD.SET_ACTUATION_HD;
+        } else if (cmd === LIBHMK_CMD.GET_ACTUATION_HD) {
+          const offset = data[2];
+          const count = Math.min(15, 61 - offset);
+          rep[0] = LIBHMK_CMD.GET_ACTUATION_HD;
+          for (let i = 0; i < count; i++) {
+            const packedVal = packActuationHd(store[offset + i]);
+            const b = 1 + i * 4;
+            rep[b] = packedVal & 0xff;
+            rep[b + 1] = (packedVal >>> 8) & 0xff;
+            rep[b + 2] = (packedVal >>> 16) & 0xff;
+            rep[b + 3] = (packedVal >>> 24) & 0xff;
+          }
+        } else if (cmd === LIBHMK_CMD.ANALOG_INFO_HD) {
+          const offset = data[1];
+          const count = Math.min(15, 61 - offset);
+          rep[0] = LIBHMK_CMD.ANALOG_INFO_HD;
+          for (let i = 0; i < count; i++) {
+            const k = offset + i;
+            const adc = 2000 - k * 5;
+            const distUm = k === 16 ? 1234 : k * 10;
+            const b = 1 + i * 4;
+            rep[b] = adc & 0xff;
+            rep[b + 1] = (adc >>> 8) & 0xff;
+            rep[b + 2] = distUm & 0xff;
+            rep[b + 3] = (distUm >>> 8) & 0xff;
+          }
+        } else {
+          rep[0] = LIBHMK_CMD.UNKNOWN;
+        }
+        t.emitInput(rep);
+      });
+    };
+
+    const client = new LibhmkClient(transport);
+    const req = encodeSetActuationHdRange(0, 16, [sample]);
+    expect(req.byteLength).toBe(8);
+    expect(req[0]).toBe(0xf2);
+    await client.setActuationHdRange(0, 16, [sample]);
+    const readBack = await client.getActuationHdMap(0);
+    expect(readBack).not.toBeNull();
+    expect(readBack![16]).toEqual(sample);
+
+    const analogHd = await client.getAnalogInfoHd(3.5);
+    expect(analogHd).not.toBeNull();
+    expect(analogHd![16].distanceUm).toBe(1234);
+    expect(analogHd![16].mm).toBeCloseTo(1.234, 4);
+
+    // Direct chunk decoder checks
+    const repHd = new Uint8Array(64);
+    repHd[0] = 0xf1;
+    repHd[1] = packed & 0xff;
+    repHd[2] = (packed >>> 8) & 0xff;
+    repHd[3] = (packed >>> 16) & 0xff;
+    repHd[4] = (packed >>> 24) & 0xff;
+    const decChunk = decodeActuationHdChunk(repHd, 1);
+    expect(decChunk.anyValid).toBe(true);
+    expect(decChunk.entries[0]).toEqual(sample);
+
+    const repAnalog = new Uint8Array(64);
+    repAnalog[0] = 0xf3;
+    repAnalog[1] = 0xd0;
+    repAnalog[2] = 0x07; // adc = 2000
+    repAnalog[3] = 0xe8;
+    repAnalog[4] = 0x03; // distanceUm = 1000
+    expect(decodeAnalogHdChunk(repAnalog, 60, 3.5)[0].distanceUm).toBe(1000);
+
+    // Pre-v2.15 fallback: 0xFF returns null cleanly for both 0xF1 and 0xF3
+    const legacyTransport = new MockHidTransport(64);
+    legacyTransport.onSend = (_rid, _data, t) => {
+      queueMicrotask(() => {
+        const rep = new Uint8Array(64);
+        rep[0] = LIBHMK_CMD.UNKNOWN;
+        t.emitInput(rep);
+      });
+    };
+    const legacyClient = new LibhmkClient(legacyTransport);
+    expect(await legacyClient.getActuationHdMap(0)).toBeNull();
+    expect(await legacyClient.getAnalogInfoHd(3.5)).toBeNull();
+  });
+
+  it('enforces PERF_FLAG_TOURNAMENT_SAFE (0x04), <= 4 distinct priority mux cap, and extended 0xEE v2.15 health', () => {
+    expect(PERF_FLAGS.TOURNAMENT_SAFE).toBe(0x04);
+    expect(PERF_FLAGS.MASK).toBe(0x07);
+    expect(PERF_MAX_PRIORITY_MUXES).toBe(4);
+    expect(HEALTH_EXT_WIRE_LEN).toBe(24);
+
+    // Tournament Safe bit 2 encode/decode roundtrip
+    const tourneyCfg = {
+      antiTouch: false,
+      hyperTachyon: true,
+      tournamentSafe: true,
+      priorityKeys: [16, 29, 30, 31], // WASD (3 muxes)
+    };
+    const payload = encodePerfConfigPayload(tourneyCfg);
+    expect(payload[0]).toBe(0x06); // HYPER_TACHYON | TOURNAMENT_SAFE
+    const repPerf = new Uint8Array(64);
+    repPerf[0] = LIBHMK_CMD.GET_PERF_CONFIG;
+    repPerf.set(payload, 1);
+    expect(decodePerfConfigReply(repPerf)).toEqual(tourneyCfg);
+
+    // 5-mux selection is blocked on encode & canAddPriorityKey, but tolerated on decode + trimmed cleanly
+    const fiveMuxKeys = [16, 29, 30, 31, 56, 60]; // muxes {4, 0, 5, 3, 1} = 5 muxes
+    expect(countPriorityMuxes(fiveMuxKeys)).toBe(5);
+    expect(canAddPriorityKey([29, 30, 31, 56, 60], 16)).toBe(false);
+    expect(() =>
+      encodePerfConfigPayload({
+        antiTouch: false,
+        hyperTachyon: true,
+        tournamentSafe: false,
+        priorityKeys: fiveMuxKeys,
+      }),
+    ).toThrow(/mux/i);
+    const trimmed = trimPriorityKeysToMaxMuxes(fiveMuxKeys);
+    expect(countPriorityMuxes(trimmed)).toBe(4);
+
+    // Extended 41-byte 0xEE v2.15 health decode (including negative i16 thermalSpanPpm)
+    const repHealth = new Uint8Array(64);
+    const dv = new DataView(repHealth.buffer);
+    repHealth[0] = LIBHMK_CMD.GET_HEALTH;
+    dv.setUint16(1, 3305, true); // vddaMv
+    dv.setUint16(3, 2480, true); // pb0Adc
+    dv.setUint16(5, 3050, true); // pa4Adc
+    dv.setInt16(7, 365, true); // tempDeciC (36.5 C)
+    dv.setUint16(9, 168, true); // sysclkMhz
+    repHealth[11] = 0; // brownoutActive
+    repHealth[12] = 15; // fwMinor = v2.15
+    dv.setUint32(13, 987654, true); // frameSeq
+    dv.setUint16(17, 19, true); // scanToUsbUs
+    dv.setUint16(19, 7, true); // sofJitterUsX10 (0.7 us)
+    dv.setUint16(21, 3285, true); // minVddaMv
+    dv.setUint32(23, 1234, true); // wlEraseCount
+    dv.setUint16(27, 2, true); // pvmBrownoutCount
+    const flags =
+      HEALTH_FEAT_FLAGS.ACT2_HD |
+      HEALTH_FEAT_FLAGS.SOF_PHASE_LOCK |
+      HEALTH_FEAT_FLAGS.TOURNAMENT_SAFE_AVAIL |
+      HEALTH_FEAT_FLAGS.SOF_LOCKED_NOW |
+      HEALTH_FEAT_FLAGS.TOURNAMENT_ACTIVE;
+    dv.setUint32(29, flags, true); // fwFeatureFlags
+    dv.setUint16(33, 3, true); // activePrioMuxes
+    dv.setUint16(35, 32768, true); // vddaScaleQ15
+    dv.setInt16(37, -480, true); // thermalSpanPpm (signed negative)
+    dv.setUint16(39, 0, true); // reservedExt
+
+    const h15 = decodeHealthReply(repHealth);
+    expect(h15.fwMinor).toBe(15);
+    expect(h15.ext).toEqual({
+      scanToUsbUs: 19,
+      sofJitterUsX10: 7,
+      minVddaMv: 3285,
+      wlEraseCount: 1234,
+      pvmBrownoutCount: 2,
+      fwFeatureFlags: flags,
+      activePrioMuxes: 3,
+      vddaScaleQ15: 32768,
+      thermalSpanPpm: -480,
+      reservedExt: 0,
+    });
+    expect(
+      detectCustomReleaseVersion({
+        version: 0x0108,
+        rgb: {},
+        keyCal: [],
+        indicators: {},
+        switchTypes: [],
+        health: h15,
+        perfConfig: tourneyCfg,
+      }).releaseVersion,
+    ).toBe('v2.15');
+
+    // Pre-v2.15 17-byte reply (fwMinor: 14) omits `ext` cleanly
+    const rep14 = repHealth.slice(0, 17);
+    rep14[12] = 14;
+    const h14 = decodeHealthReply(rep14);
+    expect(h14.fwMinor).toBe(14);
+    expect(h14.ext).toBeUndefined();
   });
 
   it('localPrefs uses neutral Profile 1..4 defaults and migrates untouched legacy defaults', () => {

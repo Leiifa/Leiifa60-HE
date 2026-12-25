@@ -189,27 +189,82 @@ export const LIBHMK_CMD = {
   GET_HEALTH: 0xee,
   GET_PERF_CONFIG: 0xef,
   SET_PERF_CONFIG: 0xf0,
+  GET_ACTUATION_HD: 0xf1,
+  SET_ACTUATION_HD: 0xf2,
+  ANALOG_INFO_HD: 0xf3,
 } as const;
 
 /** Alias for `LIBHMK_CMD.GET_HEALTH` (`0xEE`, LeiifaMLv2 v2.11+ live board health telemetry). */
 export const CMD_GET_HEALTH = LIBHMK_CMD.GET_HEALTH;
 
-/** Aliases for `0xEF`/`0xF0` (LeiifaMLv2 v2.14+ Anti-Touch & Hyper-Tachyon priority config). */
+/** Aliases for `0xEF`/`0xF0` (LeiifaMLv2 v2.14+ Anti-Touch, Hyper-Tachyon & v2.15+ Tournament Safe). */
 export const CMD_GET_PERF_CONFIG = LIBHMK_CMD.GET_PERF_CONFIG;
 export const CMD_SET_PERF_CONFIG = LIBHMK_CMD.SET_PERF_CONFIG;
 
-/** Performance config flag bits (`0xEF`/`0xF0`, LeiifaMLv2 v2.14+). */
+/** Aliases for `0xF1`/`0xF2`/`0xF3` (LeiifaMLv2 v2.15+ ACT2 0.005 mm high-res actuation & 1 um live travel). */
+export const CMD_GET_ACTUATION_HD = LIBHMK_CMD.GET_ACTUATION_HD;
+export const CMD_SET_ACTUATION_HD = LIBHMK_CMD.SET_ACTUATION_HD;
+export const CMD_ANALOG_INFO_HD = LIBHMK_CMD.ANALOG_INFO_HD;
+
+/** ACT2 high-resolution actuation & live telemetry constants (`loop2_dsp_spec.md` §4). */
+export const ACT2_LIMITS = {
+  /** Wire physical step size in micrometers (0.005 mm). */
+  UNIT_UM: 5,
+  /** Wire physical step size in millimeters. */
+  UNIT_MM: 0.005,
+  /** Maximum travel value in 0.005 mm units (4.000 mm). */
+  MAX_UNITS: 800,
+  /** Minimum actuation point in 0.005 mm units (0.010 mm). */
+  MIN_ACT_UNITS: 2,
+  /** Keys per `0xF1`/`0xF2` packet (4 bytes/key -> 60 B payload). */
+  KEYS_PER_PACKET: 15,
+  /** Keys per `0xF3` high-res analog packet (4 bytes/key -> 60 B payload). */
+  ANALOG_HD_KEYS_PER_PACKET: 15,
+} as const;
+
+/** Performance config flag bits (`0xEF`/`0xF0`, LeiifaMLv2 v2.14+ / v2.15+). */
 export const PERF_FLAGS = {
   ANTI_TOUCH: 1 << 0,
   HYPER_TACHYON: 1 << 1,
-  MASK: 0x03,
+  TOURNAMENT_SAFE: 1 << 2,
+  MASK: 0x07,
 } as const;
 
 /** Maximum number of priority keys supported by the Hyper-Tachyon interleaved scanner. */
 export const PERF_MAX_PRIORITY_KEYS = 8;
 
+/** Maximum number of distinct hardware mux channels for Tachyon 2.0 priority keys (v2.15+ cap). */
+export const PERF_MAX_PRIORITY_MUXES = 4;
+
 /** Wire payload length (bytes after opcode) for `GET_PERF_CONFIG` / `SET_PERF_CONFIG`. */
 export const PERF_CONFIG_WIRE_LEN = 16;
+
+/** Exact hardware mux-group mapping (0..7) for each of the 61 keys on MAD60 HE V2. */
+export const KEY_TO_MUX: readonly number[] = [
+  1, 2, 6, 2, 6, 2, 6, 1, 2, 6, 2, 6, 6, 7, 2, 1, 4, 1, 4, 1, 4, 2, 1, 4, 1, 4, 4, 6, 3, 0,
+  5, 0, 5, 0, 5, 7, 0, 5, 0, 7, 5, 4, 7, 3, 7, 3, 7, 5, 3, 7, 3, 0, 3, 6, 7, 3, 3, 5, 3, 0,
+  1,
+];
+
+/** Keys routed through ADC channel PA7 (28.5-cycle / 41-cycle total sample time on Loop 1/2). */
+export const PA7_KEYS: readonly number[] = [13, 27, 40, 52, 59, 60];
+
+/** Extended `0xEE` board health tail length in bytes (bytes 17..=40, LeiifaMLv2 v2.15+). */
+export const HEALTH_EXT_WIRE_LEN = 24;
+
+/** Extended `0xEE` `fw_feature_flags` bitfield (LeiifaMLv2 v2.15+). */
+export const HEALTH_FEAT_FLAGS = {
+  ACT2_HD: 1 << 0,
+  SOF_PHASE_LOCK: 1 << 1,
+  PVM_2V9_GUARD: 1 << 2,
+  TOURNAMENT_SAFE_AVAIL: 1 << 3,
+  MUX_BLEED_SHIELD: 1 << 4,
+  WL_DEBOUNCE: 1 << 5,
+  WL_RAM_FALLBACK: 1 << 6,
+  MAGNETIC_ANOMALY: 1 << 7,
+  SOF_LOCKED_NOW: 1 << 8,
+  TOURNAMENT_ACTIVE: 1 << 9,
+} as const;
 
 /** RGB indicator flag bits (`src/libhmk.rs` v2.09+). */
 export const RGB_IND_FLAGS = {

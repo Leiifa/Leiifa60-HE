@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  HEALTH_FEAT_FLAGS,
   LIBHMK_LIMITS,
   formatLibhmkVersion,
   parseAndValidateLibhmkBackup,
@@ -850,6 +851,24 @@ export function SettingsBackupView() {
               <StatusPill tone={healthLowPower ? 'warn' : 'ok'}>
                 Power: {healthLowPower ? 'Low Power' : 'Healthy'}
               </StatusPill>
+              {boardHealth.ext && (
+                <>
+                  <StatusPill
+                    tone={
+                      (boardHealth.ext.fwFeatureFlags & HEALTH_FEAT_FLAGS.SOF_LOCKED_NOW) !== 0
+                        ? 'ok'
+                        : 'neutral'
+                    }
+                  >
+                    {(boardHealth.ext.fwFeatureFlags & HEALTH_FEAT_FLAGS.SOF_LOCKED_NOW) !== 0
+                      ? '8K SOF Locked'
+                      : 'SOF Free-Run'}
+                  </StatusPill>
+                  {(boardHealth.ext.fwFeatureFlags & HEALTH_FEAT_FLAGS.TOURNAMENT_ACTIVE) !== 0 && (
+                    <StatusPill tone="ok">Tournament Safe</StatusPill>
+                  )}
+                </>
+              )}
               <span className="text-[12px] text-muted">
                 Live sensors inside your keyboard. Safe temperatures stay below 55 °C and steady
                 USB power sits near 3.30 V.
@@ -868,8 +887,25 @@ export function SettingsBackupView() {
                 label="Processor Speed"
                 value={`${boardHealth.sysclkMhz} MHz · Low-power sleep active`}
                 mono
-                last
+                last={!boardHealth.ext}
               />
+              {boardHealth.ext && (() => {
+                const ext = boardHealth.ext;
+                const sofLocked = (ext.fwFeatureFlags & HEALTH_FEAT_FLAGS.SOF_LOCKED_NOW) !== 0;
+                const sofVal = sofLocked
+                  ? `Locked · ${ext.scanToUsbUs} µs scan→USB · ±${(ext.sofJitterUsX10 / 10).toFixed(1)} µs jitter`
+                  : 'Unlocked (1 kHz or free-running)';
+                const railVal = `${(ext.minVddaMv / 1000).toFixed(3)} V min · ${ext.pvmBrownoutCount} PVM trips · ${(ext.vddaScaleQ15 / 32768).toFixed(4)}× gain`;
+                const ppmSign = ext.thermalSpanPpm >= 0 ? '+' : '';
+                const wearVal = `${ext.wlEraseCount.toLocaleString()} erases · ${ppmSign}${ext.thermalSpanPpm} ppm NdFeB · ${ext.activePrioMuxes}/4 T2 muxes`;
+                return (
+                  <>
+                    <SpecRow label="USB 8K SOF Sync" value={sofVal} mono />
+                    <SpecRow label="Rail Floor & PVM Guard" value={railVal} mono />
+                    <SpecRow label="Flash Wear & Thermal Comp" value={wearVal} mono last />
+                  </>
+                );
+              })()}
             </div>
 
             {boardHealth.brownoutActive && (
@@ -879,6 +915,32 @@ export function SettingsBackupView() {
                 usually resolves this.
               </InfoBox>
             )}
+
+            {boardHealth.ext &&
+              boardHealth.ext.minVddaMv > 0 &&
+              boardHealth.ext.minVddaMv < 3220 &&
+              !boardHealth.brownoutActive && (
+                <InfoBox tone="warn" icon="warning">
+                  Session minimum 3.3 V rail touched{' '}
+                  <strong>{(boardHealth.ext.minVddaMv / 1000).toFixed(3)} V</strong>. Using a
+                  direct motherboard USB port keeps analog Hall readings maximally stable.
+                </InfoBox>
+              )}
+
+            {boardHealth.ext &&
+              (boardHealth.ext.fwFeatureFlags & HEALTH_FEAT_FLAGS.MAGNETIC_ANOMALY) !== 0 && (
+                <InfoBox tone="warn" icon="warning" title="External magnetic field detected">
+                  A strong external magnet (e.g. MagSafe phone, speaker, or desk magnet) shifted
+                  resting Hall baselines at boot. Move magnets away and re-plug if needed.
+                </InfoBox>
+              )}
+
+            {boardHealth.ext &&
+              (boardHealth.ext.fwFeatureFlags & HEALTH_FEAT_FLAGS.WL_RAM_FALLBACK) !== 0 && (
+                <InfoBox tone="warn" icon="warning" title="Flash write protection active">
+                  Settings are temporarily running in RAM-only mode to protect onboard flash.
+                </InfoBox>
+              )}
           </>
         )}
       </Card>

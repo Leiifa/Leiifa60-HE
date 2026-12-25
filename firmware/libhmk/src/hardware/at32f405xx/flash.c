@@ -19,6 +19,14 @@
 
 void flash_init(void) {}
 
+static bool flash_power_is_safe(void) {
+  if (pwc_flag_get(PWC_PVM_OUTPUT_FLAG) == SET || analog_is_brownout()) {
+    board_record_pvm_brownout();
+    return false;
+  }
+  return true;
+}
+
 bool flash_erase(uint32_t sector) {
 #if defined(MAD60HE_BRINGUP_USB_ONLY) && MAD60HE_BRINGUP_USB_ONLY
   (void)sector;
@@ -29,6 +37,8 @@ bool flash_erase(uint32_t sector) {
     return false;
 #endif
   if (sector >= FLASH_NUM_SECTORS)
+    return false;
+  if (!flash_power_is_safe())
     return false;
 
   flash_unlock();
@@ -71,6 +81,8 @@ bool flash_write(uint32_t addr, const void *buf, uint32_t len) {
   if ((addr & 3U) != 0U || len > ((uint32_t)FLASH_SIZE / 4U) ||
       addr > ((uint32_t)FLASH_SIZE - len * 4U))
     return false;
+  if (!flash_power_is_safe())
+    return false;
 
   const uint8_t *buf8 = (const uint8_t *)buf;
 
@@ -81,6 +93,10 @@ bool flash_write(uint32_t addr, const void *buf, uint32_t len) {
     if ((i & 0xFFU) == 0U)
       board_watchdog_feed();
 #endif
+    if ((i & 0x3FU) == 0U && !flash_power_is_safe()) {
+      flash_lock();
+      return false;
+    }
     uint32_t word;
     memcpy(&word, buf8 + i * 4U, sizeof(word));
     if (flash_word_program(FLASH_BASE + addr + i * 4U, word) !=

@@ -15,6 +15,7 @@
 
 #include "layout.h"
 
+#include "actuation_hd.h"
 #include "advanced_keys.h"
 #include "deferred_actions.h"
 #include "eeconfig.h"
@@ -27,6 +28,7 @@
 #if defined(MAD60HE_V2_RGB_ENABLED) && MAD60HE_V2_RGB_ENABLED
 #include "rgb_engine.h"
 #endif
+#include "wear_leveling.h"
 #include "xinput.h"
 
 _Static_assert(NUM_KEYS <= 64, "layout.c uint64_t key masks require NUM_KEYS <= 64");
@@ -110,7 +112,7 @@ __attribute__((always_inline)) static inline void layout_layer_lock(void) {
  *
  * @return Keycode
  */
-static uint8_t layout_get_keycode(uint8_t current_layer, uint8_t key) {
+HMK_RAMFUNC static uint8_t layout_get_keycode(uint8_t current_layer, uint8_t key) {
   // Find the first active layer with a non-transparent keycode
   for (uint32_t i = (uint32_t)current_layer + 1; i-- > 0;) {
     if (((layer_mask >> i) & 1) == 0)
@@ -131,12 +133,12 @@ static bool should_send_reports;
 // Whether the key is disabled by `SP_KEY_LOCK`
 static bitmap_t key_disabled[] = MAKE_BITMAP(NUM_KEYS);
 
-// Track whether the key is currently active in the layout engine.
-static uint64_t key_press_mask;
+// Track whether the key is currently active in the layout engine (32-bit split).
+static uint32_t key_press_mask[2];
 #if defined(MAD60HE_V2_RGB_ENABLED) && MAD60HE_V2_RGB_ENABLED
 // Track physical key press edges so sub-16 ms RT taps always trigger RGB
 // reactive fade/ripple effects even when a key is mapped to XInput or locked.
-static uint64_t phys_press_mask;
+static uint32_t phys_press_mask[2];
 #endif
 // Store the keycodes of the currently pressed keys. Layer/profile may change so
 // we need to remember the keycodes we pressed to release them correctly.
@@ -147,7 +149,7 @@ static uint8_t active_keycodes[NUM_KEYS];
 static uint8_t advanced_key_indices[NUM_LAYERS][NUM_KEYS];
 // Same as `active_keycodes` but for advanced keys
 static uint8_t active_advanced_keys[NUM_KEYS];
-static uint64_t active_ak_mask;
+static uint32_t active_ak_mask[2];
 
 static void layout_release_active_normal_keys(void) {
   for (uint32_t i = 0; i < NUM_KEYS; i++) {
@@ -171,24 +173,55 @@ bool layout_key_has_advanced(uint8_t layer, uint8_t key) {
 void layout_reset_state(void) {
   layout_release_active_normal_keys();
   memset(active_advanced_keys, 0, sizeof(active_advanced_keys));
-  active_ak_mask = 0ULL;
-  key_press_mask = 0ULL;
+  active_ak_mask[0] = 0U;
+  active_ak_mask[1] = 0U;
+  key_press_mask[0] = 0U;
+  key_press_mask[1] = 0U;
 #if defined(MAD60HE_V2_RGB_ENABLED) && MAD60HE_V2_RGB_ENABLED
-  phys_press_mask = 0ULL;
+  phys_press_mask[0] = 0U;
+  phys_press_mask[1] = 0U;
 #endif
   layer_mask = 0U;
   default_layer = 0U;
   memset(key_disabled, 0, sizeof(key_disabled));
+  if (should_send_reports) {
+    hid_send_reports();
+    should_send_reports = false;
+  }
 #if defined(MAD60HE_V2_RGB_ENABLED) && MAD60HE_V2_RGB_ENABLED
   rgb_notify_layer_change();
 #endif
 }
 
+static bool layout_dks_is_multi_action(const dynamic_keystroke_t *dks) {
+  uint32_t bound = 0U;
+  for (uint32_t j = 0U; j < NUM_DYNAMIC_KEYSTROKE_MAX_BINDINGS; j++) {
+    if (dks->keycodes[j] != KC_NO) {
+      bound++;
+      /* Also treat multi-stage press/tap automation on 1 key as multi-action */
+      uint32_t active_stages = 0U;
+      for (uint32_t s = 0U; s < 4U; s++) {
+        const uint8_t act =
+            (uint8_t)(((uint32_t)dks->bitmap[j] >> (s * 2U)) & 3U);
+        if (act == DKS_ACTION_PRESS || act == DKS_ACTION_TAP) {
+          active_stages++;
+        }
+      }
+      if (active_stages > 1U)
+        return true;
+    }
+  }
+  return bound > 1U;
+}
+
 void layout_load_advanced_keys(void) {
   advanced_key_init();
 
+  const bool tourney_safe = perf_config_tournament_safe_fast();
+
   memset(active_advanced_keys, 0, sizeof(active_advanced_keys));
-  active_ak_mask = 0ULL;
+  active_ak_mask[0] = 0U;
+  active_ak_mask[1] = 0U;
   memset(advanced_key_indices, 0, sizeof(advanced_key_indices));
   for (uint32_t i = 0; i < NUM_ADVANCED_KEYS; i++) {
     const advanced_key_t *ak = &CURRENT_PROFILE.advanced_keys[i];
@@ -196,6 +229,17 @@ void layout_load_advanced_keys(void) {
     if (ak->type == AK_TYPE_NONE || ak->layer >= NUM_LAYERS ||
         ak->key >= NUM_KEYS)
       continue;
+
+    // P0-T5 Tournament-Safe Lock (CS2 / ESL / Vanguard / FACEIT / osu! legal):
+    // Bypass SOCD Null-Bind, Hardware Macros, and multi-action DKS while
+    // keeping Rapid Trigger, Continuous RT, 8K, and Hyper-Tachyon 100% active!
+    if (tourney_safe) {
+      if (ak->type == AK_TYPE_NULL_BIND || ak->type == AK_TYPE_MACRO)
+        continue;
+      if (ak->type == AK_TYPE_DYNAMIC_KEYSTROKE &&
+          layout_dks_is_multi_action(&ak->dynamic_keystroke))
+        continue;
+    }
 
     if (ak->type == AK_TYPE_NULL_BIND) {
       if (ak->null_bind.secondary_key >= NUM_KEYS)
@@ -210,46 +254,52 @@ void layout_load_advanced_keys(void) {
   }
 }
 
-__attribute__((section(".ramfunc"), optimize("O2"))) void layout_task(void) {
+HMK_RAMFUNC void layout_task(void) {
   static advanced_key_event_t ak_event = {0};
-  static uint32_t last_ak_tick = 0;
+  static uint32_t last_ak_tick = 0U;
 
   bool has_non_tap_hold_press = false;
   const bool xinput_active =
-      eeconfig->options.xinput_enabled && xinput_is_active();
+      eeconfig->options.xinput_enabled && xinput_is_active_fast();
 #if defined(MAD60HE_V2_RGB_ENABLED) && MAD60HE_V2_RGB_ENABLED
-  const bool tachyon_active = rgb_is_tachyon_active();
+  const bool tachyon_active = rgb_is_tachyon_active_fast();
 #endif
 
-  // Build 64-bit pressed snapshot once for fast change detection.
-  uint64_t cur_pressed_mask = 0ULL;
-  for (uint32_t i = 0; i < NUM_KEYS; i++) {
-    if (key_matrix[i].is_pressed) {
-      cur_pressed_mask |= (1ULL << i);
-    }
-  }
+  // O(1) pressed-key bitmask snapshot maintained directly by matrix_scan()
+  // (eliminates the 61-key 732-cycle full-board scan loop on every mux step!).
+  const uint32_t cur_lo = matrix_pressed_mask[0];
+  const uint32_t cur_hi = matrix_pressed_mask[1];
 
 #if defined(MAD60HE_V2_RGB_ENABLED) && MAD60HE_V2_RGB_ENABLED
   if (!tachyon_active) {
-    uint64_t rising = cur_pressed_mask & ~phys_press_mask;
-    phys_press_mask = cur_pressed_mask;
-    while (rising != 0ULL) {
-      const uint32_t k = (uint32_t)__builtin_ctzll(rising);
-      rising &= rising - 1ULL;
+    uint32_t rising0 = cur_lo & ~phys_press_mask[0];
+    uint32_t rising1 = cur_hi & ~phys_press_mask[1];
+    phys_press_mask[0] = cur_lo;
+    phys_press_mask[1] = cur_hi;
+    while (rising0 != 0U) {
+      const uint32_t k = hmk_ctz32(rising0);
+      rising0 &= rising0 - 1U;
+      rgb_notify_key_press((uint8_t)k);
+    }
+    while (rising1 != 0U) {
+      const uint32_t k = 32U + hmk_ctz32(rising1);
+      rising1 &= rising1 - 1U;
       rgb_notify_key_press((uint8_t)k);
     }
   }
 #endif
 
-  if (xinput_active) {
-    for (uint32_t i = 0; i < NUM_KEYS; i++) {
-      const uint64_t bit = (1ULL << i);
-      const bool pressed = (cur_pressed_mask & bit) != 0ULL;
-      const bool last_key_press = (key_press_mask & bit) != 0ULL;
+  if (__builtin_expect(xinput_active, 0)) {
+    const uint32_t cur_words[2] = {cur_lo, cur_hi};
+    for (uint32_t i = 0U; i < NUM_KEYS; i++) {
+      const uint32_t word = i >> 5U;
+      const uint32_t bit = 1UL << (i & 31U);
+      const bool pressed = (cur_words[word] & bit) != 0U;
+      const bool last_key_press = (key_press_mask[word] & bit) != 0U;
       const uint8_t current_layer = layout_get_current_layer();
 
       bool kb_disabled = false;
-      if (current_layer == 0) {
+      if (current_layer == 0U) {
         if (CURRENT_PROFILE.gamepad_buttons[i] != GP_BUTTON_NONE) {
           xinput_process((uint8_t)i);
           if (CURRENT_PROFILE.gamepad_options.gamepad_override)
@@ -268,43 +318,43 @@ __attribute__((section(".ramfunc"), optimize("O2"))) void layout_task(void) {
 
           if (ak_index) {
             active_advanced_keys[i] = ak_index;
-            active_ak_mask |= bit;
+            active_ak_mask[word] |= bit;
             ak_event = (advanced_key_event_t){
                 .type = AK_EVENT_TYPE_PRESS,
                 .key = (uint8_t)i,
                 .keycode = keycode,
-                .ak_index = (uint8_t)(ak_index - 1),
+                .ak_index = (uint8_t)(ak_index - 1U),
             };
             advanced_key_process(&ak_event);
             has_non_tap_hold_press |=
-                (CURRENT_PROFILE.advanced_keys[ak_index - 1].type !=
+                (CURRENT_PROFILE.advanced_keys[ak_index - 1U].type !=
                  AK_TYPE_TAP_HOLD);
           } else {
             active_keycodes[i] = keycode;
             layout_register((uint8_t)i, keycode);
             has_non_tap_hold_press |= (keycode != KC_NO);
           }
-          key_press_mask |= bit;
+          key_press_mask[word] |= bit;
         }
       } else if (!pressed && last_key_press) {
         const uint8_t keycode = active_keycodes[i];
         const uint8_t ak_index = active_advanced_keys[i];
 
         if (ak_index) {
-          active_advanced_keys[i] = 0;
-          active_ak_mask &= ~bit;
+          active_advanced_keys[i] = 0U;
+          active_ak_mask[word] &= ~bit;
           ak_event = (advanced_key_event_t){
               .type = AK_EVENT_TYPE_RELEASE,
               .key = (uint8_t)i,
               .keycode = keycode,
-              .ak_index = (uint8_t)(ak_index - 1),
+              .ak_index = (uint8_t)(ak_index - 1U),
           };
           advanced_key_process(&ak_event);
         } else {
           active_keycodes[i] = KC_NO;
           layout_unregister((uint8_t)i, keycode);
         }
-        key_press_mask &= ~bit;
+        key_press_mask[word] &= ~bit;
       } else if (pressed && last_key_press) {
         const uint8_t ak_index = active_advanced_keys[i];
         if (ak_index) {
@@ -312,100 +362,112 @@ __attribute__((section(".ramfunc"), optimize("O2"))) void layout_task(void) {
               .type = AK_EVENT_TYPE_HOLD,
               .key = (uint8_t)i,
               .keycode = active_keycodes[i],
-              .ak_index = (uint8_t)(ak_index - 1),
+              .ak_index = (uint8_t)(ak_index - 1U),
           };
           advanced_key_process(&ak_event);
         }
       }
     }
   } else {
-    // Tier 0 fast path: visit ONLY keys with press/release edges or held AKs.
-    uint64_t visit =
-        (cur_pressed_mask ^ key_press_mask) | (cur_pressed_mask & active_ak_mask);
-    while (visit != 0ULL) {
-      const uint32_t i = (uint32_t)__builtin_ctzll(visit);
-      const uint64_t bit = (1ULL << i);
-      visit &= visit - 1ULL;
+    // Tier 0 O(1) fast path: 32-bit rbit+clz (zero __ctzdi2 Flash veneer!)
+    const uint32_t cur_words[2] = {cur_lo, cur_hi};
+    const uint32_t visit_words[2] = {
+        (cur_lo ^ key_press_mask[0]) | (cur_lo & active_ak_mask[0]),
+        (cur_hi ^ key_press_mask[1]) | (cur_hi & active_ak_mask[1]),
+    };
 
-      const bool pressed = (cur_pressed_mask & bit) != 0ULL;
-      const bool last_key_press = (key_press_mask & bit) != 0ULL;
-      const uint8_t current_layer = layout_get_current_layer();
+    if ((visit_words[0] | visit_words[1]) != 0U) {
+      for (uint32_t word = 0U; word < 2U; word++) {
+        uint32_t v = visit_words[word];
+        while (v != 0U) {
+          const uint32_t b = hmk_ctz32(v);
+          const uint32_t bit = 1UL << b;
+          const uint32_t i = (word << 5U) | b;
+          v &= v - 1U;
 
-      if (pressed && !last_key_press) {
-        if ((current_layer == 0) && bitmap_get(key_disabled, i))
-          continue;
+          const bool pressed = (cur_words[word] & bit) != 0U;
+          const bool last_key_press = (key_press_mask[word] & bit) != 0U;
+          const uint8_t current_layer = layout_get_current_layer();
 
-        const uint8_t keycode = layout_get_keycode(current_layer, (uint8_t)i);
-        const uint8_t ak_index = advanced_key_indices[current_layer][i];
+          if (pressed && !last_key_press) {
+            if ((current_layer == 0U) && bitmap_get(key_disabled, i))
+              continue;
 
-        if (ak_index) {
-          active_advanced_keys[i] = ak_index;
-          active_ak_mask |= bit;
-          ak_event = (advanced_key_event_t){
-              .type = AK_EVENT_TYPE_PRESS,
-              .key = (uint8_t)i,
-              .keycode = keycode,
-              .ak_index = (uint8_t)(ak_index - 1),
-          };
-          advanced_key_process(&ak_event);
-          has_non_tap_hold_press |=
-              (CURRENT_PROFILE.advanced_keys[ak_index - 1].type !=
-               AK_TYPE_TAP_HOLD);
-        } else {
-          active_keycodes[i] = keycode;
-          layout_register((uint8_t)i, keycode);
-          has_non_tap_hold_press |= (keycode != KC_NO);
-        }
-        key_press_mask |= bit;
-      } else if (!pressed && last_key_press) {
-        const uint8_t keycode = active_keycodes[i];
-        const uint8_t ak_index = active_advanced_keys[i];
+            const uint8_t keycode =
+                layout_get_keycode(current_layer, (uint8_t)i);
+            const uint8_t ak_index = advanced_key_indices[current_layer][i];
 
-        if (ak_index) {
-          active_advanced_keys[i] = 0;
-          active_ak_mask &= ~bit;
-          ak_event = (advanced_key_event_t){
-              .type = AK_EVENT_TYPE_RELEASE,
-              .key = (uint8_t)i,
-              .keycode = keycode,
-              .ak_index = (uint8_t)(ak_index - 1),
-          };
-          advanced_key_process(&ak_event);
-        } else {
-          active_keycodes[i] = KC_NO;
-          layout_unregister((uint8_t)i, keycode);
-        }
-        key_press_mask &= ~bit;
-      } else if (pressed && last_key_press) {
-        const uint8_t ak_index = active_advanced_keys[i];
-        if (ak_index) {
-          ak_event = (advanced_key_event_t){
-              .type = AK_EVENT_TYPE_HOLD,
-              .key = (uint8_t)i,
-              .keycode = active_keycodes[i],
-              .ak_index = (uint8_t)(ak_index - 1),
-          };
-          advanced_key_process(&ak_event);
+            if (ak_index) {
+              active_advanced_keys[i] = ak_index;
+              active_ak_mask[word] |= bit;
+              ak_event = (advanced_key_event_t){
+                  .type = AK_EVENT_TYPE_PRESS,
+                  .key = (uint8_t)i,
+                  .keycode = keycode,
+                  .ak_index = (uint8_t)(ak_index - 1U),
+              };
+              advanced_key_process(&ak_event);
+              has_non_tap_hold_press |=
+                  (CURRENT_PROFILE.advanced_keys[ak_index - 1U].type !=
+                   AK_TYPE_TAP_HOLD);
+            } else {
+              active_keycodes[i] = keycode;
+              layout_register((uint8_t)i, keycode);
+              has_non_tap_hold_press |= (keycode != KC_NO);
+            }
+            key_press_mask[word] |= bit;
+          } else if (!pressed && last_key_press) {
+            const uint8_t keycode = active_keycodes[i];
+            const uint8_t ak_index = active_advanced_keys[i];
+
+            if (ak_index) {
+              active_advanced_keys[i] = 0U;
+              active_ak_mask[word] &= ~bit;
+              ak_event = (advanced_key_event_t){
+                  .type = AK_EVENT_TYPE_RELEASE,
+                  .key = (uint8_t)i,
+                  .keycode = keycode,
+                  .ak_index = (uint8_t)(ak_index - 1U),
+              };
+              advanced_key_process(&ak_event);
+            } else {
+              active_keycodes[i] = KC_NO;
+              layout_unregister((uint8_t)i, keycode);
+            }
+            key_press_mask[word] &= ~bit;
+          } else if (pressed && last_key_press) {
+            const uint8_t ak_index = active_advanced_keys[i];
+            if (ak_index) {
+              ak_event = (advanced_key_event_t){
+                  .type = AK_EVENT_TYPE_HOLD,
+                  .key = (uint8_t)i,
+                  .keycode = active_keycodes[i],
+                  .ak_index = (uint8_t)(ak_index - 1U),
+              };
+              advanced_key_process(&ak_event);
+            }
+          }
         }
       }
     }
   }
 
-  if (has_non_tap_hold_press || timer_elapsed(last_ak_tick) > 0) {
-    // We only need to tick the advanced keys every 1ms, or when there is a
-    // non-Tap-Hold key press event since these are the only cases that
-    // the advanced keys might perform an action.
+  const uint32_t now_ms = timer_read_fast();
+  if (__builtin_expect(has_non_tap_hold_press || (now_ms != last_ak_tick), 0)) {
     advanced_key_tick(has_non_tap_hold_press);
-    last_ak_tick = timer_read();
+    last_ak_tick = now_ms;
   }
 
-  if (should_send_reports) {
+  // Fix #3: Run deferred_action_process() BEFORE hid_send_reports() so ready
+  // deferred actions emit on THIS scan cycle with 0 extra scan delay!
+  if (__builtin_expect(deferred_action_has_pending(), 0)) {
+    deferred_action_process();
+  }
+
+  if (__builtin_expect(should_send_reports, 0)) {
     hid_send_reports();
     should_send_reports = false;
   }
-
-  // Process deferred actions for the next matrix scan
-  deferred_action_process();
 }
 
 /**
@@ -427,11 +489,22 @@ bool layout_set_profile(uint8_t profile) {
   advanced_key_clear();
   layout_release_active_normal_keys();
   memset(active_advanced_keys, 0, sizeof(active_advanced_keys));
-  active_ak_mask = 0ULL;
+  active_ak_mask[0] = 0U;
+  active_ak_mask[1] = 0U;
+  key_press_mask[0] = 0U;
+  key_press_mask[1] = 0U;
 
-  bool status = EECONFIG_WRITE(current_profile, &profile);
+  // P1-T7: Flush key-up report immediately so 0xE7 / hotkey profile switch
+  // never leaves stuck keys when triggered while idle!
+  if (should_send_reports) {
+    hid_send_reports();
+    should_send_reports = false;
+  }
+
+  // P0-T1: Debounced RAM-first write eliminates mid-game Flash stall on Fn+P!
+  bool status = EECONFIG_WRITE_DEFERRED(current_profile, &profile);
   if (status && profile != 0)
-    status = EECONFIG_WRITE(last_non_default_profile, &profile);
+    status = EECONFIG_WRITE_DEFERRED(last_non_default_profile, &profile);
   layout_load_advanced_keys();
 #if defined(MAD60HE_V2_RGB_ENABLED) && MAD60HE_V2_RGB_ENABLED
   rgb_notify_layer_change();
@@ -440,7 +513,7 @@ bool layout_set_profile(uint8_t profile) {
   return status;
 }
 
-void layout_register(uint8_t key, uint8_t keycode) {
+HMK_RAMFUNC void layout_register(uint8_t key, uint8_t keycode) {
   if (keycode == KC_NO)
     return;
 
@@ -479,7 +552,9 @@ void layout_register(uint8_t key, uint8_t keycode) {
 #if defined(MAD60HE_V2_RGB_ENABLED) && MAD60HE_V2_RGB_ENABLED
     rgb_flush_pending_saves();
 #endif
+    actuation_hd_flush_pending_saves();
     perf_config_flush_pending_saves();
+    wear_leveling_flush_pending();
     board_enter_bootloader();
     break;
 
@@ -488,7 +563,7 @@ void layout_register(uint8_t key, uint8_t keycode) {
   }
 }
 
-void layout_unregister(uint8_t key, uint8_t keycode) {
+HMK_RAMFUNC void layout_unregister(uint8_t key, uint8_t keycode) {
   (void)key;
   if (keycode == KC_NO)
     return;
